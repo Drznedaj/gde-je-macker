@@ -41,7 +41,7 @@ paths:
           headers:
             Retry-After: { schema: { type: integer }, description: Seconds to wait }
         "503":
-          description: All image decoders are busy; retry
+          description: All image decoders are busy; wait Retry-After seconds (currently 5) and retry the same upload
           headers:
             Retry-After: { schema: { type: integer }, description: Seconds to wait }
   /media/{file}:
@@ -321,13 +321,13 @@ components:
         last_seen_point: { $ref: "#/components/schemas/Point" }
         last_seen_at: { type: string, format: date-time }
         contact: { type: string, minLength: 3, maxLength: 200, description: "Optional and public if given (ADR 0003). Omit or send an empty string for none." }
-        photo_ids: { type: array, maxItems: 3, items: { type: string, format: uuid } }
+        photo_ids: { type: array, maxItems: 10, items: { type: string, format: uuid } }
     PostUpdate:
       type: object
       properties:
         description: { type: string, maxLength: 2000 }
         contact: { type: string, minLength: 3, maxLength: 200, description: "An empty string removes the contact." }
-        photo_ids: { type: array, maxItems: 3, items: { type: string, format: uuid } }
+        photo_ids: { type: array, maxItems: 10, items: { type: string, format: uuid } }
     Post:
       type: object
       properties:
