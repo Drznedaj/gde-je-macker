@@ -312,6 +312,12 @@ func TestReportMessage(t *testing.T) {
 	if err := e.pool.QueryRow(context.Background(), `SELECT moderation::text FROM post_messages WHERE id = $1`, ms[0].ID).Scan(&state); err != nil || state != "held" {
 		t.Errorf("reported message state %q err %v", state, err)
 	}
+	if c, _ := e.do("DELETE", base+ms[0].ID, p.ManageToken, nil); c != 404 {
+		t.Errorf("delete held message: %d", c)
+	}
+	if err := e.pool.QueryRow(context.Background(), `SELECT moderation::text FROM post_messages WHERE id = $1`, ms[0].ID).Scan(&state); err != nil || state != "held" {
+		t.Errorf("held row lost after delete: %q err %v", state, err)
+	}
 }
 
 func TestMessageRateLimit(t *testing.T) {

@@ -305,9 +305,10 @@ func (s *Store) ListMessages(ctx context.Context, postID string) ([]Message, err
 }
 
 // DeleteMessage deletes one message of the given post. A message of another
-// post counts as not found.
+// post counts as not found, and so does a held or rejected one: those rows are
+// moderation evidence and the owner cannot remove them.
 func (s *Store) DeleteMessage(ctx context.Context, postID, mid string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM post_messages WHERE id = $1 AND post_id = $2`, mid, postID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM post_messages WHERE id = $1 AND post_id = $2 AND moderation IN ('pending', 'approved')`, mid, postID)
 	if err != nil {
 		return err
 	}

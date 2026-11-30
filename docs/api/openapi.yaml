@@ -173,7 +173,7 @@ paths:
       responses:
         "204": { description: Deleted }
         "401": { description: Missing or wrong token }
-        "404": { description: No such message on this post }
+        "404": { description: No such message on this post, or it is held or rejected (kept for moderation) }
   /posts/{id}/messages/{mid}/report:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
