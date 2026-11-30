@@ -93,6 +93,7 @@ func (h *Handler) Mount(v1 *http.ServeMux) {
 	v1.HandleFunc("POST /posts/{id}/messages", h.postMessage)
 	v1.HandleFunc("GET /posts/{id}/messages", h.listMessages)
 	v1.HandleFunc("DELETE /posts/{id}/messages/{mid}", h.deleteMessage)
+	v1.HandleFunc("POST /posts/{id}/messages/{mid}/report", h.reportMessage)
 	v1.HandleFunc("PUT /posts/{id}/owner-push", h.putOwnerPush)
 	v1.HandleFunc("DELETE /posts/{id}/owner-push", h.deleteOwnerPush)
 }

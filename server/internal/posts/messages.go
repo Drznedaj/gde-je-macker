@@ -317,6 +317,22 @@ func (s *Store) DeleteMessage(ctx context.Context, postID, mid string) error {
 	return nil
 }
 
+// ReportMessage holds one message of the given post for a human. The row is
+// kept for moderation and disappears from the owner list. Reporting again, or
+// reporting a message that is already held or rejected, is a no-op.
+func (s *Store) ReportMessage(ctx context.Context, postID, mid string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE post_messages
+		SET moderation = CASE WHEN moderation = 'rejected' THEN moderation ELSE 'held' END
+		WHERE id = $1 AND post_id = $2`, mid, postID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
 // SetOwnerPush stores the one endpoint of a post, replacing any earlier one.
 func (s *Store) SetOwnerPush(ctx context.Context, postID string, p OwnerPush) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO post_owner_push (post_id, transport, endpoint, p256dh, auth)
@@ -470,6 +486,26 @@ func (h *Handler) deleteMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 	case err != nil:
 		h.internal(w, "delete message failed", err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (h *Handler) reportMessage(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.authorize(w, r)
+	if !ok {
+		return
+	}
+	mid := r.PathValue("mid")
+	if !uuidRe.MatchString(mid) {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	switch err := h.store.ReportMessage(r.Context(), id, mid); {
+	case errors.Is(err, errNotFound):
+		writeErr(w, http.StatusNotFound, "not_found")
+	case err != nil:
+		h.internal(w, "report message failed", err)
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
