@@ -61,7 +61,7 @@ paths:
           content:
             image/webp:
               schema: { type: string, format: binary }
-        "404": { description: Unknown name, photo not found, or its post is not public }
+        "404": { description: "Unknown name, photo not found, or its post is not public" }
   /posts:
     get:
       summary: List active posts in a bounding box (moderation pending or approved; held and rejected are hidden)
