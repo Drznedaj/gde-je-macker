@@ -42,7 +42,7 @@ async function initMap() {
   if (tilesUrl) maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
   map = new maplibregl.Map({
     container: 'map',
-    style: buildBasemapStyle({ glyphs: abs(MAP.glyphsUrl), tilesUrl, lang: getLang() }),
+    style: buildBasemapStyle({ glyphs: abs(MAP.glyphsUrl.slice(0, MAP.glyphsUrl.indexOf('{'))) + MAP.glyphsUrl.slice(MAP.glyphsUrl.indexOf('{')), tilesUrl, lang: getLang() }),
     center: MAP.center, zoom: MAP.zoom, maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
   });
