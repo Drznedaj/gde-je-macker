@@ -3,6 +3,7 @@ package posts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -20,6 +21,15 @@ func TestReunitedPostsAreClosedToPushAndEdits(t *testing.T) {
 	for name, p := range map[string]PostWithToken{"reunited": plain, "kept": kept} {
 		if c, _ := e.do("PUT", "/api/v1/posts/"+p.ID+"/owner-push", p.ManageToken, push); c != 409 {
 			t.Errorf("%s: owner push registered: %d", name, c)
+		}
+		if c := e.msg(p.ID, "late"); c != 404 {
+			t.Errorf("%s: message accepted: %d", name, c)
+		}
+		if _, _, err := e.h.store.AddMessage(ctx, p.ID, "late", "approved"); !errors.Is(err, errNotFound) {
+			t.Errorf("%s: AddMessage after reunite: %v", name, err)
+		}
+		if n := e.count(`SELECT count(*) FROM post_messages WHERE post_id = $1`, p.ID); n != 0 {
+			t.Errorf("%s: %d messages", name, n)
 		}
 		if n := e.count(`SELECT count(*) FROM post_owner_push WHERE post_id = $1`, p.ID); n != 0 {
 			t.Errorf("%s: %d owner push rows", name, n)
