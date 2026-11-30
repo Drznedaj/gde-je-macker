@@ -4,8 +4,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,6 +17,10 @@ type Config struct {
 	Port        string
 	PhotoDir    string
 	Env         string
+
+	// TrustedProxies lists the proxies whose X-Forwarded-For header is believed
+	// (TRUSTED_PROXIES, comma-separated CIDRs or IPs). Default: loopback only.
+	TrustedProxies []netip.Prefix
 
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
@@ -50,6 +56,22 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		DatabaseURL: dbURL,
 		Port:        get("PORT", defaultPort),
 		PhotoDir:    get("PHOTO_DIR", defaultPhotoDir),
+	}
+	c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	if v := get("TRUSTED_PROXIES", ""); v != "" {
+		c.TrustedProxies = nil
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			pfx, err := netip.ParsePrefix(part)
+			if err != nil {
+				addr, aerr := netip.ParseAddr(part)
+				if aerr != nil {
+					return Config{}, fmt.Errorf("invalid TRUSTED_PROXIES entry %q", part)
+				}
+				pfx = netip.PrefixFrom(addr, addr.BitLen())
+			}
+			c.TrustedProxies = append(c.TrustedProxies, pfx)
+		}
 	}
 	if p, err := strconv.Atoi(c.Port); err != nil || p < 1 || p > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT %q", c.Port)

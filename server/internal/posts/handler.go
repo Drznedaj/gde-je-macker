@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -37,7 +38,8 @@ type Handler struct {
 	log   *slog.Logger
 	now   func() time.Time
 
-	limits *msgLimits
+	limits  *msgLimits
+	trusted []netip.Prefix // proxies whose X-Forwarded-For is believed
 	push   Pusher       // nil = owner push not configured
 	spawn  func(func()) // runs push delivery; tests make it synchronous
 }
@@ -45,8 +47,11 @@ type Handler struct {
 // New creates a Handler that keeps photos under photoDir.
 func New(pool *pgxpool.Pool, photoDir string, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photoDir: photoDir}, log: log, now: time.Now,
-		limits: newMsgLimits(), spawn: func(f func()) { go f() }}
+		limits: newMsgLimits(), trusted: defaultTrusted, spawn: func(f func()) { go f() }}
 }
+
+// SetTrustedProxies sets which peers may supply X-Forwarded-For.
+func (h *Handler) SetTrustedProxies(p []netip.Prefix) { h.trusted = p }
 
 // SetPusher sets the transport used for owner push notifications.
 func (h *Handler) SetPusher(p Pusher) { h.push = p }

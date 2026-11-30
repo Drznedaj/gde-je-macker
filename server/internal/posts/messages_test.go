@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +76,63 @@ func TestRateLimiter(t *testing.T) {
 	}
 	if !l.allow("p1", "c1", now.Add(l.window+time.Second)) {
 		t.Error("limit must reset after the window")
+	}
+}
+
+func TestClientAddrBehindTrustedProxy(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("10.0.0.0/8")}
+	req := func(remote string, xff ...string) *http.Request {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.RemoteAddr = remote
+		for _, v := range xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		return r
+	}
+	for name, c := range map[string]struct {
+		r    *http.Request
+		want string
+	}{
+		"no proxy":                  {req("203.0.113.5:1000"), "203.0.113.5"},
+		"untrusted peer spoofs xff": {req("203.0.113.5:1000", "1.2.3.4"), "203.0.113.5"},
+		"trusted proxy":             {req("127.0.0.1:1000", "198.51.100.7"), "198.51.100.7"},
+		"rightmost untrusted":       {req("127.0.0.1:1000", "1.1.1.1, 198.51.100.7, 10.0.0.2"), "198.51.100.7"},
+		"spoofed left entry":        {req("127.0.0.1:1000", "9.9.9.9", "198.51.100.7"), "198.51.100.7"},
+		"malformed header":          {req("127.0.0.1:1000", "garbage"), "127.0.0.1"},
+		"only trusted hops":         {req("127.0.0.1:1000", "10.0.0.9"), "127.0.0.1"},
+		"ipv6 client":               {req("[::1]:1000", "2001:db8::1"), "2001:db8::1"},
+	} {
+		if got := clientAddr(c.r, append(trusted, netip.MustParsePrefix("::1/128"))); got != c.want {
+			t.Errorf("%s: got %s want %s", name, got, c.want)
+		}
+	}
+	l := newMsgLimits()
+	a := l.clientKey(req("127.0.0.1:1", "198.51.100.7"), trusted)
+	b := l.clientKey(req("127.0.0.1:2", "198.51.100.8"), trusted)
+	if a == b || strings.Contains(a, "198.51") {
+		t.Errorf("keys: %s %s", a, b)
+	}
+}
+
+func TestValidWebPushEndpoint(t *testing.T) {
+	for u, want := range map[string]bool{
+		"https://fcm.googleapis.com/fcm/send/abc":    true,
+		"https://updates.push.services.mozilla.com/": true,
+		"http://push.example.com/x":                  false,
+		"https://127.0.0.1/x":                        false,
+		"https://[::1]/x":                            false,
+		"https://10.0.0.5/x":                         false,
+		"https://2130706433/x":                       false,
+		"https://localhost/x":                        false,
+		"https://intranet/x":                         false,
+		"https://foo.localhost/x":                    false,
+		"https://db.internal/x":                      false,
+		"https://user:pw@push.example.com/x":         false,
+		"https://0x7f.1/x":                           false,
+	} {
+		if got := validWebPushEndpoint(u); got != want {
+			t.Errorf("%s: got %v want %v", u, got, want)
+		}
 	}
 }
 
@@ -248,6 +307,58 @@ func TestMessageRateLimit(t *testing.T) {
 	}
 	if n := count(e, "post_messages", p.ID); n != 3+2 {
 		t.Errorf("stored %d", n)
+	}
+}
+
+func TestInvalidRequestsDoNotUseRateLimit(t *testing.T) {
+	e := newEnv(t)
+	p := e.newPost()
+	e.h.limits.perClient, e.h.limits.perPost = 2, 2
+	for i := 0; i < 5; i++ {
+		if c := e.msg(p.ID, "  "); c != 422 {
+			t.Fatalf("blank: %d", c)
+		}
+		if c := e.msg(otherUUID, "hej"); c != 404 {
+			t.Fatalf("unknown post: %d", c)
+		}
+	}
+	if c := e.msg(p.ID, "hej"); c != 201 {
+		t.Errorf("valid message blocked by invalid ones: %d", c)
+	}
+}
+
+func TestRateLimitUsesForwardedClient(t *testing.T) {
+	e := newEnv(t)
+	p := e.newPost()
+	e.h.limits.perClient, e.h.limits.perPost = 1, 100
+	send := func(xff string) int {
+		b, _ := json.Marshal(map[string]string{"body": "hej"})
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/posts/"+p.ID+"/messages", bytes.NewReader(b))
+		req.Header.Set("X-Forwarded-For", xff)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	// The test client connects from loopback, the default trusted proxy.
+	if c := send("198.51.100.1"); c != 201 {
+		t.Fatalf("first client: %d", c)
+	}
+	if c := send("198.51.100.2"); c != 201 {
+		t.Errorf("second client shares the proxy's key: %d", c)
+	}
+	if c := send("198.51.100.1"); c != 429 {
+		t.Errorf("same client again: %d", c)
+	}
+	// With no trusted proxies, X-Forwarded-For is ignored: everyone is loopback.
+	e.h.limits = newMsgLimits()
+	e.h.limits.perClient = 1
+	e.h.SetTrustedProxies(nil)
+	send("198.51.100.1")
+	if c := send("198.51.100.2"); c != 429 {
+		t.Errorf("spoofed header honoured without trusted proxy: %d", c)
 	}
 }
 

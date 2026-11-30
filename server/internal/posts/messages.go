@@ -15,6 +15,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -59,14 +61,50 @@ func newMsgLimits() *msgLimits {
 	return l
 }
 
-// clientKey is a salted hash of the remote host. It lives in memory only and
-// the salt changes on every restart.
-func (l *msgLimits) clientKey(r *http.Request) string {
+var defaultTrusted = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+
+func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
+	a = a.Unmap()
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientAddr is the address the rate limit is keyed on: the peer, or, when
+// the peer is a trusted proxy, the rightmost X-Forwarded-For hop that is not
+// itself a trusted proxy.
+func clientAddr(r *http.Request, trusted []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	sum := sha256.Sum256(append(l.salt[:], host...))
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !isTrusted(peer, trusted) {
+		return host
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			return host // malformed header: fall back to the proxy itself
+		}
+		if !isTrusted(a, trusted) {
+			return a.Unmap().String()
+		}
+	}
+	return host
+}
+
+// clientKey is a salted hash of the client address. It lives in memory only
+// and the salt changes on every restart; the address itself is never kept.
+func (l *msgLimits) clientKey(r *http.Request, trusted []netip.Prefix) string {
+	sum := sha256.Sum256(append(l.salt[:], clientAddr(r, trusted)...))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -263,6 +301,31 @@ func (s *Store) GetOwnerPush(ctx context.Context, postID string) (OwnerPush, err
 	return p, err
 }
 
+// validWebPushEndpoint is a simple, DNS-free SSRF guard: https only, no
+// credentials, and a dotted host name that is not an IP literal or an
+// obviously local name.
+func validWebPushEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return false
+	}
+	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if h == "" || !strings.Contains(h, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return false
+	}
+	for _, suffix := range []string{".localhost", ".local", ".internal", ".lan", ".home", ".corp", ".intranet", ".private"} {
+		if strings.HasSuffix(h, suffix) {
+			return false
+		}
+	}
+	// A purely numeric last label (2130706433, 0x7f.1) is an IP trick.
+	last := h[strings.LastIndexByte(h, '.')+1:]
+	return strings.IndexFunc(last, func(r rune) bool { return r >= 'a' && r <= 'z' }) >= 0 && !strings.HasPrefix(last, "0x")
+}
+
 func isFKViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23503"
@@ -279,11 +342,6 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !uuidRe.MatchString(id) {
 		writeErr(w, http.StatusNotFound, "not_found")
-		return
-	}
-	if h.limits != nil && !h.limits.allow(id, h.limits.clientKey(r), h.now()) {
-		w.Header().Set("Retry-After", "3600")
-		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	public, err := h.store.IsPublic(r.Context(), id)
@@ -305,6 +363,13 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if n := utf8.RuneCountInString(body); n < 1 || n > maxMessage {
 		writeValidation(w, fieldErrors{"body": "must be 1-500 characters"})
+		return
+	}
+	// Only well-formed requests for a visible post use up rate-limit slots, so
+	// invalid requests cannot exhaust a post's message box.
+	if h.limits != nil && !h.limits.allow(id, h.limits.clientKey(r, h.trusted), h.now()) {
+		w.Header().Set("Retry-After", "3600")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	state := checkMessage(body)
@@ -385,8 +450,8 @@ func (h *Handler) putOwnerPush(w http.ResponseWriter, r *http.Request) {
 		errs["endpoint"] = "must be 1-2048 characters"
 	}
 	if in.Transport == "webpush" {
-		if !strings.HasPrefix(in.Endpoint, "https://") {
-			errs["endpoint"] = "must be an https URL"
+		if !validWebPushEndpoint(in.Endpoint) {
+			errs["endpoint"] = "must be an https URL with a public host name"
 		}
 		if in.P256dh == "" || in.Auth == "" {
 			errs["p256dh"] = "p256dh and auth are required for webpush"
