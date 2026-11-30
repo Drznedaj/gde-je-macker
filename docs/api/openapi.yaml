@@ -395,6 +395,7 @@ components:
         photos: { type: array, items: { $ref: "#/components/schemas/PhotoRef" } }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+        keep_after_reunion: { type: boolean, description: "Only in owner responses, true for a kept reunited post (then only id, status, name and photos are set)." }
     PostCreated:
       allOf:
         - $ref: "#/components/schemas/Post"

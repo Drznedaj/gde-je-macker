@@ -49,7 +49,9 @@ EP=https://fsn1.your-objectstorage.com
 aws --endpoint-url $EP s3api get-bucket-acl --bucket gde-je-macker-photos     # must not grant public read
 ```
 
-**No bucket lifecycle rule.** Do not add one (not even a blanket expiry): photos of reunited posts that the
+**No bucket lifecycle rule.** If a 60-day lifecycle rule was already applied to the bucket, delete it (for example `aws --endpoint-url $EP s3api delete-bucket-lifecycle --bucket gde-je-macker-photos`).
+
+ Do not add one (not even a blanket expiry): photos of reunited posts that the
 poster chose to keep (ADR 0005) must never expire. The app sweep is the only deleter. The server deletes photos
 itself, always through the driver: post delete, retention sweep (14 days after a post stops being active, never
 for kept reunited posts), orphan sweep and the strip that keeps only the cover photo. If a lifecycle rule is ever

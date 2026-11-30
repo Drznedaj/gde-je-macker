@@ -31,9 +31,10 @@ const publicPredicate = `status = 'active' AND moderation IN ('pending', 'approv
 
 const postColumns = `id, kind::text, species::text, sex::text, neutered::text, goes_outside::text,
 	name, description, ST_Y(last_seen_point::geometry), ST_X(last_seen_point::geometry),
-	last_seen_at, contact, radius_m, status::text, created_at, expires_at`
+	last_seen_at, contact, radius_m, status::text, created_at, expires_at, keep_after_reunion`
 
 var errNotFound = errors.New("not found")
+var errNotActive = errors.New("post is not active")
 
 // validationError carries per-field problems found while talking to the store.
 type validationError struct{ fields fieldErrors }
@@ -58,21 +59,22 @@ type PhotoRef struct {
 // the exact point never leaves the database layer.
 type Post struct {
 	ID          string      `json:"id"`
-	Kind        string      `json:"kind"`
-	Species     string      `json:"species"`
-	Sex         string      `json:"sex"`
-	Neutered    string      `json:"neutered"`
-	GoesOutside string      `json:"goes_outside"`
+	Kind        string      `json:"kind,omitempty"` // empty only for a kept reunited post
+	Species     string      `json:"species,omitempty"`
+	Sex         string      `json:"sex,omitempty"`
+	Neutered    string      `json:"neutered,omitempty"`
+	GoesOutside string      `json:"goes_outside,omitempty"`
 	Name        string      `json:"name,omitempty"`
 	Description string      `json:"description"`
-	Point       publicPoint `json:"last_seen_point"`
-	LastSeenAt  time.Time   `json:"last_seen_at"`
+	Point       *publicPoint `json:"last_seen_point,omitempty"`
+	LastSeenAt  *time.Time  `json:"last_seen_at,omitempty"`
 	Contact     string      `json:"contact,omitempty"` // omitted when the poster gave none (ADR 0003)
 	RadiusM     *int        `json:"radius_m,omitempty"`
 	Status      string      `json:"status"`
 	Photos      []PhotoRef  `json:"photos"`
 	CreatedAt   time.Time   `json:"created_at"`
 	ExpiresAt   time.Time   `json:"expires_at"`
+	Keep        bool        `json:"keep_after_reunion,omitempty"` // owner view of a reunited post
 }
 
 type publicPoint struct {
@@ -204,11 +206,15 @@ func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []s
 
 func scanPost(row pgx.Row) (Post, error) {
 	var p Post
-	var name, contact *string
-	err := row.Scan(&p.ID, &p.Kind, &p.Species, &p.Sex, &p.Neutered, &p.GoesOutside, &name, &p.Description,
-		&p.Point.Lat, &p.Point.Lon, &p.LastSeenAt, &contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt)
+	var name, contact, kind, species *string
+	var lat, lon *float64
+	err := row.Scan(&p.ID, &kind, &species, &p.Sex, &p.Neutered, &p.GoesOutside, &name, &p.Description,
+		&lat, &lon, &p.LastSeenAt, &contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt, &p.Keep)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Post{}, errNotFound
+	}
+	if err != nil {
+		return Post{}, err
 	}
 	if name != nil {
 		p.Name = *name
@@ -216,9 +222,16 @@ func scanPost(row pgx.Row) (Post, error) {
 	if contact != nil {
 		p.Contact = *contact
 	}
-	p.Point.Lat, p.Point.Lon = round3(p.Point.Lat), round3(p.Point.Lon)
+	if kind == nil || species == nil || lat == nil || lon == nil {
+		// Kept reunited post: only id, status, keep flag, name and photo mean anything.
+		p.Sex, p.Neutered, p.GoesOutside, p.RadiusM = "", "", "", nil
+		p.Photos = []PhotoRef{}
+		return p, nil
+	}
+	p.Kind, p.Species = *kind, *species
+	p.Point = &publicPoint{round3(*lat), round3(*lon)}
 	p.Photos = []PhotoRef{}
-	return p, err
+	return p, nil
 }
 
 // Get returns one post. With publicOnly the public predicate applies
@@ -344,7 +357,7 @@ func (s *Store) Update(ctx context.Context, id string, in updateInput, contact s
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
 		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END, updated_at = now()
-			WHERE id = $1 AND NOT keep_after_reunion`,
+			WHERE id = $1 AND status = 'active'`,
 		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact))
 	if err != nil {
 		return Post{}, err

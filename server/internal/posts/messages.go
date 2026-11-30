@@ -351,11 +351,14 @@ func (s *Store) ReportMessage(ctx context.Context, postID, mid string) error {
 
 // SetOwnerPush stores the one endpoint of a post, replacing any earlier one.
 func (s *Store) SetOwnerPush(ctx context.Context, postID string, p OwnerPush) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO post_owner_push (post_id, transport, endpoint, p256dh, auth)
-		VALUES ($1, $2, $3, $4, $5)
+	tag, err := s.pool.Exec(ctx, `INSERT INTO post_owner_push (post_id, transport, endpoint, p256dh, auth)
+		SELECT id, $2, $3, $4, $5 FROM posts WHERE id = $1 AND status = 'active'
 		ON CONFLICT (post_id) DO UPDATE SET transport = EXCLUDED.transport, endpoint = EXCLUDED.endpoint,
 			p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, created_at = now()`,
 		postID, p.Transport, p.Endpoint, nilIfEmpty(p.P256dh), nilIfEmpty(p.Auth))
+	if err == nil && tag.RowsAffected() == 0 {
+		return errNotActive // reunited, expired or gone: no endpoint may outlive an active post
+	}
 	return err
 }
 
@@ -563,7 +566,12 @@ func (h *Handler) putOwnerPush(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, errs)
 		return
 	}
-	if err := h.store.SetOwnerPush(r.Context(), id, OwnerPush{in.Transport, in.Endpoint, in.P256dh, in.Auth}); err != nil {
+	err := h.store.SetOwnerPush(r.Context(), id, OwnerPush{in.Transport, in.Endpoint, in.P256dh, in.Auth})
+	if errors.Is(err, errNotActive) {
+		writeErr(w, http.StatusConflict, "not_active")
+		return
+	}
+	if err != nil {
 		h.internal(w, "set owner push failed", err)
 		return
 	}
