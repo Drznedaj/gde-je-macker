@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -99,6 +100,47 @@ func TestPhotoUploadRateLimitPerClient(t *testing.T) {
 		if k == "203.0.113.5" || len(k) != 16 {
 			t.Errorf("limiter key is not a hash: %q", k)
 		}
+	}
+}
+
+func TestLimiterGroupsIPv6By64(t *testing.T) {
+	l := newPhotoLimits()
+	key := func(remote string) string {
+		req := httptest.NewRequest("POST", "/photos", nil)
+		req.RemoteAddr = remote
+		return l.clientKey(req, nil)
+	}
+	if key("[2001:db8:1:2::1]:1") != key("[2001:db8:1:2:ffff::9]:2") {
+		t.Error("same /64 must share a key")
+	}
+	if key("[2001:db8:1:2::1]:1") == key("[2001:db8:1:3::1]:1") {
+		t.Error("different /64 must not share a key")
+	}
+	if key("192.0.2.1:1") == key("192.0.2.2:1") {
+		t.Error("IPv4 addresses must stay distinct")
+	}
+}
+
+func TestLimiterMapIsCapped(t *testing.T) {
+	l := newPhotoLimits()
+	now := time.Now()
+	for i := 0; i < maxLimiterKeys; i++ {
+		if !l.allow("photos", "k"+strconv.Itoa(i), now) {
+			t.Fatalf("key %d rejected before the cap", i)
+		}
+	}
+	if l.allow("photos", "overflow", now) {
+		t.Fatal("new key accepted past the cap")
+	}
+	if len(l.client) > maxLimiterKeys {
+		t.Fatalf("map grew to %d", len(l.client))
+	}
+	if !l.allow("photos", "k0", now) {
+		t.Error("known client must still be served")
+	}
+	// Once entries expire, the cap frees up.
+	if !l.allow("photos", "overflow", now.Add(2*l.window)) {
+		t.Error("expired entries were not pruned")
 	}
 }
 

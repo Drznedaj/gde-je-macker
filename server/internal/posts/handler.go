@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -186,8 +187,7 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "busy")
 		return
 	}
-	res, err := photos.Process(file)
-	h.releasePhotoSlot()
+	res, err := h.processPhoto(file)
 	switch {
 	case errors.Is(err, photos.ErrTooLarge):
 		writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
@@ -228,6 +228,12 @@ func (h *Handler) acquirePhotoSlot(ctx context.Context) bool {
 	}
 }
 
+// processPhoto decodes under a held slot; the deferred release survives a panic.
+func (h *Handler) processPhoto(r io.Reader) (photos.Result, error) {
+	defer h.releasePhotoSlot()
+	return photos.Process(r)
+}
+
 func (h *Handler) releasePhotoSlot() {
 	if h.photoSem != nil {
 		<-h.photoSem
@@ -256,11 +262,13 @@ func (h *Handler) servePhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, ferr := os.Open(h.store.photoPath(id))
+	if ferr == nil {
+		defer f.Close()
+	}
 	if !public || ferr != nil {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	defer f.Close()
 	w.Header().Set("Content-Type", "image/webp")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=3600")

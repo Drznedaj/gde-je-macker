@@ -489,7 +489,14 @@ func (s *Store) SweepOrphanPhotos(ctx context.Context, cutoff time.Time) (int, e
 				continue
 			}
 		}
-		if os.Remove(filepath.Join(s.photoDir, name)) == nil {
+		// Narrow the race with a concurrent upload or attach: re-check the
+		// mtime right before removing. (An attach in the last microseconds
+		// can still lose its file; the post then drops the photo, see setPhotos.)
+		path := filepath.Join(s.photoDir, name)
+		if fi, err := os.Stat(path); err != nil || fi.ModTime().After(cutoff) {
+			continue
+		}
+		if os.Remove(path) == nil {
 			n++
 		}
 	}
