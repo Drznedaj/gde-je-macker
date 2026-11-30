@@ -16,7 +16,7 @@ const (
 	maxDescription = 2000
 	minContact     = 3
 	maxContact     = 200
-	maxPhotos      = 3
+	maxPhotos      = 10
 
 	// Rough bounding box of Serbia (includes small slices of neighbours).
 	serbiaMinLat, serbiaMaxLat = 42.2, 46.2

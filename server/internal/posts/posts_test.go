@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -45,10 +46,7 @@ func TestValidation(t *testing.T) {
 		"contact 2":            func(in *createInput) { c := "ab"; in.Contact = &c },
 		"contact 201":          func(in *createInput) { c := long(201); in.Contact = &c },
 		"bad kind":             func(in *createInput) { in.Kind = "bird" },
-		"4 photos": func(in *createInput) {
-			id := "00000000-0000-4000-8000-000000000001"
-			in.PhotoIDs = []string{id, id, id, id}
-		},
+		"11 photos": func(in *createInput) { in.PhotoIDs = distinctIDs(11) },
 		"future last_seen": func(in *createInput) { at := now.Add(time.Hour); in.LastSeenAt = &at },
 	}
 	for name, mut := range cases {
@@ -72,6 +70,28 @@ func TestValidation(t *testing.T) {
 		if _, errs := in.validate(now); len(errs) != 0 {
 			t.Errorf("boundary values rejected: %v", errs)
 		}
+	}
+}
+
+func distinctIDs(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
+	}
+	return ids
+}
+
+func TestPhotoLimitTen(t *testing.T) {
+	if maxPhotos != 10 {
+		t.Fatalf("maxPhotos = %d", maxPhotos)
+	}
+	if errs := (fieldErrors{}); len(validatePhotoIDs(distinctIDs(10), errs)) != 10 || len(errs) != 0 {
+		t.Errorf("10 photos rejected: %v", errs)
+	}
+	errs := fieldErrors{}
+	validatePhotoIDs(distinctIDs(11), errs)
+	if errs["photo_ids"] == "" {
+		t.Error("11 photos accepted")
 	}
 }
 
@@ -430,19 +450,22 @@ func TestCreateValidationOverHTTP(t *testing.T) {
 	}
 }
 
-func TestMaxThreePhotosAndNoReuse(t *testing.T) {
+func TestMaxTenPhotosAndNoReuse(t *testing.T) {
 	e := newEnv(t)
 	var ids []string
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 11; i++ {
 		_, ref := e.upload(jpegBytes(t))
 		ids = append(ids, ref.ID)
 	}
 	if _, code := e.create(validPost(ids...)); code != 422 {
-		t.Errorf("4 photos: %d", code)
+		t.Errorf("11 photos: %d", code)
 	}
-	p, code := e.create(validPost(ids[:3]...))
-	if code != 201 || len(p.Photos) != 3 {
-		t.Fatalf("3 photos: %d %d", code, len(p.Photos))
+	p, code := e.create(validPost(ids[:10]...))
+	if code != 201 || len(p.Photos) != 10 {
+		t.Fatalf("10 photos: %d %d", code, len(p.Photos))
+	}
+	if c, _ := e.do("PATCH", "/api/v1/posts/"+p.ID, p.ManageToken, map[string]any{"photo_ids": distinctIDs(11)}); c != 422 {
+		t.Errorf("update with 11 photos: %d", c)
 	}
 	if _, code := e.create(validPost(ids[0])); code != 422 {
 		t.Errorf("photo reuse: %d", code)

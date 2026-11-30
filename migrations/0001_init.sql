@@ -52,7 +52,7 @@ CREATE TABLE post_photos (
   path     text NOT NULL CHECK (char_length(path) <= 300),
   width    integer NOT NULL CHECK (width > 0),
   height   integer NOT NULL CHECK (height > 0),
-  position smallint NOT NULL CHECK (position BETWEEN 0 AND 2),  -- max 3 photos per post
+  position smallint NOT NULL CHECK (position BETWEEN 0 AND 9),  -- max 10 photos per post
   UNIQUE (post_id, position)                                    -- also serves as the post_id index
 );
 
