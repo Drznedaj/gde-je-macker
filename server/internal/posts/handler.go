@@ -165,10 +165,14 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetReadDeadline(time.Now().Add(photoReadDeadline)) // ErrNotSupported is fine (tests)
 	_ = rc.SetWriteDeadline(time.Now().Add(photoWriteDeadline))
 
-	if h.photoLimits != nil && !h.photoLimits.allow("photos", h.photoLimits.clientKey(r, h.trusted), h.now()) {
-		w.Header().Set("Retry-After", "600")
-		writeErr(w, http.StatusTooManyRequests, "rate_limited")
-		return
+	var limitKey string
+	if h.photoLimits != nil {
+		limitKey = h.photoLimits.clientKey(r, h.trusted)
+		if !h.photoLimits.allow("photos", limitKey, h.now()) {
+			w.Header().Set("Retry-After", "600")
+			writeErr(w, http.StatusTooManyRequests, "rate_limited")
+			return
+		}
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, photos.MaxUploadBytes+(1<<20))
@@ -184,6 +188,9 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 	if !h.acquirePhotoSlot(r.Context()) {
+		if h.photoLimits != nil {
+			h.photoLimits.refund("photos", limitKey) // a busy server must not burn the client's quota
+		}
 		w.Header().Set("Retry-After", "5")
 		writeErr(w, http.StatusServiceUnavailable, "busy")
 		return
