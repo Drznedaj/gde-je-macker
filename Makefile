@@ -3,7 +3,7 @@
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 PSQL = $(COMPOSE) exec -T db psql -U macker -d macker -v ON_ERROR_STOP=1 -q
 
-.PHONY: run test db-up db-down db-migrate db-reset db-psql tiles vendor
+.PHONY: run build testdb-up db-down db-migrate db-reset db-psql tiles vendor
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 	$(COMPOSE) up -d
@@ -31,10 +31,14 @@ db-psql:      ## open a psql shell
 	$(COMPOSE) exec db psql -U macker -d macker
 
 run:          ## run the API server locally (needs make db-up)
-	cd server && go run ./cmd/server
+	cd server && go run -tags nodynamic ./cmd/server
+
+# nodynamic drops purego and the host-libwebp loader of gen2brain/webp (ADR 0004).
+build:        ## build the static server binary into server/bin/server
+	cd server && CGO_ENABLED=0 go build -tags nodynamic -o bin/server ./cmd/server
 
 test:         ## go vet + go test
-	cd server && go vet ./... && go test ./...
+	cd server && go vet -tags nodynamic ./... && go test -tags nodynamic ./...
 
 # --- Self-hosted basemap (story 010, see docs/map.md) ---
 MAPLIBRE_VERSION ?= 4.7.1
