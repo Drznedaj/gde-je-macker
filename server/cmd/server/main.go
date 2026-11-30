@@ -31,6 +31,9 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if cfg.EnvUnset {
+		log.Warn("ENV is not set, assuming development; set ENV to development, test or production")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -42,6 +45,7 @@ func run(log *slog.Logger) error {
 
 	api := posts.New(pool, cfg.PhotoDir, log)
 	api.SetTrustedProxies(cfg.TrustedProxies)
+	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
 	go api.RunExpiry(ctx, time.Minute)
 
 	srv := &http.Server{

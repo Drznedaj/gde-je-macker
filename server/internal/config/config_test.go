@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,6 +51,40 @@ func TestProductionRequiresDatabaseURL(t *testing.T) {
 	}
 	if _, err := Load(env(map[string]string{"ENV": "development"})); err != nil {
 		t.Fatalf("dev default should apply: %v", err)
+	}
+}
+
+func TestEnvValidation(t *testing.T) {
+	for _, v := range []string{"development", "test", "Production", "TEST"} {
+		c, err := Load(env(map[string]string{"ENV": v, "DATABASE_URL": "postgres://x"}))
+		if err != nil || c.EnvUnset || c.Env != strings.ToLower(v) {
+			t.Fatalf("ENV=%q: %+v %v", v, c, err)
+		}
+	}
+	for _, v := range []string{"prod", "staging", "dev"} {
+		if _, err := Load(env(map[string]string{"ENV": v})); err == nil {
+			t.Fatalf("expected error for ENV=%q", v)
+		}
+	}
+	c, err := Load(env(nil))
+	if err != nil || c.Env != "development" || !c.EnvUnset {
+		t.Fatalf("unset ENV: %+v %v", c, err)
+	}
+}
+
+func TestPhotoConcurrency(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.PhotoConcurrency != 2 {
+		t.Fatalf("default: %+v %v", c, err)
+	}
+	c, err = Load(env(map[string]string{"PHOTO_CONCURRENCY": "4"}))
+	if err != nil || c.PhotoConcurrency != 4 {
+		t.Fatalf("override: %+v %v", c, err)
+	}
+	for _, v := range []string{"0", "x", "-1", "1000"} {
+		if _, err := Load(env(map[string]string{"PHOTO_CONCURRENCY": v})); err == nil {
+			t.Fatalf("expected error for %q", v)
+		}
 	}
 }
 
