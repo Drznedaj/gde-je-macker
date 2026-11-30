@@ -121,7 +121,7 @@ paths:
                 properties:
                   id: { type: string, format: uuid }
                   created_at: { type: string, format: date-time }
-        "404": { description: Post not found, held, rejected or no longer active }
+        "404": { description: "Post not found, held, rejected or no longer active" }
         "422": { description: "Body missing or not 1-500 characters" }
         "429": { description: Rate limited }
     get:
