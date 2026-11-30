@@ -46,11 +46,13 @@ PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA age
 Use the repo-local git identity (GitHub no-reply). Sign off commits (`-s`). Branch yourself: `feature/<story-id>-<short-name>` from the latest `main` (see docs/branching.md). Commit message = one short imperative sentence. Agents may push `feature/*` branches and open PRs; never push or commit to `main`, never force-push, never merge with admin override.
 
 ## Local environment
+- **Python only through uv and a project venv.** `uv venv` creates `.venv/` (gitignored); install with `uv pip install -r requirements-dev.txt`, run with `uv run ...`. One-off tools: `uv run --with <pkg> <cmd>`. Never `pip`, `pip3` or installs into the system or pyenv Python.
 - Docker runs through Rancher Desktop; use `make db-up` / `make db-migrate` (the Makefile detects `docker compose` vs `docker-compose`).
 - Agents run in Claude Code on the owner's machine; the PM chat cannot run Docker.
 
 ## Checks (once code exists)
 - Go: `cd server && go vet ./... && go test ./...`
 - SQL: `migrations/0001_init.sql` applies cleanly to an empty Postgres+PostGIS (`make db-reset`).
-- Web: `ui-qa` drives `python3 -m http.server 8088 --directory web` with `?mock=1` in headless Chromium.
+- Web: `ui-qa` drives `npx -y http-server web -p 8088 -c-1` (Range support for .pmtiles) with `?mock=1` in headless Chromium.
+- API spec: `uv run --with openapi-spec-validator openapi-spec-validator docs/api/openapi.yaml`.
 - Web: no build step required; lint with the configured linter when added.
