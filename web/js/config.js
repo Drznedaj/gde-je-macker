@@ -1,6 +1,6 @@
 // Single place for brand strings and map settings.
 export const BRAND = {
-  appName: 'Gde je Macker',
+  appName: 'Gde je Mačker',
   tagline: { 'sr-Latn': 'Mapa izgubljenih i pronađenih ljubimaca', 'sr-Cyrl': 'Мапа изгубљених и пронађених љубимаца', en: 'Map of lost and found pets' },
 };
 

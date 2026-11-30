@@ -1,4 +1,4 @@
-# Gde je Macker
+# Gde je Mačker
 
 Free, open-source map and alerts for lost and found pets in Serbia.
 
@@ -26,7 +26,7 @@ docs/        API contract (OpenAPI), ADRs, story files
 ## Contributing
 See `CONTRIBUTING.md`. Licensed under MIT.
 
-"Gde je Macker" is a name only; this project uses no third-party cartoon characters, artwork or media.
+"Gde je Mačker" is a name only; this project uses no third-party cartoon characters, artwork or media.
 
 ## Local development
 ```
