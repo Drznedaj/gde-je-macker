@@ -18,3 +18,4 @@ __pycache__/
 android/app/build/
 ios/App/Pods/
 .claude/settings.local.json
+.playwright-mcp/

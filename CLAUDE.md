@@ -19,7 +19,7 @@ Go (stdlib net/http or chi, pgx, sqlc, goose-style SQL migrations) · Postgres 1
 1. Work from the story file (`../pm/stories/NNN-*.md`). Read only files it names. No whole-repo scans.
 2. Run linters/tests/codegen as commands and read only failures.
 3. Report in under 200 words to `../pm/reports/NNN.md`: summary, files touched, open questions. No pasted code.
-4. One story per session. State lives in `../pm/` (stories, reports), `docs/api/openapi.yaml`, ADRs and Trello.
+4. One story per session. State lives in `../pm/` (stories, reports), `docs/api/openapi.yaml`, ADRs and `../pm/BOARD.md`.
 5. Max two fix rounds per PR, then stop and ask the human.
 6. Prefer the standard library and tiny dependencies. Use scripts, not LLM calls, for deterministic work.
 
@@ -29,7 +29,7 @@ PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA age
 ### Where things live
 - `../pm/` (next to the repo, never committed): stories, reports, spike notes, ADR drafts.
 - Repo: code, migrations, `docs/api/openapi.yaml`, accepted ADRs, `CLAUDE.md`, CI, `config/radius.yaml`.
-- Trello holds status and decisions; Claude project docs hold long-form research.
+- `../pm/BOARD.md` holds status and decisions (PM edits it; agents only read it); Claude project docs hold long-form research.
 
 ### Story lifecycle
 1. Owner runs `/story NNN`; the agent reads `../pm/stories/NNN-*.md` and works on `feature/NNN-*`.
@@ -46,11 +46,13 @@ PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA age
 Use the repo-local git identity (GitHub no-reply). Sign off commits (`-s`). Branch yourself: `feature/<story-id>-<short-name>` from the latest `main` (see docs/branching.md). Commit message = one short imperative sentence. Agents may push `feature/*` branches and open PRs; never push or commit to `main`, never force-push, never merge with admin override.
 
 ## Local environment
+- **Python only through uv and a project venv.** `uv venv` creates `.venv/` (gitignored); install with `uv pip install -r requirements-dev.txt`, run with `uv run ...`. One-off tools: `uv run --with <pkg> <cmd>`. Never `pip`, `pip3` or installs into the system or pyenv Python.
 - Docker runs through Rancher Desktop; use `make db-up` / `make db-migrate` (the Makefile detects `docker compose` vs `docker-compose`).
 - Agents run in Claude Code on the owner's machine; the PM chat cannot run Docker.
 
 ## Checks (once code exists)
 - Go: `cd server && go vet ./... && go test ./...`
 - SQL: `migrations/0001_init.sql` applies cleanly to an empty Postgres+PostGIS (`make db-reset`).
-- Web: `ui-qa` drives `python3 -m http.server 8088 --directory web` with `?mock=1` in headless Chromium.
+- Web: `ui-qa` drives `npx -y http-server web -p 8088 -c-1` (Range support for .pmtiles) with `?mock=1` in headless Chromium.
+- API spec: `uv run --with openapi-spec-validator openapi-spec-validator docs/api/openapi.yaml`.
 - Web: no build step required; lint with the configured linter when added.

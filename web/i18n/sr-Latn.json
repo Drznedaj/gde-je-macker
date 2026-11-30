@@ -135,5 +135,6 @@
  "msg.report_n": "Prijavi poruku od {time}",
  "msg.report_confirm": "Prijaviti ovu poruku moderatorima? Biće sakrivena iz vašeg sandučeta.",
  "msg.reported": "Poruka je prijavljena i sakrivena.",
- "msg.err_report": "Poruka nije prijavljena."
+ "msg.err_report": "Poruka nije prijavljena.",
+ "map.no_tiles": "Mapa nije napravljena. Pokrenite: make tiles"
 }

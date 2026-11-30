@@ -135,5 +135,6 @@
  "msg.report_n": "Report the message from {time}",
  "msg.report_confirm": "Report this message to moderators? It will be hidden from your inbox.",
  "msg.reported": "Message reported and hidden.",
- "msg.err_report": "Could not report the message."
+ "msg.err_report": "Could not report the message.",
+ "map.no_tiles": "Map tiles are not built. Run: make tiles"
 }
