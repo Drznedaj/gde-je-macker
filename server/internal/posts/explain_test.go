@@ -71,7 +71,7 @@ func TestBBoxQueryUsesPartialSpatialIndex(t *testing.T) {
 	// Same predicate and shape as Store.List, Belgrade-sized viewport.
 	r, err := conn.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) SELECT `+postColumns+` FROM posts WHERE `+publicPredicate+`
 		AND last_seen_point && ST_MakeEnvelope(20.3, 44.7, 20.6, 44.9, 4326)::geography
-		ORDER BY created_at DESC LIMIT 100`)
+		ORDER BY last_seen_at DESC, created_at DESC, id DESC LIMIT 100`)
 	if err != nil {
 		t.Fatal(err)
 	}
