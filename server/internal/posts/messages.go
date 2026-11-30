@@ -46,18 +46,26 @@ const (
 // ---- rate limiting ----
 
 type msgLimits struct {
-	mu                   sync.Mutex
-	perPost, perClient   int
-	window               time.Duration
-	salt                 [16]byte
-	post, client         map[string][]time.Time
-	lastPrune            time.Time
+	mu                 sync.Mutex
+	perPost, perClient int
+	window             time.Duration
+	salt               [16]byte
+	post, client       map[string][]time.Time
+	lastPrune          time.Time
 }
 
 func newMsgLimits() *msgLimits {
 	l := &msgLimits{perPost: messagesPerPost, perClient: messagesPerClient, window: messageWindow,
 		post: map[string][]time.Time{}, client: map[string][]time.Time{}}
 	_, _ = rand.Read(l.salt[:])
+	return l
+}
+
+// newPhotoLimits is a per-client limiter for uploads; the per-post limit is
+// unused (effectively unlimited).
+func newPhotoLimits() *msgLimits {
+	l := newMsgLimits()
+	l.perClient, l.perPost = photosPerClient, 1<<30
 	return l
 }
 
@@ -101,10 +109,28 @@ func clientAddr(r *http.Request, trusted []netip.Prefix) string {
 	return host
 }
 
+// maxLimiterKeys bounds each limiter map.
+const maxLimiterKeys = 10000
+
+// limiterAddr groups IPv6 clients by their /64 (one subscriber usually owns a
+// whole /64, so per-address keys would be trivial to rotate). IPv4 keeps the
+// full address. Unparseable input is returned unchanged.
+func limiterAddr(addr string) string {
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	a = a.Unmap()
+	if a.Is6() {
+		return netip.PrefixFrom(a, 64).Masked().String()
+	}
+	return a.String()
+}
+
 // clientKey is a salted hash of the client address. It lives in memory only
 // and the salt changes on every restart; the address itself is never kept.
 func (l *msgLimits) clientKey(r *http.Request, trusted []netip.Prefix) string {
-	sum := sha256.Sum256(append(l.salt[:], clientAddr(r, trusted)...))
+	sum := sha256.Sum256(append(l.salt[:], limiterAddr(clientAddr(r, trusted))...))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -116,22 +142,43 @@ func recent(ts []time.Time, cutoff time.Time) []time.Time {
 	return ts[i:]
 }
 
+// prune drops entries with no attempts inside the window. Caller holds mu.
+func (l *msgLimits) prune(cutoff time.Time) {
+	for _, m := range []map[string][]time.Time{l.post, l.client} {
+		for k, ts := range m {
+			if ts = recent(ts, cutoff); len(ts) == 0 {
+				delete(m, k)
+			} else {
+				m[k] = ts
+			}
+		}
+	}
+}
+
 // allow records an attempt and reports whether both limits still hold.
 func (l *msgLimits) allow(postID, clientKey string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-l.window)
 	if now.Sub(l.lastPrune) > l.window {
-		for _, m := range []map[string][]time.Time{l.post, l.client} {
-			for k, ts := range m {
-				if ts = recent(ts, cutoff); len(ts) == 0 {
-					delete(m, k)
-				} else {
-					m[k] = ts
-				}
-			}
-		}
+		l.prune(cutoff)
 		l.lastPrune = now
+	}
+	// Memory bound: each map holds at most maxLimiterKeys entries. When a new
+	// key would exceed that, expired entries are pruned first; if the map is
+	// still full the request is rejected (429) rather than evicting, so a
+	// flood of fresh keys cannot push out the entries of real clients.
+	if _, ok := l.client[clientKey]; !ok && len(l.client) >= maxLimiterKeys {
+		l.prune(cutoff)
+		if len(l.client) >= maxLimiterKeys {
+			return false
+		}
+	}
+	if _, ok := l.post[postID]; !ok && len(l.post) >= maxLimiterKeys {
+		l.prune(cutoff)
+		if len(l.post) >= maxLimiterKeys {
+			return false
+		}
 	}
 	pt, ct := recent(l.post[postID], cutoff), recent(l.client[clientKey], cutoff)
 	if len(pt) >= l.perPost || len(ct) >= l.perClient {

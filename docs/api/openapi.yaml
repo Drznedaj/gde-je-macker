@@ -36,6 +36,32 @@ paths:
               schema: { $ref: "#/components/schemas/PhotoRef" }
         "413": { description: Too large }
         "415": { description: Unsupported type }
+        "429":
+          description: Too many uploads from this client (in-memory limit, no addresses stored)
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait }
+        "503":
+          description: All image decoders are busy; retry
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait }
+  /media/{file}:
+    get:
+      summary: Fetch a stored photo (WebP). Only photos of publicly visible posts are served.
+      parameters:
+        - name: file
+          in: path
+          required: true
+          description: Photo id plus ".webp", as given by PhotoRef.url
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$'
+      responses:
+        "200":
+          description: The photo
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        "404": { description: "Unknown name, photo not found, or its post is not public" }
   /posts:
     get:
       summary: List active posts in a bounding box (moderation pending or approved; held and rejected are hidden)
