@@ -1,7 +1,7 @@
 // Private messages (ADR 0003): finder form, owner inbox in the manage view, owner Web Push opt-in.
 // The manage token is only sent in the X-Manage-Token header by api.js.
 import { VAPID_PUBLIC_KEY } from './config.js';
-import { MOCK, ApiError, sendMessage, listMessages, deleteMessage, setOwnerPush, clearOwnerPush } from './api.js';
+import { MOCK, ApiError, sendMessage, listMessages, deleteMessage, reportMessage, setOwnerPush, clearOwnerPush } from './api.js';
 import { t, getLang } from './i18n.js';
 
 const el = (tag, props = {}, ...kids) => {
@@ -127,15 +127,27 @@ export function ownerInbox(postId, token, onBadToken) {
         try { await deleteMessage(postId, m.id, token); render(msgs.filter((x) => x.id !== m.id)); status.textContent = t('msg.deleted'); }
         catch (err) { fail(err, 'msg.err_delete'); }
       });
+      const rep = el('button', { type: 'button', className: 'report' }, t('msg.report'));
+      rep.setAttribute('aria-label', t('msg.report_n', { time: fmtTime(m.created_at) }));
+      rep.addEventListener('click', async () => {
+        if (!confirm(t('msg.report_confirm'))) return;
+        try { await reportMessage(postId, m.id, token); render(msgs.filter((x) => x.id !== m.id)); status.textContent = t('msg.reported'); }
+        catch (err) { fail(err, 'msg.err_report'); }
+      });
       return el('li', { className: m.read_at ? '' : 'unread' },
         el('small', {}, fmtTime(m.created_at), m.read_at ? '' : ` · ${t('msg.new')}`),
-        el('p', {}, m.body), el('div', { className: 'row' }, del));
+        el('p', {}, m.body), el('div', { className: 'row' }, del, rep));
     }));
   };
   toggle.addEventListener('click', async () => {
     toggle.disabled = true;
     try {
-      if (pushOn().includes(postId)) { await clearOwnerPush(postId, token); await unsubscribe(); setPushOn(postId, false); status.textContent = t('push.disabled'); }
+      if (pushOn().includes(postId)) {
+        await clearOwnerPush(postId, token); // only this post's registration
+        setPushOn(postId, false);
+        if (!pushOn().length) await unsubscribe(); // browser subscription stays while another post uses it
+        status.textContent = t('push.disabled');
+      }
       else { await setOwnerPush(postId, token, await subscribe()); setPushOn(postId, true); status.textContent = t('push.enabled'); }
     } catch (err) {
       if (err instanceof ApiError) fail(err, 'push.err');

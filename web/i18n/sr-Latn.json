@@ -130,5 +130,10 @@
  "push.enabled": "Obaveštenja su uključena.",
  "push.disabled": "Obaveštenja su isključena.",
  "push.denied": "Obaveštenja su blokirana u podešavanjima pregledača.",
- "push.err": "Promena obaveštenja nije uspela. Pokušajte ponovo."
+ "push.err": "Promena obaveštenja nije uspela. Pokušajte ponovo.",
+ "msg.report": "Prijavi",
+ "msg.report_n": "Prijavi poruku od {time}",
+ "msg.report_confirm": "Prijaviti ovu poruku moderatorima? Biće sakrivena iz vašeg sandučeta.",
+ "msg.reported": "Poruka je prijavljena i sakrivena.",
+ "msg.err_report": "Poruka nije prijavljena."
 }

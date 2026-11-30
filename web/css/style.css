@@ -67,3 +67,10 @@ label.inline{display:inline-block!important;margin-right:12px!important}
 .msgs li.unread{border-left:6px solid var(--accent)}
 .msgs p{margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .row{flex-wrap:wrap}
+/* 360 px: header and filters must not overflow */
+.top{flex-wrap:wrap}
+.top h1{min-width:0;flex:1 1 120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top .lang select,.top #new-post{max-width:100%}
+.filters label{min-width:0;flex:1 1 90px}
+.filters select{width:100%;min-width:0;text-overflow:ellipsis}
+@media (max-width:400px){.top{gap:6px;padding:8px}.filters{padding:8px}#new-post{padding:6px 8px}}
