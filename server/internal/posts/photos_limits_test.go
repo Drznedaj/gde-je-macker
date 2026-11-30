@@ -11,11 +11,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
 func photoHandler(t *testing.T) (*Handler, *http.ServeMux) {
 	t.Helper()
-	h := &Handler{store: &Store{photoDir: t.TempDir()}, log: quiet, now: time.Now,
+	h := &Handler{store: &Store{photos: storage.NewDisk(t.TempDir())}, log: quiet, now: time.Now,
 		photoLimits: newPhotoLimits(), photoSem: make(chan struct{}, 2), photoWait: 50 * time.Millisecond,
 		trusted: defaultTrusted}
 	mux := http.NewServeMux()

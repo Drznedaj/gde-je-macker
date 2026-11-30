@@ -1,6 +1,7 @@
 package posts
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,11 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 	"github.com/gen2brain/webp"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -42,8 +42,8 @@ func (e validationError) Error() string { return "validation failed" }
 
 // Store is the Postgres-backed posts repository.
 type Store struct {
-	pool     *pgxpool.Pool
-	photoDir string
+	pool   *pgxpool.Pool
+	photos storage.Store
 }
 
 // PhotoRef is the public view of a photo.
@@ -85,8 +85,6 @@ func round3(f float64) float64 { return math.Round(f*1000) / 1000 }
 
 func photoURL(id string) string { return "/api/v1/media/" + id + ".webp" }
 
-func (s *Store) photoPath(id string) string { return filepath.Join(s.photoDir, id+".webp") }
-
 // newToken returns a 256-bit base64url token and its SHA-256 hash. The token
 // has high entropy, so a fast hash is enough; only the hash is stored.
 func newToken() (token string, hash []byte, err error) {
@@ -103,32 +101,22 @@ func hashToken(t string) []byte {
 	return h[:]
 }
 
-// SavePhoto writes a processed WebP under a fresh id. It is attached to a
+// photoKey is the storage key of a photo.
+func photoKey(id string) string { return id + ".webp" }
+
+// SavePhoto stores a processed WebP under a fresh id. It is attached to a
 // post later through photo_ids.
-func (s *Store) SavePhoto(id string, webp []byte) error {
-	if err := os.MkdirAll(s.photoDir, 0o750); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.photoDir, "upload-*.tmp")
-	if err != nil {
-		return err
-	}
-	_, werr := tmp.Write(webp)
-	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), s.photoPath(id)); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+func (s *Store) SavePhoto(ctx context.Context, id string, webp []byte) error {
+	return s.photos.Put(ctx, photoKey(id), bytes.NewReader(webp), int64(len(webp)), "image/webp")
 }
 
+// removePhotoFiles deletes photo objects after the database rows are gone.
+// It uses its own context so a cancelled request cannot leave files behind.
 func (s *Store) removePhotoFiles(ids []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	for _, id := range ids {
-		_ = os.Remove(s.photoPath(id))
+		_ = s.photos.Delete(ctx, photoKey(id))
 	}
 }
 
@@ -184,9 +172,12 @@ func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []s
 	keep := map[string]bool{}
 	for i, id := range ids {
 		keep[id] = true
-		f, err := os.Open(s.photoPath(id))
-		if err != nil {
+		f, _, err := s.photos.Get(ctx, photoKey(id))
+		if errors.Is(err, storage.ErrNotFound) {
 			return nil, validationError{fieldErrors{"photo_ids": "unknown photo " + id}}
+		}
+		if err != nil {
+			return nil, err
 		}
 		cfg, err := webp.DecodeConfig(f)
 		f.Close()
@@ -461,24 +452,17 @@ func (s *Store) SweepRetention(ctx context.Context) (int64, error) {
 // that were last written before cutoff, plus stale temp files. Uploads have no
 // database row until they are attached, so the file's age is the clock.
 func (s *Store) SweepOrphanPhotos(ctx context.Context, cutoff time.Time) (int, error) {
-	entries, err := os.ReadDir(s.photoDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
+	objs, err := s.photos.List(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
-	for _, e := range entries {
-		name := e.Name()
+	for _, o := range objs {
+		name := o.Key
 		stem, hasExt := strings.CutSuffix(name, ".webp")
 		isPhoto := hasExt && uuidRe.MatchString(stem)
 		isTmp := strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".tmp")
-		if e.IsDir() || !(isPhoto || isTmp) {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil || info.ModTime().After(cutoff) {
+		if !(isPhoto || isTmp) || o.ModTime.After(cutoff) {
 			continue
 		}
 		if isPhoto {
@@ -493,11 +477,10 @@ func (s *Store) SweepOrphanPhotos(ctx context.Context, cutoff time.Time) (int, e
 		// Narrow the race with a concurrent upload or attach: re-check the
 		// mtime right before removing. (An attach in the last microseconds
 		// can still lose its file; the post then drops the photo, see setPhotos.)
-		path := filepath.Join(s.photoDir, name)
-		if fi, err := os.Stat(path); err != nil || fi.ModTime().After(cutoff) {
+		if m, err := s.photos.Stat(ctx, name); err != nil || m.ModTime.After(cutoff) {
 			continue
 		}
-		if os.Remove(path) == nil {
+		if s.photos.Delete(ctx, name) == nil {
 			n++
 		}
 	}
