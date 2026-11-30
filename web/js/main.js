@@ -211,11 +211,17 @@ const filters = {
   list: hasUrlFilters ? fromUrl() : { kind: 'lost', species: '', days: '' },
 };
 let view = 'map';
+// >= 800 px list and map are side by side (no tabs): the one filter bar uses the list set.
+const wide = matchMedia('(min-width:800px)');
+const activeSet = () => (wide.matches ? 'list' : view);
+let shownSet = null; // set currently shown in the selects
 function saveFilters() {
-  for (const [k, id] of Object.entries(FILTER_IDS)) filters[view][k] = $(id).value;
+  if (!shownSet) return;
+  for (const [k, id] of Object.entries(FILTER_IDS)) filters[shownSet][k] = $(id).value;
 }
 function showFilters() {
-  for (const [k, id] of Object.entries(FILTER_IDS)) $(id).value = filters[view][k];
+  shownSet = activeSet();
+  for (const [k, id] of Object.entries(FILTER_IDS)) $(id).value = filters[shownSet][k];
 }
 
 function init() {
@@ -233,7 +239,10 @@ function init() {
     $(id).addEventListener('change', () => { saveFilters(); load(); });
   }
   const setView = (v) => {
-    if (v !== view) { saveFilters(); view = v; showFilters(); if (map) load(); }
+    if (v !== view) {
+      saveFilters(); view = v;
+      if (activeSet() !== shownSet) { showFilters(); if (map) load(); }
+    }
     document.body.dataset.view = v;
     $('tab-map').setAttribute('aria-pressed', v === 'map');
     $('tab-list').setAttribute('aria-pressed', v === 'list');
@@ -242,6 +251,10 @@ function init() {
   $('tab-map').addEventListener('click', () => setView('map'));
   $('tab-list').addEventListener('click', () => setView('list'));
   showFilters();
+  wide.addEventListener('change', () => {
+    if (activeSet() === shownSet) return;
+    saveFilters(); showFilters(); load();
+  });
   setView('map');
   initMap();
   initPostForm({ getMap: () => map, onChanged: () => load() });
