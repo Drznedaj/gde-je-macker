@@ -1,5 +1,5 @@
 import { BRAND, MAP, DEBOUNCE_MS } from './config.js';
-import { listPosts, getPost, reportPost, MOCK } from './api.js';
+import { listPosts, getPost, reportPost, listReunited, MOCK } from './api.js';
 import { initPostForm, isPicking, manageButton } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
 import { contactBlock, messageForm } from './messages.js';
@@ -200,6 +200,45 @@ async function openDetail(id) {
   if (!dlg.open) dlg.showModal();
 }
 
+// "We helped them get found": photo + name only, opened from a button above the list. Not on the map.
+const KEPT_PAGE = 24;
+function initReunited() {
+  const dlg = el('dialog', { id: 'reunited-dlg' });
+  dlg.setAttribute('aria-labelledby', 'ru-title');
+  document.body.append(dlg);
+  const open = el('button', { type: 'button', id: 'open-reunited', className: 'reunited-open' });
+  open.dataset.i18n = 'reunited.open';
+  open.textContent = t('reunited.open');
+  $('list-panel').prepend(open);
+  let offset = 0;
+  const grid = el('ul', { className: 'kept' });
+  const msg = el('p', { role: 'status' });
+  const more = el('button', { type: 'button', hidden: true }, t('reunited.more'));
+  const loadPage = async () => {
+    try {
+      const page = await listReunited({ limit: KEPT_PAGE, offset });
+      offset += page.length;
+      for (const k of page) {
+        grid.append(el('li', {}, el('img', { src: k.photo, alt: k.name, loading: 'lazy' }), el('b', {}, k.name)));
+      }
+      more.hidden = page.length < KEPT_PAGE;
+      msg.textContent = grid.children.length ? '' : t('reunited.empty');
+    } catch { msg.textContent = t('reunited.err'); }
+  };
+  more.addEventListener('click', loadPage);
+  const show = () => {
+    offset = 0; grid.replaceChildren();
+    const close = el('button', { type: 'button' }, t('close'));
+    close.addEventListener('click', () => dlg.close());
+    more.textContent = t('reunited.more');
+    dlg.replaceChildren(el('h2', { id: 'ru-title' }, t('reunited.title')), grid, msg, el('div', { className: 'row' }, more, close));
+    if (!dlg.open) dlg.showModal();
+    loadPage();
+  };
+  open.addEventListener('click', show);
+  document.addEventListener('langchange', () => { if (dlg.open) show(); });
+}
+
 // Filters are kept per tab. List defaults: lost, any species, any time. Map: all.
 // If the URL carries ?kind=&species=&days=, those values start both tabs instead.
 const FILTER_IDS = { kind: 'f-kind', species: 'f-species', days: 'f-days' };
@@ -257,6 +296,7 @@ function init() {
   });
   setView('map');
   initMap();
+  initReunited();
   initPostForm({ getMap: () => map, onChanged: () => load() });
 }
 

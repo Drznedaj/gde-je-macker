@@ -141,5 +141,14 @@
  "msg.report_confirm": "Prijaviti ovu poruku moderatorima? Biće sakrivena iz vašeg sandučeta.",
  "msg.reported": "Poruka je prijavljena i sakrivena.",
  "msg.err_report": "Poruka nije prijavljena.",
- "map.no_tiles": "Mapa nije napravljena. Pokrenite: make tiles"
+ "map.no_tiles": "Mapa nije napravljena. Pokrenite: make tiles",
+ "keep.label": "Sačuvaj ime i prvu fotografiju u odeljku „Pomogli smo da se pronađu“. Sve ostalo se briše.",
+ "keep.no_name": "Oglas nema ime, pa nema šta da se sačuva.",
+ "keep.err_422": "Čuvanje nije moguće jer oglas nema ime.",
+ "keep.err_409": "Rok od 14 dana za čuvanje je istekao.",
+ "reunited.title": "Pomogli smo da se pronađu",
+ "reunited.open": "Pomogli smo da se pronađu",
+ "reunited.empty": "Još nema sačuvanih priča.",
+ "reunited.more": "Prikaži još",
+ "reunited.err": "Nije moguće učitati."
 }
