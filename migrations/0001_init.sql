@@ -11,18 +11,19 @@ CREATE TYPE moderation_state AS ENUM ('pending', 'approved', 'held', 'rejected')
 CREATE TYPE moderation_stage AS ENUM ('deterministic', 'omni', 'llm', 'human');
 CREATE TYPE alert_stage AS ENUM ('none', 'initial', 'widened');
 CREATE TYPE density_class AS ENUM ('urban', 'suburban', 'rural');
+CREATE TYPE outcome_kind AS ENUM ('reunited', 'expired', 'removed');
 
 CREATE TABLE posts (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  kind            post_kind NOT NULL,
-  species         species NOT NULL,
+  kind            post_kind,                         -- NULL only for a kept reunited post (ADR 0005)
+  species         species,
   sex             pet_sex NOT NULL DEFAULT 'unknown',
   neutered        tri_state NOT NULL DEFAULT 'unknown',
   goes_outside    tri_state NOT NULL DEFAULT 'unknown',
   name            text CHECK (char_length(name) <= 80),
   description     text NOT NULL DEFAULT '' CHECK (char_length(description) <= 2000),
-  last_seen_point geography(Point, 4326) NOT NULL,  -- exact; the public API serves it rounded (see ADR 0002)
-  last_seen_at    timestamptz NOT NULL,
+  last_seen_point geography(Point, 4326),           -- exact; the public API serves it rounded (see ADR 0002)
+  last_seen_at    timestamptz,
   contact         text CHECK (contact IS NULL OR char_length(contact) BETWEEN 3 AND 200), -- optional, poster-provided, public (ADR 0003)
   density         density_class,
   radius_m        integer CHECK (radius_m > 0),     -- computed from config/radius.yaml
@@ -32,9 +33,16 @@ CREATE TABLE posts (
   manage_token_hash bytea NOT NULL,                 -- hash only; token lives in the owner's secret link
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
-  reunited_at     timestamptz,
+  reunited_at     timestamptz,                      -- kept posts: first day of the reunited month only
   expires_at      timestamptz NOT NULL,
-  CHECK (expires_at > created_at)
+  keep_after_reunion boolean NOT NULL DEFAULT false, -- poster opt-in, ADR 0005
+  CHECK (expires_at > created_at),
+  -- A kept reunited post is stripped to name + cover photo (ADR 0005); every other post is complete.
+  CHECK (
+    (status = 'reunited' AND keep_after_reunion AND kind IS NULL AND species IS NULL
+       AND last_seen_point IS NULL AND last_seen_at IS NULL AND contact IS NULL AND description = '')
+    OR (kind IS NOT NULL AND species IS NOT NULL AND last_seen_point IS NOT NULL AND last_seen_at IS NOT NULL)
+  )
 );
 -- Public listings and map: only active posts that are pending or approved (not held/rejected).
 -- Queries MUST repeat this predicate to use these partial indexes.
@@ -45,6 +53,7 @@ CREATE INDEX posts_public_recent_idx ON posts (created_at DESC)
 CREATE INDEX posts_expiry_idx ON posts (expires_at) WHERE status = 'active';
 CREATE INDEX posts_cleanup_idx ON posts (expires_at) WHERE status <> 'active';  -- retention sweep
 CREATE INDEX posts_pending_idx ON posts (created_at) WHERE moderation = 'pending';
+CREATE INDEX posts_kept_idx ON posts (reunited_at DESC, id DESC) WHERE status = 'reunited' AND keep_after_reunion;  -- gallery
 
 CREATE TABLE post_photos (
   id       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -108,6 +117,22 @@ CREATE TABLE reunion_distances (
   created_at     timestamptz NOT NULL DEFAULT now()
 );
 
+-- Anonymous statistics (ADR 0005): one row per closed post, written when the post leaves the
+-- database or is marked reunited. No post id, no device, no exact point, month not day,
+-- bucketed duration. Never deleted with the post.
+CREATE TABLE post_outcomes (
+  id            bigserial PRIMARY KEY,
+  kind          post_kind NOT NULL,
+  species       species NOT NULL,
+  outcome       outcome_kind NOT NULL,
+  area          text NOT NULL CHECK (char_length(area) = 5),         -- geohash precision 5, about 5 km
+  posted_month  date NOT NULL CHECK (posted_month = date_trunc('month', posted_month)::date),
+  days_bucket   text NOT NULL CHECK (days_bucket IN ('0-1', '2-3', '4-7', '8-14', '15-30', '31+')),
+  photo_count   smallint NOT NULL CHECK (photo_count BETWEEN 0 AND 10),
+  contact_given boolean NOT NULL,
+  radius_class  density_class                                         -- the density class that set the alert radius
+);
+
 -- Planned for later (sightings feature): table exists, no API or UI in the MVP.
 CREATE TABLE sightings (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -145,5 +170,5 @@ CREATE TABLE post_owner_push (
 );
 
 -- +goose Down
-DROP TABLE IF EXISTS post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
-DROP TYPE IF EXISTS density_class, alert_stage, moderation_stage, moderation_state, post_status, tri_state, pet_sex, species, post_kind;
+DROP TABLE IF EXISTS post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
+DROP TYPE IF EXISTS outcome_kind, density_class, alert_stage, moderation_stage, moderation_state, post_status, tri_state, pet_sex, species, post_kind;

@@ -46,15 +46,16 @@ to this one bucket with Object Read & Write. Then, with any S3 client (AWS CLI s
 export AWS_ACCESS_KEY_ID=...  AWS_SECRET_ACCESS_KEY=...  AWS_DEFAULT_REGION=fsn1
 EP=https://fsn1.your-objectstorage.com
 
-aws --endpoint-url $EP s3api put-bucket-lifecycle-configuration --bucket gde-je-macker-photos \
-  --lifecycle-configuration '{"Rules":[{"ID":"expire-60d","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":60}}]}'
-aws --endpoint-url $EP s3api get-bucket-lifecycle-configuration --bucket gde-je-macker-photos
 aws --endpoint-url $EP s3api get-bucket-acl --bucket gde-je-macker-photos     # must not grant public read
 ```
 
-Why 60 days: posts are never renewed past 30 days and are deleted 14 days after they stop being active, so a
-photo lives at most 44 days. The rule is only a backstop for files the sweeps miss; the server deletes
-photos itself (post delete, retention sweep, orphan sweep, all through the driver).
+**No bucket lifecycle rule.** If a 60-day lifecycle rule was already applied to the bucket, delete it (for example `aws --endpoint-url $EP s3api delete-bucket-lifecycle --bucket gde-je-macker-photos`).
+
+ Do not add one (not even a blanket expiry): photos of reunited posts that the
+poster chose to keep (ADR 0005) must never expire. The app sweep is the only deleter. The server deletes photos
+itself, always through the driver: post delete, retention sweep (14 days after a post stops being active, never
+for kept reunited posts), orphan sweep and the strip that keeps only the cover photo. If a lifecycle rule is ever
+wanted, it must be scoped to a prefix that kept photos never use.
 
 Switching drivers does not move existing photos. Copy them first if needed, for example
 `aws s3 sync ./photos s3://gde-je-macker-photos/ --endpoint-url $EP`, then change the variables and restart.

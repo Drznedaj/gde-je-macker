@@ -287,8 +287,14 @@ func (s *Store) IsPublic(ctx context.Context, id string) (bool, error) {
 
 // AddMessage stores a message in the given moderation state.
 func (s *Store) AddMessage(ctx context.Context, postID, body, state string) (id string, created time.Time, err error) {
+	// FOR SHARE blocks on a concurrent reunite/delete (which locks the row) and then
+	// re-reads the post, so no message can be added once the post stopped being public.
 	err = s.pool.QueryRow(ctx, `INSERT INTO post_messages (post_id, body, moderation)
-		VALUES ($1, $2, $3::moderation_state) RETURNING id::text, created_at`, postID, body, state).Scan(&id, &created)
+		SELECT id, $2, $3::moderation_state FROM posts WHERE id = $1 AND `+publicPredicate+` FOR SHARE
+		RETURNING id::text, created_at`, postID, body, state).Scan(&id, &created)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errNotFound
+	}
 	return
 }
 
@@ -351,11 +357,14 @@ func (s *Store) ReportMessage(ctx context.Context, postID, mid string) error {
 
 // SetOwnerPush stores the one endpoint of a post, replacing any earlier one.
 func (s *Store) SetOwnerPush(ctx context.Context, postID string, p OwnerPush) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO post_owner_push (post_id, transport, endpoint, p256dh, auth)
-		VALUES ($1, $2, $3, $4, $5)
+	tag, err := s.pool.Exec(ctx, `INSERT INTO post_owner_push (post_id, transport, endpoint, p256dh, auth)
+		SELECT id, $2, $3, $4, $5 FROM posts WHERE id = $1 AND status = 'active' FOR SHARE
 		ON CONFLICT (post_id) DO UPDATE SET transport = EXCLUDED.transport, endpoint = EXCLUDED.endpoint,
 			p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, created_at = now()`,
 		postID, p.Transport, p.Endpoint, nilIfEmpty(p.P256dh), nilIfEmpty(p.Auth))
+	if err == nil && tag.RowsAffected() == 0 {
+		return errNotActive // reunited, expired or gone: no endpoint may outlive an active post
+	}
 	return err
 }
 
@@ -454,8 +463,8 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 	state := checkMessage(body)
 	mid, created, err := h.store.AddMessage(r.Context(), id, body, state)
 	if err != nil {
-		// A post deleted between the check and the insert is a plain 404.
-		if isFKViolation(err) {
+		// A post deleted or reunited between the check and the insert is a plain 404.
+		if errors.Is(err, errNotFound) || isFKViolation(err) {
 			writeErr(w, http.StatusNotFound, "not_found")
 			return
 		}
@@ -563,7 +572,12 @@ func (h *Handler) putOwnerPush(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, errs)
 		return
 	}
-	if err := h.store.SetOwnerPush(r.Context(), id, OwnerPush{in.Transport, in.Endpoint, in.P256dh, in.Auth}); err != nil {
+	err := h.store.SetOwnerPush(r.Context(), id, OwnerPush{in.Transport, in.Endpoint, in.P256dh, in.Auth})
+	if errors.Is(err, errNotActive) {
+		writeErr(w, http.StatusConflict, "not_active")
+		return
+	}
+	if err != nil {
 		h.internal(w, "set owner push failed", err)
 		return
 	}

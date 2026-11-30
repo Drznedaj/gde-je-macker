@@ -71,6 +71,15 @@ label.inline{display:inline-block!important;margin-right:12px!important}
 .msgs li.unread{border-left:6px solid var(--accent)}
 .msgs p{margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .row{flex-wrap:wrap}
+.keep{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.keep label{display:flex;gap:8px;align-items:flex-start}
+.keep input{width:20px;height:20px;margin-top:2px;flex:none}
+.keep small{display:block;color:#555}
+.reunited-open{width:100%;margin-bottom:8px;background:#fff;border:1px solid var(--line);border-radius:6px}
+.kept{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.kept li{display:flex;flex-direction:column;gap:4px;min-width:0}
+.kept img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:#ddd}
+.kept b{overflow-wrap:anywhere}
 /* 360 px: header and filters must not overflow */
 .top{flex-wrap:wrap}
 .top h1{min-width:0;flex:1 1 120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

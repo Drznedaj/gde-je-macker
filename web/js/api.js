@@ -157,10 +157,36 @@ export async function renewPost(id, token) {
   if (!res.ok) throw new ApiError(res.status);
 }
 
+// The opt-in checkbox (messages.js) records its state here; the manage "reunited" button reads it.
+const keepPref = new Map();
+export const setKeepPref = (id, keep) => { keepPref.set(id, !!keep); };
+
+let mockKept; // mock only: reunited posts kept by the owner ({id, name, photo})
+async function keptFixtures() {
+  mockKept ??= await (await fetch(new URL('../fixtures/reunited.json', import.meta.url))).json();
+  return mockKept;
+}
+
 export async function reunitePost(id, token) {
-  if (MOCK) { (await mockManage(id, token)).status = 'reunited'; return; }
-  const res = await fetch(`${API_BASE}/posts/${post(id)}/reunite`, jsonReq(token, {}));
+  const keep = keepPref.get(id) === true;
+  if (MOCK) {
+    const p = await mockManage(id, token);
+    if (keep && !p.name) throw new ApiError(422);
+    p.status = 'reunited';
+    if (keep) (await keptFixtures()).unshift({ id: p.id, name: p.name, photo: p.photos?.[0]?.url ?? '' });
+    return { status: 'reunited', keep };
+  }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/reunite`, jsonReq(token, { keep }));
   if (!res.ok) throw new ApiError(res.status);
+  return res.json();
+}
+
+/** Kept reunited posts, newest first: [{id, name, photo}]. */
+export async function listReunited({ limit = 24, offset = 0 } = {}) {
+  if (MOCK) return (await keptFixtures()).slice(offset, offset + limit);
+  const res = await fetch(`${API_BASE}/reunited?${new URLSearchParams({ limit: String(limit), offset: String(offset) })}`);
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json();
 }
 
 // ---- Private messages (ADR 0003). Mock triggers: body containing "#422" -> 422, "#429" -> 429, "#404" -> 404. ----
