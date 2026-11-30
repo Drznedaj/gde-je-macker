@@ -19,6 +19,8 @@ async function fixtures() {
   return fixtureCache;
 }
 
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** @param {{bbox:number[], kind?:string, species?:string, sinceDays?:number, limit?:number}} q */
 export async function listPosts({ bbox, kind, species, sinceDays, limit = 200 }, signal) {
   const since = sinceDays ? new Date(Date.now() - sinceDays * 864e5) : null;
@@ -30,6 +32,8 @@ export async function listPosts({ bbox, kind, species, sinceDays, limit = 200 },
       .filter((p) => !kind || p.kind === kind)
       .filter((p) => !species || p.species === species)
       .filter((p) => !since || new Date(p.created_at) > since)
+      // Same order as the API: last_seen_at DESC, created_at DESC, id DESC.
+      .sort((a, b) => cmp(b.last_seen_at, a.last_seen_at) || cmp(b.created_at, a.created_at) || cmp(b.id, a.id))
       .slice(0, limit);
   }
   const qs = new URLSearchParams({ bbox: bbox.join(','), limit: String(limit) });
