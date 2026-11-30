@@ -1,9 +1,18 @@
 # Local database helpers. Needs Docker with either the compose plugin ("docker compose")
 # or the standalone "docker-compose". Override with: make COMPOSE="docker-compose" db-up
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
-PSQL = $(COMPOSE) exec -T db psql -U macker -d macker -v ON_ERROR_STOP=1 -q
 
-.PHONY: run test db-up db-down db-migrate db-reset db-psql tiles vendor
+# One shared Postgres (compose project "gde-je-macker"), one logical database per checkout:
+# "macker" in the main checkout, "macker_wt_NNN" in a folder named wt-NNN.
+# Override with: make DB_NAME=my_db db-reset
+WT_NUM := $(patsubst wt-%,%,$(filter wt-%,$(notdir $(CURDIR))))
+DB_NAME ?= $(if $(WT_NUM),macker_wt_$(WT_NUM),macker)
+DB_URL = postgres://macker:macker@127.0.0.1:5432/$(DB_NAME)?sslmode=disable
+PSQL = $(COMPOSE) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
+# Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
+PSQL_ADMIN = $(COMPOSE) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
+
+.PHONY: run test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 	$(COMPOSE) up -d
@@ -16,25 +25,46 @@ db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 db-down:      ## stop the database (data is kept)
 	$(COMPOSE) down
 
-db-migrate:   ## apply the "Up" section of every migration, in order
+db-create:    ## create $(DB_NAME) if it does not exist
+	@test -n "$(DB_NAME)" || { echo "DB_NAME is empty" >&2; exit 1; }
+	@$(PSQL_ADMIN) -c "SELECT 1 FROM pg_database WHERE datname = '$(DB_NAME)'" | grep -q 1 \
+	  || { echo "creating database $(DB_NAME)"; $(PSQL_ADMIN) -c 'CREATE DATABASE "$(DB_NAME)"'; }
+
+db-migrate: db-create  ## apply the "Up" section of every migration to $(DB_NAME), in order
 	@for f in migrations/*.sql; do \
-	  echo "applying $$f"; \
+	  echo "applying $$f to $(DB_NAME)"; \
 	  sed -n '/-- +goose Up/,/-- +goose Down/p' $$f | sed '/-- +goose/d' | $(PSQL) || exit 1; \
 	done
 
-db-reset:     ## wipe all local data and re-apply migrations
-	$(COMPOSE) down -v
+db-reset:     ## drop and re-create ONLY $(DB_NAME), then migrate
+	@test -n "$(DB_NAME)" || { echo "refusing to drop: DB_NAME is empty" >&2; exit 1; }
 	$(MAKE) db-up
+	@echo "dropping database $(DB_NAME)"
+	@$(PSQL_ADMIN) -c 'DROP DATABASE IF EXISTS "$(DB_NAME)" WITH (FORCE)'
 	$(MAKE) db-migrate
 
-db-psql:      ## open a psql shell
-	$(COMPOSE) exec db psql -U macker -d macker
+db-psql:      ## open a psql shell on $(DB_NAME)
+	$(COMPOSE) exec db psql -U macker -d $(DB_NAME)
 
-run:          ## run the API server locally (needs make db-up)
-	cd server && go run ./cmd/server
+db-list:      ## list the per-worktree databases (macker_wt_*)
+	@$(PSQL_ADMIN) -c "SELECT datname FROM pg_database WHERE datname LIKE 'macker\_wt\_%' ORDER BY 1"
 
-test:         ## go vet + go test
-	cd server && go vet ./... && go test ./...
+db-drop-stale: ## drop macker_wt_NNN databases whose ../wt-NNN folder no longer exists
+	@for d in $$($(PSQL_ADMIN) -c "SELECT datname FROM pg_database WHERE datname LIKE 'macker\_wt\_%'" | tr -d '\r'); do \
+	  n=$${d#macker_wt_}; \
+	  if [ -d "../wt-$$n" ]; then echo "keeping $$d (../wt-$$n exists)"; \
+	  else echo "dropping $$d"; $(PSQL_ADMIN) -c "DROP DATABASE IF EXISTS \"$$d\" WITH (FORCE)" || exit 1; fi; \
+	done
+
+db-nuke:      ## DANGER: delete the shared container AND volume, wiping EVERY checkout's data
+	@echo "WIPING the shared Postgres volume: all checkouts lose their data" >&2
+	$(COMPOSE) down -v
+
+run:          ## run the API server locally against $(DB_NAME) (needs make db-up)
+	cd server && DATABASE_URL="$(DB_URL)" go run ./cmd/server
+
+test:         ## go vet + go test against $(DB_NAME)
+	cd server && TEST_DATABASE_URL="$(DB_URL)" DATABASE_URL="$(DB_URL)" go vet ./... && TEST_DATABASE_URL="$(DB_URL)" DATABASE_URL="$(DB_URL)" go test ./...
 
 # --- Self-hosted basemap (story 010, see docs/map.md) ---
 MAPLIBRE_VERSION ?= 4.7.1

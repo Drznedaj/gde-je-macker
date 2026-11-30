@@ -175,6 +175,9 @@ func testDSN() string {
 	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
 		return v
 	}
+	if v := os.Getenv("DATABASE_URL"); v != "" {
+		return v
+	}
 	return "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
 }
 

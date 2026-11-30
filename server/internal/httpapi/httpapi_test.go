@@ -122,7 +122,10 @@ func TestV1HandlerMountedAndLoggedByPattern(t *testing.T) {
 
 // Integration test: skipped when no Postgres is reachable.
 func TestHealthzIntegration(t *testing.T) {
-	url := os.Getenv("DATABASE_URL")
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		url = os.Getenv("DATABASE_URL")
+	}
 	if url == "" {
 		url = "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
 	}
