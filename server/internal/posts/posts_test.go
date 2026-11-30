@@ -511,3 +511,50 @@ func TestExpiry(t *testing.T) {
 		t.Fatalf("renewed post hidden: %d", c)
 	}
 }
+
+// TestListOrder: newest last_seen_at first, ties by created_at DESC, then id.
+func TestListOrder(t *testing.T) {
+	e := newEnv(t)
+	mk := func(name string) string {
+		b := validPost()
+		b["name"] = name
+		b["last_seen_point"] = map[string]float64{"lat": 43.3001, "lon": 21.9001}
+		p, code := e.create(b)
+		if code != http.StatusCreated {
+			t.Fatalf("create %s: %d", name, code)
+		}
+		return p.ID
+	}
+	oldSeen, newSeen, tie1, tie2 := mk("oldseen"), mk("newseen"), mk("tie-older"), mk("tie-newer")
+	seenTie := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+	set := func(id string, seen time.Time, createdAgo time.Duration) {
+		if _, err := e.pool.Exec(context.Background(),
+			`UPDATE posts SET last_seen_at = $2, created_at = $3 WHERE id = $1`,
+			id, seen, time.Now().Add(-createdAgo)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// oldseen was created last on purpose: created_at must not drive the order.
+	set(oldSeen, time.Now().Add(-5*time.Hour), 1*time.Minute)
+	set(newSeen, time.Now().Add(-1*time.Hour), 50*time.Minute)
+	set(tie1, seenTie, 40*time.Minute)
+	set(tie2, seenTie, 30*time.Minute)
+
+	code, b := e.do("GET", "/api/v1/posts?bbox=21.9,43.3,21.91,43.31", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list: %d %s", code, b)
+	}
+	var got []Post
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{newSeen, tie2, tie1, oldSeen}
+	if len(got) != len(want) {
+		t.Fatalf("got %d posts, want %d", len(got), len(want))
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Fatalf("position %d: got %s, want %s", i, got[i].ID, id)
+		}
+	}
+}

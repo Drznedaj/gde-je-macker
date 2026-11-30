@@ -274,7 +274,8 @@ type ListFilter struct {
 	Limit                    int
 }
 
-// List returns public posts in a bounding box, newest first.
+// List returns public posts in a bounding box, newest sighting first
+// (last_seen_at DESC, then created_at DESC, then id DESC).
 func (s *Store) List(ctx context.Context, f ListFilter) ([]Post, error) {
 	args := []any{f.West, f.South, f.East, f.North}
 	q := `SELECT ` + postColumns + ` FROM posts WHERE ` + publicPredicate +
@@ -292,7 +293,7 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Post, error) {
 		q += fmt.Sprintf(` AND created_at > $%d`, len(args))
 	}
 	args = append(args, f.Limit)
-	q += fmt.Sprintf(` ORDER BY created_at DESC LIMIT $%d`, len(args))
+	q += fmt.Sprintf(` ORDER BY last_seen_at DESC, created_at DESC, id DESC LIMIT $%d`, len(args))
 
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {

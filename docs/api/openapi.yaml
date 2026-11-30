@@ -67,6 +67,7 @@ paths:
   /posts:
     get:
       summary: List active posts in a bounding box (moderation pending or approved; held and rejected are hidden)
+      description: "Sorted newest first: ORDER BY last_seen_at DESC, created_at DESC, id DESC. The limit keeps the first N of that order."
       parameters:
         - { name: bbox, in: query, required: true, description: "west,south,east,north", schema: { type: string } }
         - { name: kind, in: query, schema: { $ref: "#/components/schemas/Kind" } }
