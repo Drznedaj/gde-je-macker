@@ -225,7 +225,14 @@ paths:
         "200": { description: OK }
   /posts/{id}/reunite:
     post:
-      summary: Mark reunited; optionally record found distance (distance and class only, never the point)
+      summary: Mark reunited, or change the keep choice of a reunited post (requires manage token)
+      description: |
+        Marking an active post reunited writes an anonymous statistics row first, then deletes contact, private
+        messages, the owner push endpoint and reports, in one transaction.
+        With `keep: true` (ADR 0005) the post is stripped to its name and cover photo (position 0); all other photos
+        are deleted. Everything else is cleared. Refused with 422 when the post has no name.
+        On an already reunited post `keep` is required: true to false deletes the post at once (204); false to true
+        is allowed only within 14 days of reuniting (409 otherwise) and strips the post the same way.
       security: [ { manageToken: [] } ]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -235,9 +242,45 @@ paths:
             schema:
               type: object
               properties:
-                found_distance_m: { type: integer, minimum: 0 }
+                found_distance_m: { type: integer, minimum: 0, maximum: 500000 }
+                keep: { type: boolean, default: false, description: "Show the name and cover photo in the reunited gallery (opt-in)." }
       responses:
-        "200": { description: OK }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, keep]
+                properties:
+                  status: { type: string, enum: [reunited] }
+                  keep: { type: boolean }
+        "204": { description: "keep changed from true to false: the post was deleted" }
+        "401": { description: Missing or wrong token }
+        "409": { description: "Not reunitable: post is expired or removed, or the 14-day grace period for keep is over" }
+        "422": { description: "Validation error, for example keep without a name, or keep missing on a reunited post" }
+  /reunited:
+    get:
+      summary: Gallery of kept reunited posts, newest reunited month first
+      description: Only id, name and cover photo URL. Kept posts never appear in `GET /posts` or on the map.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 100 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0, minimum: 0, maximum: 100000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name]
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
+                    photo: { type: string, description: "URL of the cover photo (/api/v1/media/{id}.webp)" }
+        "422": { description: Invalid limit or offset }
   /posts/{id}/widen:
     post:
       summary: Widen the alert radius manually (requires manage token)

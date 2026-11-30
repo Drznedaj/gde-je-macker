@@ -343,7 +343,8 @@ func (s *Store) Update(ctx context.Context, id string, in updateInput, contact s
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
-		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END, updated_at = now() WHERE id = $1`,
+		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END, updated_at = now()
+			WHERE id = $1 AND NOT keep_after_reunion`,
 		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact))
 	if err != nil {
 		return Post{}, err
@@ -379,18 +380,23 @@ func nilIfEmpty(s string) *string {
 	return &s
 }
 
-// Delete removes the post, its photo rows (cascade) and photo files.
+// Delete removes the post, its photo rows (cascade) and photo files. A post
+// that was not reunited leaves its anonymous outcome row first (a reunited one
+// already did when it was marked reunited).
 func (s *Store) Delete(ctx context.Context, id string) error {
-	rows, err := s.pool.Query(ctx, `DELETE FROM posts WHERE id = $1
-		RETURNING (SELECT coalesce(array_agg(id::text), '{}') FROM post_photos WHERE post_id = $1)`, id)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	ids, err := pgx.CollectOneRow(rows, pgx.RowTo[[]string])
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, outcomeInsert(closedOutcome, closedEnd, `posts p`, `p.id = $1 AND p.status <> 'reunited'`), id); err != nil {
+		return err
 	}
+	ids, err := deletePost(ctx, tx, id)
 	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	s.removePhotoFiles(ids)
@@ -423,7 +429,7 @@ func (s *Store) PhotoIsPublic(ctx context.Context, id string) (bool, error) {
 	var ok bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM post_photos pp JOIN posts p ON p.id = pp.post_id
-		WHERE pp.id = $1 AND p.`+strings.ReplaceAll(publicPredicate, " AND ", " AND p.")+`)`, id).Scan(&ok)
+		WHERE pp.id = $1 AND (p.`+strings.ReplaceAll(publicPredicate, " AND ", " AND p.")+` OR (`+keptPredicate("p.")+`)))`, id).Scan(&ok)
 	return ok, err
 }
 
@@ -432,12 +438,16 @@ const RetentionPeriod = 14 * 24 * time.Hour
 
 // SweepRetention hard-deletes posts that stopped being active more than
 // RetentionPeriod ago. Photos, messages and the owner push endpoint go with
-// them (foreign keys cascade); photo files are removed too.
+// them (foreign keys cascade); photo files are removed too. Kept reunited
+// posts are never swept (ADR 0005). Expired and removed posts leave their
+// anonymous outcome row here, exactly once because the row goes with the delete;
+// reunited ones wrote theirs when they were marked reunited.
 func (s *Store) SweepRetention(ctx context.Context) (int64, error) {
 	var ids []string
 	var n int64
 	err := s.pool.QueryRow(ctx, `
-		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND expires_at < now() - $1::interval),
+		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND NOT keep_after_reunion AND expires_at < now() - $1::interval),
+			outc AS (` + outcomeInsert(closedOutcome, closedEnd, `posts p JOIN old ON old.id = p.id`, `p.status IN ('expired', 'removed')`) + ` RETURNING 1),
 		photos AS (SELECT pp.id::text AS id FROM post_photos pp JOIN old ON old.id = pp.post_id),
 		gone AS (DELETE FROM posts WHERE id IN (SELECT id FROM old) RETURNING id)
 		SELECT (SELECT coalesce(array_agg(id), '{}') FROM photos), (SELECT count(*) FROM gone)`,
