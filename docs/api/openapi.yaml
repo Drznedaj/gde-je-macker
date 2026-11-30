@@ -97,6 +97,81 @@ paths:
       responses:
         "204": { description: Deleted }
         "401": { description: Missing or wrong token }
+  /posts/{id}/messages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Leave a private message for the owner (public; text only)
+      description: >
+        Only the holder of the manage token can read it. The response is the same whether or not the
+        automated text check holds the message for a human. Rate limited per post and per client in
+        memory; no IP or user agent is stored or logged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageCreate" }
+      responses:
+        "201":
+          description: Received
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  created_at: { type: string, format: date-time }
+        "404": { description: "Post not found, held, rejected or no longer active" }
+        "422": { description: "Body missing or not 1-500 characters" }
+        "429": { description: Rate limited }
+    get:
+      summary: List messages, newest first, and mark them read (requires manage token)
+      description: Only pending and approved messages are listed; held ones wait for a human. `read_at` is the state before this request.
+      security: [ { manageToken: [] } ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Message" }
+        "401": { description: Missing or wrong token }
+  /posts/{id}/messages/{mid}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: mid, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Delete one message (requires manage token)
+      security: [ { manageToken: [] } ]
+      responses:
+        "204": { description: Deleted }
+        "401": { description: Missing or wrong token }
+        "404": { description: No such message on this post }
+  /posts/{id}/owner-push:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      summary: Register the single push endpoint that is told about new messages (requires manage token)
+      description: >
+        The push says "New message about your post" and carries no message text. An endpoint that
+        fails or has expired is deleted automatically. Deleted with the post.
+      security: [ { manageToken: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OwnerPush" }
+      responses:
+        "204": { description: Stored (replaces any earlier endpoint) }
+        "401": { description: Missing or wrong token }
+        "422": { description: Validation error }
+    delete:
+      summary: Remove the push endpoint (requires manage token)
+      security: [ { manageToken: [] } ]
+      responses:
+        "204": { description: Removed }
+        "401": { description: Missing or wrong token }
   /posts/{id}/renew:
     post:
       summary: Extend expiry (requires manage token)
@@ -194,7 +269,7 @@ components:
         height: { type: integer }
     PostCreate:
       type: object
-      required: [kind, species, last_seen_point, last_seen_at, contact]
+      required: [kind, species, last_seen_point, last_seen_at]
       properties:
         kind: { $ref: "#/components/schemas/Kind" }
         species: { $ref: "#/components/schemas/Species" }
@@ -205,13 +280,13 @@ components:
         description: { type: string, maxLength: 2000 }
         last_seen_point: { $ref: "#/components/schemas/Point" }
         last_seen_at: { type: string, format: date-time }
-        contact: { type: string, maxLength: 200 }
+        contact: { type: string, minLength: 3, maxLength: 200, description: "Optional and public if given (ADR 0003). Omit or send an empty string for none." }
         photo_ids: { type: array, maxItems: 3, items: { type: string, format: uuid } }
     PostUpdate:
       type: object
       properties:
         description: { type: string, maxLength: 2000 }
-        contact: { type: string, maxLength: 200 }
+        contact: { type: string, minLength: 3, maxLength: 200, description: "An empty string removes the contact." }
         photo_ids: { type: array, maxItems: 3, items: { type: string, format: uuid } }
     Post:
       type: object
@@ -228,7 +303,7 @@ components:
           allOf: [ { $ref: "#/components/schemas/Point" } ]
           description: "Rounded to 3 decimals (about 100 m) in public responses. The exact point is never served (ADR 0002)."
         last_seen_at: { type: string, format: date-time }
-        contact: { type: string }
+        contact: { type: string, description: "Omitted when the poster gave no contact (ADR 0003)." }
         radius_m: { type: integer }
         status: { type: string, enum: [active, reunited, expired] }
         photos: { type: array, items: { $ref: "#/components/schemas/PhotoRef" } }
@@ -240,6 +315,27 @@ components:
         - type: object
           properties:
             manage_token: { type: string, description: "Shown once. Build the secret management link from it." }
+    MessageCreate:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 500 }
+    Message:
+      type: object
+      required: [id, body, created_at, read_at]
+      properties:
+        id: { type: string, format: uuid }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        read_at: { type: string, format: date-time, nullable: true }
+    OwnerPush:
+      type: object
+      required: [transport, endpoint]
+      properties:
+        transport: { type: string, enum: [fcm, webpush] }
+        endpoint: { type: string, maxLength: 2048, description: "FCM token, or an https Web Push endpoint" }
+        p256dh: { type: string, description: "Required for webpush" }
+        auth: { type: string, description: "Required for webpush" }
     Subscription:
       type: object
       required: [transport, endpoint, cells]

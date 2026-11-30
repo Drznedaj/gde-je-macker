@@ -37,13 +37,15 @@ var (
 type fieldErrors map[string]string
 
 // validateContact is the single place that decides what a contact value may
-// be. Story 011 (ADR 0003) makes contact optional: change only this function
-// (return "" when c is nil or empty).
+// be. Contact is optional (ADR 0003): nil or empty means "none".
 func validateContact(c *string) (value string, problem string) {
 	if c == nil {
-		return "", "is required"
+		return "", ""
 	}
 	v := strings.TrimSpace(*c)
+	if v == "" {
+		return "", ""
+	}
 	if n := utf8.RuneCountInString(v); n < minContact || n > maxContact {
 		return "", fmt.Sprintf("must be %d-%d characters", minContact, maxContact)
 	}

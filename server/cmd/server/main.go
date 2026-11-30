@@ -41,6 +41,7 @@ func run(log *slog.Logger) error {
 	defer pool.Close()
 
 	api := posts.New(pool, cfg.PhotoDir, log)
+	api.SetTrustedProxies(cfg.TrustedProxies)
 	go api.RunExpiry(ctx, time.Minute)
 
 	srv := &http.Server{

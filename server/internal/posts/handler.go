@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -36,12 +37,24 @@ type Handler struct {
 	store *Store
 	log   *slog.Logger
 	now   func() time.Time
+
+	limits  *msgLimits
+	trusted []netip.Prefix // proxies whose X-Forwarded-For is believed
+	push   Pusher       // nil = owner push not configured
+	spawn  func(func()) // runs push delivery; tests make it synchronous
 }
 
 // New creates a Handler that keeps photos under photoDir.
 func New(pool *pgxpool.Pool, photoDir string, log *slog.Logger) *Handler {
-	return &Handler{store: &Store{pool: pool, photoDir: photoDir}, log: log, now: time.Now}
+	return &Handler{store: &Store{pool: pool, photoDir: photoDir}, log: log, now: time.Now,
+		limits: newMsgLimits(), trusted: defaultTrusted, spawn: func(f func()) { go f() }}
 }
+
+// SetTrustedProxies sets which peers may supply X-Forwarded-For.
+func (h *Handler) SetTrustedProxies(p []netip.Prefix) { h.trusted = p }
+
+// SetPusher sets the transport used for owner push notifications.
+func (h *Handler) SetPusher(p Pusher) { h.push = p }
 
 // Mount registers the routes on the /api/v1 mux (paths are relative to it).
 func (h *Handler) Mount(v1 *http.ServeMux) {
@@ -53,6 +66,11 @@ func (h *Handler) Mount(v1 *http.ServeMux) {
 	v1.HandleFunc("PATCH /posts/{id}", h.update)
 	v1.HandleFunc("DELETE /posts/{id}", h.delete)
 	v1.HandleFunc("POST /posts/{id}/renew", h.renew)
+	v1.HandleFunc("POST /posts/{id}/messages", h.postMessage)
+	v1.HandleFunc("GET /posts/{id}/messages", h.listMessages)
+	v1.HandleFunc("DELETE /posts/{id}/messages/{mid}", h.deleteMessage)
+	v1.HandleFunc("PUT /posts/{id}/owner-push", h.putOwnerPush)
+	v1.HandleFunc("DELETE /posts/{id}/owner-push", h.deleteOwnerPush)
 }
 
 // RunExpiry marks posts expired every interval until ctx ends.
@@ -64,6 +82,11 @@ func (h *Handler) RunExpiry(ctx context.Context, interval time.Duration) {
 			h.log.Warn("expiry sweep failed", "reason", httpapi.SafeErr(err))
 		} else if n > 0 {
 			h.log.Info("posts expired", "count", n)
+		}
+		if n, err := h.store.SweepRetention(ctx); err != nil && ctx.Err() == nil {
+			h.log.Warn("retention sweep failed", "reason", httpapi.SafeErr(err))
+		} else if n > 0 {
+			h.log.Info("posts deleted by retention sweep", "count", n)
 		}
 		select {
 		case <-ctx.Done():
