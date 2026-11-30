@@ -228,7 +228,8 @@ paths:
       summary: Mark reunited, or change the keep choice of a reunited post (requires manage token)
       description: |
         Marking an active post reunited writes an anonymous statistics row first, then deletes contact, private
-        messages, the owner push endpoint and reports, in one transaction.
+        messages and the owner push endpoint, in one transaction. Abuse reports are not deleted: open reports stay for
+        moderation (and hide a kept post from the gallery until handled).
         With `keep: true` (ADR 0005) the post is stripped to its name and cover photo (position 0); all other photos
         are deleted. Everything else is cleared. Refused with 422 when the post has no name.
         On an already reunited post `keep` is required: true to false deletes the post at once (204); false to true
@@ -262,7 +263,7 @@ paths:
   /reunited:
     get:
       summary: Gallery of kept reunited posts, newest reunited month first
-      description: Only id, name and cover photo URL. Kept posts never appear in `GET /posts` or on the map.
+      description: Only id, name and cover photo URL. Only posts approved by moderation and without an open abuse report are listed (never pending, held or removed ones). Kept posts never appear in `GET /posts` or on the map.
       parameters:
         - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 100 } }
         - { name: offset, in: query, schema: { type: integer, default: 0, minimum: 0, maximum: 100000 } }

@@ -21,3 +21,6 @@ Success stories build trust and show the map works; stats help tune radius and a
 - Marking reunited is `POST /posts/{id}/reunite` with `keep` (default false). Repeating it with the other `keep` value later changes the choice: true to false deletes the post at once, false to true is allowed within the 14-day grace.
 - The outcome row of an expired or removed post is written when the sweep (or the owner) deletes the post, a reunited post's row when it is marked reunited. Each post therefore leaves exactly one row, and none is ever written twice when an expired post is renewed.
 - A kept row sets `kind`, `species`, location and `last_seen_at` to NULL (a table CHECK allows this only for kept reunited posts). Its timestamps hold only the first day of the reunited month.
+
+## Clarification (story 034)
+- Open abuse reports are not deleted at reunite (they hold only post id, reason, times); the gallery lists only approved kept posts without an open report, and `posts.SweepableOrModeratable` is the shared guard that keeps kept posts out of retention deletion and any future moderation worker's deletes.
