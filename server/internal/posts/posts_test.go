@@ -44,7 +44,6 @@ func TestValidation(t *testing.T) {
 		"description 2001":     func(in *createInput) { in.Description = long(2001) },
 		"contact 2":            func(in *createInput) { c := "ab"; in.Contact = &c },
 		"contact 201":          func(in *createInput) { c := long(201); in.Contact = &c },
-		"contact missing":      func(in *createInput) { in.Contact = nil },
 		"bad kind":             func(in *createInput) { in.Kind = "bird" },
 		"4 photos": func(in *createInput) {
 			id := "00000000-0000-4000-8000-000000000001"
@@ -57,6 +56,14 @@ func TestValidation(t *testing.T) {
 		mut(&in)
 		if _, errs := in.validate(now); len(errs) == 0 {
 			t.Errorf("%s: expected a validation error", name)
+		}
+	}
+	// Contact is optional (ADR 0003).
+	for _, c := range []*string{nil, new(string)} {
+		in := ok()
+		in.Contact = c
+		if v, errs := in.validate(now); len(errs) != 0 || v.contact != "" {
+			t.Errorf("empty contact rejected: %v", errs)
 		}
 	}
 	for _, c := range []string{long(80), strings.Repeat("a", 3)} {
