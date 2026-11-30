@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
+	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -105,7 +106,7 @@ func TestRound3(t *testing.T) {
 }
 
 func noDBRouter() http.Handler {
-	h := &Handler{store: &Store{photoDir: os.TempDir()}, log: quiet, now: time.Now}
+	h := &Handler{store: &Store{photos: storage.NewDisk(os.TempDir())}, log: quiet, now: time.Now}
 	return httpapi.NewRouter(nil, quiet, h.Mount)
 }
 
@@ -149,7 +150,7 @@ func (d *deadlineWriter) SetReadDeadline(t time.Time) error  { d.read = t; retur
 func (d *deadlineWriter) SetWriteDeadline(t time.Time) error { d.write = t; return nil }
 
 func TestPhotoRouteGetsLongerDeadlines(t *testing.T) {
-	h := &Handler{store: &Store{photoDir: t.TempDir()}, log: quiet, now: time.Now}
+	h := &Handler{store: &Store{photos: storage.NewDisk(t.TempDir())}, log: quiet, now: time.Now}
 	mux := http.NewServeMux()
 	h.Mount(mux)
 
@@ -206,7 +207,7 @@ func newEnv(t *testing.T) *env {
 		t.Skip("migrations not applied (run make db-migrate): integration test skipped")
 	}
 	dir := t.TempDir()
-	h := New(pool, dir, quiet)
+	h := New(pool, storage.NewDisk(dir), quiet)
 	srv := httptest.NewServer(httpapi.NewRouter(pool, quiet, h.Mount))
 	t.Cleanup(srv.Close)
 	return &env{t: t, pool: pool, srv: srv, dir: dir, h: h}
@@ -347,6 +348,12 @@ func TestLifecycle(t *testing.T) {
 	resp, err := http.Get(e.srv.URL + ref.URL)
 	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/webp" {
 		t.Fatalf("photo not served: %v %v", err, resp)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Errorf("Cache-Control %q", cc)
+	}
+	if pb, _ := io.ReadAll(resp.Body); int64(len(pb)) != resp.ContentLength || len(pb) == 0 {
+		t.Errorf("body %d bytes, Content-Length %d", len(pb), resp.ContentLength)
 	}
 	resp.Body.Close()
 

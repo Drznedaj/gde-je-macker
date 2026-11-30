@@ -58,6 +58,8 @@ paths:
       responses:
         "200":
           description: The photo
+          headers:
+            Cache-Control: { schema: { type: string }, description: "public, max-age=31536000, immutable (ids are random and photos never change)" }
           content:
             image/webp:
               schema: { type: string, format: binary }
