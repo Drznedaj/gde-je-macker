@@ -13,7 +13,7 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 
-export const LIMITS = { name: 80, description: 2000, contactMin: 3, contact: 200, photos: 3 };
+export const LIMITS = { name: 80, description: 2000, contactMin: 3, contact: 200, photos: 10 };
 const MAX_SIDE = 1600;
 const TOKENS_KEY = 'gjm.manage';
 
@@ -149,8 +149,7 @@ async function onFiles(e) {
   e.target.value = '';
   $('e-photos').textContent = '';
   for (const f of files) {
-    if (photos.length >= LIMITS.photos) { $('e-photos').textContent = t('err.photos_max', { n: LIMITS.photos }); break; }
-    if (!/^image\/(jpeg|png|webp)$/.test(f.type)) { $('e-photos').textContent = t('err.photo_type'); continue; }
+    if (photos.length >= LIMITS.photos) { $('e-photos').textContent = t('err.photos_max', { n: LIMITS.photos }); break; }    if (!/^image\/(jpeg|png|webp)$/.test(f.type)) { $('e-photos').textContent = t('err.photo_type'); continue; }
     try {
       const blob = await downscale(f);
       photos.push({ blob, url: URL.createObjectURL(blob) });
@@ -176,6 +175,19 @@ function renderPhotos() {
         btn({ sym: '→', key: 'photo.right' }, move(1), i === photos.length - 1),
         btn({ sym: '×', key: 'photo.remove' }, () => { URL.revokeObjectURL(p.url); photos.splice(i, 1); renderPhotos(); })));
   }));
+}
+
+// 503 = decode slots busy: wait (server sends Retry-After: 5) and retry the same upload, a few times.
+// 429 (hourly limit) is never retried. Errors from here are tagged so the message names photos.
+const RETRY_WAIT_MS = 5000, RETRY_MAX = 6;
+async function uploadWithRetry(blob) {
+  for (let n = 0; ; n++) {
+    try { return await uploadPhoto(blob); } catch (err) {
+      if (err instanceof ApiError && err.status === 503 && n < RETRY_MAX) { await new Promise((r) => setTimeout(r, RETRY_WAIT_MS)); continue; }
+      if (err instanceof ApiError) err.photoStage = true;
+      throw err;
+    }
+  }
 }
 
 // ---- submit ----
@@ -216,7 +228,7 @@ async function onSubmit(e) {
   btn.textContent = t('post.sending');
   try {
     const ids = [];
-    for (const p of photos) ids.push((await uploadPhoto(p.blob)).id);
+    for (const p of photos) ids.push((await uploadWithRetry(p.blob)).id); // one at a time
     const body = {
       kind: v.kind, species: v.species, sex: v.sex, neutered: v.neutered, goes_outside: v.goes_outside,
       last_seen_point: v.point, last_seen_at: new Date(v.lastSeen).toISOString(),
@@ -233,7 +245,7 @@ async function onSubmit(e) {
     ctx.onChanged(created);
   } catch (err) {
     const s = err instanceof ApiError ? err.status : 0;
-    $('pf-summary').textContent = t(s === 429 ? 'err.rate' : s === 422 ? 'err.server_invalid' : s === 413 ? 'err.photo_big' : 'err.submit');
+    $('pf-summary').textContent = t(err.photoStage && s === 429 ? 'err.photo_rate' : err.photoStage && s === 503 ? 'err.photo_busy' : s === 429 ? 'err.rate' : s === 422 ? 'err.server_invalid' : s === 413 ? 'err.photo_big' : 'err.submit');
     $('pf-summary').focus();
   } finally {
     btn.disabled = false;

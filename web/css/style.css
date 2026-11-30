@@ -27,8 +27,11 @@ body[data-view=list] #map{display:none}
 .item b{display:block}.item small{color:#555}
 dialog{max-width:min(560px,100vw - 16px);width:100%;border:1px solid var(--line);border-radius:8px;padding:12px;max-height:90vh}
 dialog::backdrop{background:rgba(0,0,0,.4)}
-.photos{display:flex;gap:6px;overflow-x:auto}
-.photos img{height:180px;max-width:100%;border-radius:6px}
+.photos{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+.photos img{height:180px;max-width:100%;border-radius:6px;scroll-snap-align:center;flex:none}
+.gallery{position:relative}
+.gal-btn{position:absolute;top:50%;transform:translateY(-50%);min-width:44px;min-height:44px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:24px;line-height:1;cursor:pointer}
+.gal-btn.prev{left:4px}.gal-btn.next{right:4px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}dt{font-weight:600}dd{margin:0;overflow-wrap:anywhere}
 .tag{display:inline-block;color:#fff;padding:1px 8px;border-radius:10px;font-size:.8rem;background:var(--lost)}
 .tag.found{background:var(--found)}

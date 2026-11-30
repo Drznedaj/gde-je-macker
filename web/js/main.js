@@ -138,13 +138,36 @@ function render() {
 const photoAlt = (p) => t('photo.alt', { kind: t('kind.' + p.kind), species: t('species.' + p.species), date: formatDate(p.last_seen_at) });
 const tri = (v) => t(v ?? 'unknown');
 
+// Scroll-snap strip: touch swipe is native scrolling; prev/next buttons and arrow keys for the rest.
+function gallery(p) {
+  const list = p.photos ?? [];
+  const n = list.length;
+  const strip = el('div', { className: 'photos', tabIndex: 0 },
+    ...list.map((ph, i) => el('img', { src: ph.url, alt: `${photoAlt(p)} (${i + 1}/${n})`, loading: 'lazy' })));
+  if (!n) return strip;
+  strip.setAttribute('role', 'region');
+  strip.setAttribute('aria-label', t('gallery.label'));
+  const go = (d) => strip.scrollBy({ left: d * strip.clientWidth * 0.9, behavior: 'smooth' });
+  strip.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') { e.preventDefault(); go(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+  });
+  if (n < 2) return strip;
+  const nav = (cls, sym, key, d) => {
+    const b = el('button', { type: 'button', className: `gal-btn ${cls}`, textContent: sym });
+    b.setAttribute('aria-label', t(key));
+    b.addEventListener('click', () => go(d));
+    return b;
+  };
+  return el('div', { className: 'gallery' }, strip, nav('prev', '‹', 'gallery.prev', -1), nav('next', '›', 'gallery.next', 1));
+}
+
 async function openDetail(id) {
   if (isPicking()) return;
   const p = posts.find((x) => x.id === id) ?? (await getPost(id));
   if (!p) return;
   const dlg = $('detail');
   const title = el('h2', { id: 'd-title' }, p.name || t('unnamed'), ' ', el('span', { className: `tag ${p.kind}` }, t('kind.' + p.kind)));
-  const photos = el('div', { className: 'photos' }, ...(p.photos ?? []).map((ph) => el('img', { src: ph.url, alt: photoAlt(p) })));
+  const photos = gallery(p);
   const row = (k, v) => (v ? [el('dt', {}, t(k)), el('dd', {}, v)] : []);
   const pt = p.last_seen_point;
   const dl = el('dl', {},
