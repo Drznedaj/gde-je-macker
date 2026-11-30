@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Gde je Macker API
+  title: Gde je Mačker API
   version: 0.1.0
   description: >
     v0 contract for the MVP (lost/found posts, map+list, alerts, management by secret token).
