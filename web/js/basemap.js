@@ -2,11 +2,56 @@
 // with @protomaps/basemaps (flavor "light"); there is no npm runtime dependency and no sprite sheet.
 const SRC = 'protomaps';
 
-// Label expression per app language (story 010).
-export function labelExpr(lang) {
+// Serbian Cyrillic -> Latin (standard table, digraphs included). Other characters pass through unchanged.
+const TABLE = {
+  А: 'A', Б: 'B', В: 'V', Г: 'G', Д: 'D', Ђ: 'Đ', Е: 'E', Ж: 'Ž', З: 'Z', И: 'I', Ј: 'J', К: 'K', Л: 'L', Љ: 'Lj',
+  М: 'M', Н: 'N', Њ: 'Nj', О: 'O', П: 'P', Р: 'R', С: 'S', Т: 'T', Ћ: 'Ć', У: 'U', Ф: 'F', Х: 'H', Ц: 'C', Ч: 'Č',
+  Џ: 'Dž', Ш: 'Š',
+};
+for (const [k, v] of Object.entries({ ...TABLE })) TABLE[k.toLowerCase()] = v.toLowerCase();
+const CYR = /[Ѐ-ӿ]/;
+export function translit(s) {
+  return String(s).replace(/[Ѐ-ӿ]/g, (c) => TABLE[c] ?? c);
+}
+
+// MapLibre expressions cannot rewrite strings, so the sr-Latn transliteration is a `match` over the Cyrillic
+// names present in the loaded tiles (see attachLabels). `table` is a Map of Cyrillic name -> Latin name.
+export function labelExpr(lang, table) {
   if (lang === 'sr-Cyrl') return ['coalesce', ['get', 'name:sr'], ['get', 'name']];
   if (lang === 'en') return ['coalesce', ['get', 'name:en'], ['get', 'name']];
-  return ['coalesce', ['get', 'name:sr-Latn'], ['get', 'name:sr_Latn'], ['get', 'name']];
+  const src = ['to-string', ['coalesce', ['get', 'name:sr'], ['get', 'name']]];
+  const tr = table && table.size ? ['match', src, ...[...table].flat(), src] : src;
+  return ['coalesce', ['get', 'name:sr-Latn'], ['get', 'name:sr_Latn'], tr];
+}
+
+// Keeps label layers in sync with the language and with the Cyrillic names visible in the tiles.
+// Call update() after a language change (no reload needed).
+export function attachLabels(map, spec, getLang) {
+  const layers = spec?.labelLayers || [];
+  const srcLayers = [...new Set(layers.map((id) => spec.layers.find((l) => l.id === id)?.['source-layer']).filter(Boolean))];
+  const table = new Map();
+  let shown = 0;
+  let timer = 0;
+  const apply = () => {
+    for (const id of layers) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-field', labelExpr(getLang(), table));
+    shown = table.size;
+  };
+  const scan = () => {
+    if (getLang() !== 'sr-Latn' || !map.getSource(SRC)) return;
+    for (const sl of srcLayers) {
+      for (const f of map.querySourceFeatures(SRC, { sourceLayer: sl })) {
+        for (const k of ['name:sr', 'name']) {
+          const n = f.properties?.[k];
+          if (typeof n === 'string' && CYR.test(n) && !table.has(n)) table.set(n, translit(n));
+        }
+      }
+    }
+    if (table.size !== shown) apply();
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(scan, 120); };
+  map.on('sourcedata', (e) => { if (e.sourceId === SRC && e.isSourceLoaded) later(); });
+  map.on('moveend', later);
+  return { update() { apply(); scan(); } };
 }
 
 export async function loadStyleSpec(url) {
