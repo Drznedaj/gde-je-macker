@@ -224,14 +224,19 @@ function showFilters() {
   for (const [k, id] of Object.entries(FILTER_IDS)) $(id).value = filters[shownSet][k];
 }
 
+function applyBrand() {
+  const name = BRAND.appName[getLang()] ?? BRAND.appName.en;
+  document.title = name;
+  $('brand').textContent = name;
+}
+
 function init() {
-  document.title = BRAND.appName;
-  $('brand').textContent = BRAND.appName;
+  applyBrand();
   $('mock-badge').hidden = !MOCK;
   $('lang').value = getLang();
   $('lang').addEventListener('change', (e) => setLang(e.target.value));
   document.addEventListener('langchange', () => {
-    apply(); render();
+    apply(); applyBrand(); render();
     labels?.update();
     if ($('detail').open) $('detail').close();
   });
