@@ -34,8 +34,16 @@ node web/tools/gen-style.mjs /tmp/pmstyle/node_modules/@protomaps/basemaps
 No sprite sheet is shipped, so the generator drops icon-only layers (POIs, road shields, one-way arrows) and strips
 icons from the locality labels. `web/js/basemap.js` builds the MapLibre style from that file and replaces `text-field`
 on the label layers (`labelLayers` in the JSON) per app language, and `main.js` updates them on language change
-without reload: sr-Latn `coalesce(name:sr-Latn, name:sr_Latn, name)`, sr-Cyrl `coalesce(name:sr, name)`,
-en `coalesce(name:en, name)`.
+without reload: sr-Latn `coalesce(name:sr-Latn, name:sr_Latn, transliterated(name:sr or name))`, sr-Cyrl
+`coalesce(name:sr, name)`, en `coalesce(name:en, name)`.
+
+Serbian Latin labels (story 020): the tiles carry only Cyrillic `name:sr`, and MapLibre expressions have no string
+replace, so the transliteration cannot live purely in the style. `attachLabels` in `basemap.js` scans the label
+source layers with `querySourceFeatures` (debounced on `sourcedata` and `moveend`), transliterates each Cyrillic
+name with the standard Serbian table (`translit`, digraphs Lj, Nj, Dž, plus Đ Ć Ž Č Š, both cases) and puts the
+result into a `match` expression as the last step of the coalesce. Names without a match, including names already
+in Latin (for example Hungarian), fall through unchanged. Newly loaded tiles show Cyrillic for a moment until the
+next scan. Only active in sr-Latn; a language change calls `update()` and needs no reload.
 
 If the tiles file is missing (or `pmtilesUrl` is empty), the map shows a blank background and a "tiles not built" message;
 post markers (including `?mock=1`) still render.
