@@ -10,6 +10,7 @@ Project: Gde je Macker, a free open-source lost-pet map + alerts app for Serbia.
 - Sightings are NOT in the MVP. The `sightings` table exists; build no UI or endpoints for it yet.
 - Stay inside your directories. Never edit files outside your story's listed scope.
 - `config/radius.yaml` is owned by the data agent; every value needs an `evidence` note.
+- **Until the first production deploy there is one migration file.** Schema changes edit `migrations/0001_init.sql` in place; never add `0002_*` or later files. Check with `make db-reset`. After the first deploy this rule ends and every change gets a new migration file.
 
 ## Stack
 Go (stdlib net/http or chi, pgx, sqlc, goose-style SQL migrations) · Postgres 16 + PostGIS · vanilla ES-module JS (no framework), MapLibre GL, service worker · Capacitor for native shells.
@@ -33,12 +34,13 @@ PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA age
 ### Story lifecycle
 1. Owner runs `/story NNN`; the agent reads `../pm/stories/NNN-*.md` and works on `feature/NNN-*`.
 2. The agent writes its report to `../pm/reports/NNN.md` (not committed, never in a PR).
-3. QA and reviewer post PASS/FAIL as PR comments. Max 2 fix rounds, then stop and ask the PM.
+3. qa, ui-qa (if `web/**` changed, real browser via Playwright MCP), reviewer and security-reviewer (if a sensitive area changed) post PASS/FAIL as PR comments. Max 2 fix rounds, then stop and ask the PM.
 
 ### PR and merge rules
 - PRs are for code only. No PR for stories, reports, spikes or ADR drafts; an ADR ships in the PR of the story that implements it.
 - Auto-merge (squash) when both verdicts PASS and CI is green.
-- Label `needs-human` and wait when the diff touches `migrations/`, `.github/`, `.claude/`, `CLAUDE.md`, `config/radius.yaml`, `docs/adr/`, `LICENSE`, or code handling manage tokens, photo storage or contact/message data.
+- Sensitive areas (`migrations/`, `config/radius.yaml`, `docs/adr/`, code handling manage tokens, photo storage or contact/message data) need a security-reviewer PASS as well; they then auto-merge with the label `post-merge-review`, which the owner skims at sprint end.
+- Label `needs-human` and leave the PR open only when the diff touches `.github/`, `.claude/`, `.mcp.json`, `CLAUDE.md` or `LICENSE`, or the verdicts could not all reach PASS. Other stories keep running.
 
 ## Commits
 Use the repo-local git identity (GitHub no-reply). Sign off commits (`-s`). Branch yourself: `feature/<story-id>-<short-name>` from the latest `main` (see docs/branching.md). Commit message = one short imperative sentence. Agents may push `feature/*` branches and open PRs; never push or commit to `main`, never force-push, never merge with admin override.
@@ -49,5 +51,6 @@ Use the repo-local git identity (GitHub no-reply). Sign off commits (`-s`). Bran
 
 ## Checks (once code exists)
 - Go: `cd server && go vet ./... && go test ./...`
-- SQL: migrations apply cleanly to an empty Postgres+PostGIS.
+- SQL: `migrations/0001_init.sql` applies cleanly to an empty Postgres+PostGIS (`make db-reset`).
+- Web: `ui-qa` drives `python3 -m http.server 8088 --directory web` with `?mock=1` in headless Chromium.
 - Web: no build step required; lint with the configured linter when added.
