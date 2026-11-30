@@ -75,6 +75,7 @@ const mockMessages = new Map([['00000000-0000-4000-8000-000000000001', [
   { id: 'a0000000-0000-4000-8000-000000000004', body: 'Sinoc sam cula lavez iz dvorista iza skole.', created_at: ago(4000), read_at: ago(3900) },
 ]]]);
 const mockPush = new Set();
+const mockReported = new Set();
 const post = (id) => encodeURIComponent(id);
 const jsonReq = (token, body, method = 'POST') => ({
   method,
@@ -187,6 +188,20 @@ export async function deleteMessage(id, mid, token) {
     return;
   }
   const res = await fetch(`${API_BASE}/posts/${post(id)}/messages/${encodeURIComponent(mid)}`, jsonReq(token, undefined, 'DELETE'));
+  if (res.status !== 204) throw new ApiError(res.status);
+}
+
+/** Hides the message from the owner and holds it for moderation. Idempotent. */
+export async function reportMessage(id, mid, token) {
+  if (MOCK) {
+    await mockManage(id, token);
+    const list = mockMessages.get(id) ?? [];
+    if (list.some((m) => m.id === mid)) mockMessages.set(id, list.filter((m) => m.id !== mid));
+    else if (!mockReported.has(mid)) throw new ApiError(404);
+    mockReported.add(mid);
+    return;
+  }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages/${encodeURIComponent(mid)}/report`, jsonReq(token, undefined, 'POST'));
   if (res.status !== 204) throw new ApiError(res.status);
 }
 

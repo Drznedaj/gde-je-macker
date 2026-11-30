@@ -173,6 +173,20 @@ paths:
       responses:
         "204": { description: Deleted }
         "401": { description: Missing or wrong token }
+        "404": { description: "No such message on this post, or it is held or rejected (kept for moderation)" }
+  /posts/{id}/messages/{mid}/report:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: mid, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Report a message as abusive (requires manage token)
+      description: >
+        Holds the message for a human and hides it from the owner list. The message is kept for
+        moderation, not deleted. Idempotent: reporting again returns 204.
+      security: [ { manageToken: [] } ]
+      responses:
+        "204": { description: Reported and held }
+        "401": { description: Missing or wrong token }
         "404": { description: No such message on this post }
   /posts/{id}/owner-push:
     parameters:

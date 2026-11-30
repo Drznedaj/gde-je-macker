@@ -182,7 +182,7 @@ func TestMessagesFlow(t *testing.T) {
 	// Wrong or missing token: 401 on every protected route.
 	wrong := strings.Repeat("A", 43)
 	for _, call := range []struct{ method, path string }{
-		{"GET", "/messages"}, {"DELETE", "/messages/" + otherUUID}, {"PUT", "/owner-push"}, {"DELETE", "/owner-push"},
+		{"GET", "/messages"}, {"DELETE", "/messages/" + otherUUID}, {"POST", "/messages/" + otherUUID + "/report"}, {"PUT", "/owner-push"}, {"DELETE", "/owner-push"},
 	} {
 		for _, tok := range []string{"", wrong, other.ManageToken} {
 			if c, _ := e.do(call.method, "/api/v1/posts/"+p.ID+call.path, tok, map[string]string{}); c != 401 {
@@ -276,6 +276,47 @@ func TestHeldMessagesStayHiddenFromOwner(t *testing.T) {
 	e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'held' WHERE id = $1`, p.ID)
 	if c, _ := e.do("GET", "/api/v1/posts/"+p.ID+"/messages", p.ManageToken, nil); c != 200 {
 		t.Errorf("owner list on held post: %d", c)
+	}
+}
+
+func TestReportMessage(t *testing.T) {
+	e := newEnv(t)
+	p, other := e.newPost(), e.newPost()
+	e.msg(p.ID, "prva")
+	e.msg(p.ID, "druga")
+	e.msg(other.ID, "tudja")
+	om := e.messages(other)[0]
+	ms := e.messages(p)
+	base := "/api/v1/posts/" + p.ID + "/messages/"
+	if c, _ := e.do("POST", base+om.ID+"/report", p.ManageToken, nil); c != 404 {
+		t.Errorf("cross-post report: %d", c)
+	}
+	if c, _ := e.do("POST", base+"not-a-uuid/report", p.ManageToken, nil); c != 404 {
+		t.Errorf("bad mid: %d", c)
+	}
+	if c, _ := e.do("POST", base+otherUUID+"/report", p.ManageToken, nil); c != 404 {
+		t.Errorf("unknown mid: %d", c)
+	}
+	for i := 0; i < 2; i++ { // idempotent
+		if c, _ := e.do("POST", base+ms[0].ID+"/report", p.ManageToken, nil); c != 204 {
+			t.Fatalf("report #%d: %d", i, c)
+		}
+	}
+	if got := e.messages(p); len(got) != 1 || got[0].ID != ms[1].ID {
+		t.Fatalf("owner still sees reported message: %+v", got)
+	}
+	if len(e.messages(other)) != 1 {
+		t.Error("other post affected")
+	}
+	var state string
+	if err := e.pool.QueryRow(context.Background(), `SELECT moderation::text FROM post_messages WHERE id = $1`, ms[0].ID).Scan(&state); err != nil || state != "held" {
+		t.Errorf("reported message state %q err %v", state, err)
+	}
+	if c, _ := e.do("DELETE", base+ms[0].ID, p.ManageToken, nil); c != 404 {
+		t.Errorf("delete held message: %d", c)
+	}
+	if err := e.pool.QueryRow(context.Background(), `SELECT moderation::text FROM post_messages WHERE id = $1`, ms[0].ID).Scan(&state); err != nil || state != "held" {
+		t.Errorf("held row lost after delete: %q err %v", state, err)
 	}
 }
 

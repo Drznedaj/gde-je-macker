@@ -305,9 +305,26 @@ func (s *Store) ListMessages(ctx context.Context, postID string) ([]Message, err
 }
 
 // DeleteMessage deletes one message of the given post. A message of another
-// post counts as not found.
+// post counts as not found, and so does a held or rejected one: those rows are
+// moderation evidence and the owner cannot remove them.
 func (s *Store) DeleteMessage(ctx context.Context, postID, mid string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM post_messages WHERE id = $1 AND post_id = $2`, mid, postID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM post_messages WHERE id = $1 AND post_id = $2 AND moderation IN ('pending', 'approved')`, mid, postID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+// ReportMessage holds one message of the given post for a human. The row is
+// kept for moderation and disappears from the owner list. Reporting again, or
+// reporting a message that is already held or rejected, is a no-op.
+func (s *Store) ReportMessage(ctx context.Context, postID, mid string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE post_messages
+		SET moderation = CASE WHEN moderation = 'rejected' THEN moderation ELSE 'held' END
+		WHERE id = $1 AND post_id = $2`, mid, postID)
 	if err != nil {
 		return err
 	}
@@ -470,6 +487,26 @@ func (h *Handler) deleteMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 	case err != nil:
 		h.internal(w, "delete message failed", err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (h *Handler) reportMessage(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.authorize(w, r)
+	if !ok {
+		return
+	}
+	mid := r.PathValue("mid")
+	if !uuidRe.MatchString(mid) {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	switch err := h.store.ReportMessage(r.Context(), id, mid); {
+	case errors.Is(err, errNotFound):
+		writeErr(w, http.StatusNotFound, "not_found")
+	case err != nil:
+		h.internal(w, "report message failed", err)
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
