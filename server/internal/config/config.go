@@ -4,8 +4,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,6 +17,15 @@ type Config struct {
 	Port        string
 	PhotoDir    string
 	Env         string
+	// EnvUnset is true when ENV was not set and development was assumed;
+	// the caller logs a warning.
+	EnvUnset bool
+	// PhotoConcurrency caps simultaneous photo decodes (PHOTO_CONCURRENCY).
+	PhotoConcurrency int
+
+	// TrustedProxies lists the proxies whose X-Forwarded-For header is believed
+	// (TRUSTED_PROXIES, comma-separated CIDRs or IPs). Default: loopback only.
+	TrustedProxies []netip.Prefix
 
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
@@ -27,6 +38,8 @@ const (
 	defaultDatabaseURL = "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
 	defaultPort        = "8080"
 	defaultPhotoDir    = "./photos"
+
+	defaultPhotoConcurrency = 2
 )
 
 // Load reads configuration using the given lookup function (os.LookupEnv in production).
@@ -37,7 +50,16 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 		return def
 	}
-	env := get("ENV", "development")
+	env := strings.ToLower(strings.TrimSpace(get("ENV", "")))
+	envUnset := env == ""
+	if envUnset {
+		env = "development"
+	}
+	switch env {
+	case "development", "test", "production":
+	default:
+		return Config{}, fmt.Errorf("invalid ENV %q (want development, test or production)", env)
+	}
 	dbURL := get("DATABASE_URL", "")
 	if dbURL == "" {
 		if env == "production" {
@@ -47,9 +69,34 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	c := Config{
 		Env:         env,
+		EnvUnset:    envUnset,
 		DatabaseURL: dbURL,
 		Port:        get("PORT", defaultPort),
 		PhotoDir:    get("PHOTO_DIR", defaultPhotoDir),
+	}
+	c.PhotoConcurrency = defaultPhotoConcurrency
+	if v := get("PHOTO_CONCURRENCY", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 64 {
+			return Config{}, fmt.Errorf("invalid PHOTO_CONCURRENCY %q", v)
+		}
+		c.PhotoConcurrency = n
+	}
+	c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	if v := get("TRUSTED_PROXIES", ""); v != "" {
+		c.TrustedProxies = nil
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			pfx, err := netip.ParsePrefix(part)
+			if err != nil {
+				addr, aerr := netip.ParseAddr(part)
+				if aerr != nil {
+					return Config{}, fmt.Errorf("invalid TRUSTED_PROXIES entry %q", part)
+				}
+				pfx = netip.PrefixFrom(addr, addr.BitLen())
+			}
+			c.TrustedProxies = append(c.TrustedProxies, pfx)
+		}
 	}
 	if p, err := strconv.Atoi(c.Port); err != nil || p < 1 || p > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT %q", c.Port)

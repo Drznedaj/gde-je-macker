@@ -22,3 +22,6 @@ export const SERBIA_BOX = { south: 42.2, north: 46.2, west: 18.8, east: 23.05 };
 
 export const API_BASE = '/api/v1';
 export const DEBOUNCE_MS = 300;
+
+// Web Push (owner notifications for private messages). Base64url VAPID public key; empty = notifications unavailable.
+export const VAPID_PUBLIC_KEY = '';

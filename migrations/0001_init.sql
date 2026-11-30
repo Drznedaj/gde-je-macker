@@ -23,7 +23,7 @@ CREATE TABLE posts (
   description     text NOT NULL DEFAULT '' CHECK (char_length(description) <= 2000),
   last_seen_point geography(Point, 4326) NOT NULL,  -- exact; the public API serves it rounded (see ADR 0002)
   last_seen_at    timestamptz NOT NULL,
-  contact         text NOT NULL CHECK (char_length(contact) BETWEEN 3 AND 200), -- poster-provided, public
+  contact         text CHECK (contact IS NULL OR char_length(contact) BETWEEN 3 AND 200), -- optional, poster-provided, public (ADR 0003)
   density         density_class,
   radius_m        integer CHECK (radius_m > 0),     -- computed from config/radius.yaml
   status          post_status NOT NULL DEFAULT 'active',
@@ -121,6 +121,29 @@ CREATE TABLE sightings (
 );
 CREATE INDEX sightings_post_idx ON sightings (post_id, seen_at DESC);
 
+-- Private message box (ADR 0003): readable only with the manage token. No sender data of any kind.
+-- pending = passed the automated text check; held = flagged, hidden until a human approves.
+CREATE TABLE post_messages (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  post_id    uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  body       text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 500),
+  moderation moderation_state NOT NULL DEFAULT 'pending',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  read_at    timestamptz
+);
+CREATE INDEX post_messages_post_idx ON post_messages (post_id, created_at DESC);
+
+-- One optional push endpoint per post so the owner hears about new messages. Holds no message text.
+CREATE TABLE post_owner_push (
+  post_id    uuid PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+  transport  text NOT NULL CHECK (transport IN ('fcm', 'webpush')),
+  endpoint   text NOT NULL CHECK (char_length(endpoint) <= 2048),
+  p256dh     text,
+  auth       text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (transport <> 'webpush' OR (p256dh IS NOT NULL AND auth IS NOT NULL))
+);
+
 -- +goose Down
-DROP TABLE IF EXISTS sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
+DROP TABLE IF EXISTS post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
 DROP TYPE IF EXISTS density_class, alert_stage, moderation_stage, moderation_state, post_status, tri_state, pet_sex, species, post_kind;

@@ -67,7 +67,7 @@ type Post struct {
 	Description string      `json:"description"`
 	Point       publicPoint `json:"last_seen_point"`
 	LastSeenAt  time.Time   `json:"last_seen_at"`
-	Contact     string      `json:"contact"`
+	Contact     string      `json:"contact,omitempty"` // omitted when the poster gave none (ADR 0003)
 	RadiusM     *int        `json:"radius_m,omitempty"`
 	Status      string      `json:"status"`
 	Photos      []PhotoRef  `json:"photos"`
@@ -152,7 +152,7 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 			ST_SetSRID(ST_MakePoint($9, $8), 4326)::geography, $10, $11, $12, now() + $13::interval)
 		RETURNING id`,
 		v.Kind, v.Species, v.Sex, v.Neutered, v.GoesOutside, v.Name, v.Description,
-		v.lat, v.lon, *v.LastSeenAt, v.contact, hash, fmt.Sprintf("%d seconds", int(DefaultLifetime.Seconds())),
+		v.lat, v.lon, *v.LastSeenAt, nilIfEmpty(v.contact), hash, fmt.Sprintf("%d seconds", int(DefaultLifetime.Seconds())),
 	).Scan(&id)
 	if err != nil {
 		return Post{}, "", err
@@ -213,14 +213,17 @@ func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []s
 
 func scanPost(row pgx.Row) (Post, error) {
 	var p Post
-	var name *string
+	var name, contact *string
 	err := row.Scan(&p.ID, &p.Kind, &p.Species, &p.Sex, &p.Neutered, &p.GoesOutside, &name, &p.Description,
-		&p.Point.Lat, &p.Point.Lon, &p.LastSeenAt, &p.Contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt)
+		&p.Point.Lat, &p.Point.Lon, &p.LastSeenAt, &contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Post{}, errNotFound
 	}
 	if name != nil {
 		p.Name = *name
+	}
+	if contact != nil {
+		p.Contact = *contact
 	}
 	p.Point.Lat, p.Point.Lon = round3(p.Point.Lat), round3(p.Point.Lon)
 	p.Photos = []PhotoRef{}
@@ -348,8 +351,8 @@ func (s *Store) Update(ctx context.Context, id string, in updateInput, contact s
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
-		contact = COALESCE($3, contact), updated_at = now() WHERE id = $1`,
-		id, trimPtr(in.Description), nilIfEmpty(contact))
+		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END, updated_at = now() WHERE id = $1`,
+		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact))
 	if err != nil {
 		return Post{}, err
 	}
@@ -430,4 +433,72 @@ func (s *Store) PhotoIsPublic(ctx context.Context, id string) (bool, error) {
 		SELECT 1 FROM post_photos pp JOIN posts p ON p.id = pp.post_id
 		WHERE pp.id = $1 AND p.`+strings.ReplaceAll(publicPredicate, " AND ", " AND p.")+`)`, id).Scan(&ok)
 	return ok, err
+}
+
+// RetentionPeriod is how long a post that is no longer active is kept (ADR 0002).
+const RetentionPeriod = 14 * 24 * time.Hour
+
+// SweepRetention hard-deletes posts that stopped being active more than
+// RetentionPeriod ago. Photos, messages and the owner push endpoint go with
+// them (foreign keys cascade); photo files are removed too.
+func (s *Store) SweepRetention(ctx context.Context) (int64, error) {
+	var ids []string
+	var n int64
+	err := s.pool.QueryRow(ctx, `
+		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND expires_at < now() - $1::interval),
+		photos AS (SELECT pp.id::text AS id FROM post_photos pp JOIN old ON old.id = pp.post_id),
+		gone AS (DELETE FROM posts WHERE id IN (SELECT id FROM old) RETURNING id)
+		SELECT (SELECT coalesce(array_agg(id), '{}') FROM photos), (SELECT count(*) FROM gone)`,
+		fmt.Sprintf("%d seconds", int(RetentionPeriod.Seconds()))).Scan(&ids, &n)
+	if err == nil {
+		s.removePhotoFiles(ids)
+	}
+	return n, err
+}
+
+// SweepOrphanPhotos deletes uploaded photo files that no post references and
+// that were last written before cutoff, plus stale temp files. Uploads have no
+// database row until they are attached, so the file's age is the clock.
+func (s *Store) SweepOrphanPhotos(ctx context.Context, cutoff time.Time) (int, error) {
+	entries, err := os.ReadDir(s.photoDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		name := e.Name()
+		stem, hasExt := strings.CutSuffix(name, ".webp")
+		isPhoto := hasExt && uuidRe.MatchString(stem)
+		isTmp := strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".tmp")
+		if e.IsDir() || !(isPhoto || isTmp) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if isPhoto {
+			var attached bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM post_photos WHERE id = $1)`, stem).Scan(&attached); err != nil {
+				return n, err
+			}
+			if attached {
+				continue
+			}
+		}
+		// Narrow the race with a concurrent upload or attach: re-check the
+		// mtime right before removing. (An attach in the last microseconds
+		// can still lose its file; the post then drops the photo, see setPhotos.)
+		path := filepath.Join(s.photoDir, name)
+		if fi, err := os.Stat(path); err != nil || fi.ModTime().After(cutoff) {
+			continue
+		}
+		if os.Remove(path) == nil {
+			n++
+		}
+	}
+	return n, nil
 }

@@ -3,6 +3,7 @@
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
 import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, ApiError } from './api.js';
+import { ownerInbox } from './messages.js';
 import { t, formatDate } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -328,6 +329,7 @@ async function openManage(id) {
     el('small', {}, t('post.contact_public')),
     el('div', { className: 'row' }, save, renew, reunite),
     msg,
+    ownerInbox(id, token, () => { forgetToken(id); say('manage.bad_token'); }),
     el('div', { className: 'row' }, forget, closeBtn(dlg)));
   if (!dlg.open) dlg.showModal();
 }

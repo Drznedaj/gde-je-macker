@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -27,6 +29,15 @@ const (
 	photoReadDeadline  = 60 * time.Second
 	photoWriteDeadline = 60 * time.Second
 
+	// Photo decoding is memory-hungry, so only a few run at once; the rest
+	// wait up to photoQueueWait and then get 503.
+	defaultPhotoConcurrency = 2
+	photoQueueWait          = 5 * time.Second
+	// Per-client uploads per hour (in memory, hashed key, never logged).
+	photosPerClient = 30
+	// OrphanPhotoAge is how long an upload may stay unattached to a post.
+	OrphanPhotoAge = time.Hour
+
 	defaultLimit = 100
 	maxLimit     = 500
 )
@@ -36,12 +47,38 @@ type Handler struct {
 	store *Store
 	log   *slog.Logger
 	now   func() time.Time
+
+	limits      *msgLimits
+	photoLimits *msgLimits
+	photoSem    chan struct{}
+	photoWait   time.Duration
+	trusted     []netip.Prefix // proxies whose X-Forwarded-For is believed
+	push        Pusher         // nil = owner push not configured
+	spawn       func(func())   // runs push delivery; tests make it synchronous
 }
 
 // New creates a Handler that keeps photos under photoDir.
 func New(pool *pgxpool.Pool, photoDir string, log *slog.Logger) *Handler {
-	return &Handler{store: &Store{pool: pool, photoDir: photoDir}, log: log, now: time.Now}
+	return &Handler{store: &Store{pool: pool, photoDir: photoDir}, log: log, now: time.Now,
+		limits: newMsgLimits(), photoLimits: newPhotoLimits(),
+		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
+		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
 }
+
+// SetTrustedProxies sets which peers may supply X-Forwarded-For.
+func (h *Handler) SetTrustedProxies(p []netip.Prefix) { h.trusted = p }
+
+// SetPhotoConcurrency caps how many photos are decoded at the same time.
+// Call it before serving requests.
+func (h *Handler) SetPhotoConcurrency(n int) {
+	if n < 1 {
+		n = 1
+	}
+	h.photoSem = make(chan struct{}, n)
+}
+
+// SetPusher sets the transport used for owner push notifications.
+func (h *Handler) SetPusher(p Pusher) { h.push = p }
 
 // Mount registers the routes on the /api/v1 mux (paths are relative to it).
 func (h *Handler) Mount(v1 *http.ServeMux) {
@@ -53,6 +90,12 @@ func (h *Handler) Mount(v1 *http.ServeMux) {
 	v1.HandleFunc("PATCH /posts/{id}", h.update)
 	v1.HandleFunc("DELETE /posts/{id}", h.delete)
 	v1.HandleFunc("POST /posts/{id}/renew", h.renew)
+	v1.HandleFunc("POST /posts/{id}/messages", h.postMessage)
+	v1.HandleFunc("GET /posts/{id}/messages", h.listMessages)
+	v1.HandleFunc("DELETE /posts/{id}/messages/{mid}", h.deleteMessage)
+	v1.HandleFunc("POST /posts/{id}/messages/{mid}/report", h.reportMessage)
+	v1.HandleFunc("PUT /posts/{id}/owner-push", h.putOwnerPush)
+	v1.HandleFunc("DELETE /posts/{id}/owner-push", h.deleteOwnerPush)
 }
 
 // RunExpiry marks posts expired every interval until ctx ends.
@@ -64,6 +107,16 @@ func (h *Handler) RunExpiry(ctx context.Context, interval time.Duration) {
 			h.log.Warn("expiry sweep failed", "reason", httpapi.SafeErr(err))
 		} else if n > 0 {
 			h.log.Info("posts expired", "count", n)
+		}
+		if n, err := h.store.SweepOrphanPhotos(ctx, h.now().Add(-OrphanPhotoAge)); err != nil && ctx.Err() == nil {
+			h.log.Warn("orphan photo sweep failed", "reason", httpapi.SafeErr(err))
+		} else if n > 0 {
+			h.log.Info("orphan photos deleted", "count", n)
+		}
+		if n, err := h.store.SweepRetention(ctx); err != nil && ctx.Err() == nil {
+			h.log.Warn("retention sweep failed", "reason", httpapi.SafeErr(err))
+		} else if n > 0 {
+			h.log.Info("posts deleted by retention sweep", "count", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -112,6 +165,12 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetReadDeadline(time.Now().Add(photoReadDeadline)) // ErrNotSupported is fine (tests)
 	_ = rc.SetWriteDeadline(time.Now().Add(photoWriteDeadline))
 
+	if h.photoLimits != nil && !h.photoLimits.allow("photos", h.photoLimits.clientKey(r, h.trusted), h.now()) {
+		w.Header().Set("Retry-After", "600")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, photos.MaxUploadBytes+(1<<20))
 	file, _, err := r.FormFile("file")
 	if err != nil {
@@ -124,7 +183,12 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	res, err := photos.Process(file)
+	if !h.acquirePhotoSlot(r.Context()) {
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	res, err := h.processPhoto(file)
 	switch {
 	case errors.Is(err, photos.ErrTooLarge):
 		writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
@@ -145,6 +209,36 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, PhotoRef{ID: id, URL: photoURL(id), Width: res.Width, Height: res.Height})
+}
+
+// acquirePhotoSlot waits for a free decode slot; false means the wait ran out
+// or the client went away.
+func (h *Handler) acquirePhotoSlot(ctx context.Context) bool {
+	if h.photoSem == nil {
+		return true
+	}
+	t := time.NewTimer(h.photoWait)
+	defer t.Stop()
+	select {
+	case h.photoSem <- struct{}{}:
+		return true
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// processPhoto decodes under a held slot; the deferred release survives a panic.
+func (h *Handler) processPhoto(r io.Reader) (photos.Result, error) {
+	defer h.releasePhotoSlot()
+	return photos.Process(r)
+}
+
+func (h *Handler) releasePhotoSlot() {
+	if h.photoSem != nil {
+		<-h.photoSem
+	}
 }
 
 func newUUID() (string, error) {
@@ -169,11 +263,13 @@ func (h *Handler) servePhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, ferr := os.Open(h.store.photoPath(id))
+	if ferr == nil {
+		defer f.Close()
+	}
 	if !public || ferr != nil {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	defer f.Close()
 	w.Header().Set("Content-Type", "image/webp")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
