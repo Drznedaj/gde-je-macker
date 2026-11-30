@@ -12,7 +12,7 @@ PSQL = $(COMPOSE) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
 PSQL_ADMIN = $(COMPOSE) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
 
-.PHONY: run test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 	$(COMPOSE) up -d
@@ -60,11 +60,15 @@ db-nuke:      ## DANGER: delete the shared container AND volume, wiping EVERY ch
 	@echo "WIPING the shared Postgres volume: all checkouts lose their data" >&2
 	$(COMPOSE) down -v
 
+# nodynamic drops purego and the host-libwebp loader of gen2brain/webp (ADR 0004).
 run:          ## run the API server locally against $(DB_NAME) (needs make db-up)
-	cd server && DATABASE_URL="$(DB_URL)" go run ./cmd/server
+	cd server && DATABASE_URL="$(DB_URL)" go run -tags nodynamic ./cmd/server
+
+build:        ## build the static server binary into server/bin/server
+	cd server && CGO_ENABLED=0 go build -tags nodynamic -o bin/server ./cmd/server
 
 test:         ## go vet + go test against $(DB_NAME)
-	cd server && TEST_DATABASE_URL="$(DB_URL)" DATABASE_URL="$(DB_URL)" go vet ./... && TEST_DATABASE_URL="$(DB_URL)" DATABASE_URL="$(DB_URL)" go test ./...
+	cd server && TEST_DATABASE_URL="$(DB_URL)" DATABASE_URL="$(DB_URL)" go vet -tags nodynamic ./... && TEST_DATABASE_URL="$(DB_URL)" DATABASE_URL="$(DB_URL)" go test -tags nodynamic ./...
 
 # --- Self-hosted basemap (story 010, see docs/map.md) ---
 MAPLIBRE_VERSION ?= 4.7.1

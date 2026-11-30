@@ -103,6 +103,43 @@ func TestPhotoUploadRateLimitPerClient(t *testing.T) {
 	}
 }
 
+func TestBusy503DoesNotCountAgainstLimit(t *testing.T) {
+	h, mux := photoHandler(t)
+	h.SetPhotoConcurrency(1)
+	h.photoWait = 20 * time.Millisecond
+	data := jpegBytes(t)
+	do := func() *httptest.ResponseRecorder {
+		req := uploadReq(t, data)
+		req.RemoteAddr = "203.0.113.5:1000"
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	count := func() int {
+		n := 0
+		for _, ts := range h.photoLimits.client {
+			n += len(ts)
+		}
+		return n
+	}
+	h.photoSem <- struct{}{}
+	for i := 0; i < 3; i++ {
+		if rec := do(); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
+			t.Fatalf("got %d, retry-after %q", rec.Code, rec.Header().Get("Retry-After"))
+		}
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("counter after 503s = %d", n)
+	}
+	<-h.photoSem
+	if rec := do(); rec.Code != http.StatusCreated {
+		t.Fatalf("retry: %d", rec.Code)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("counter after retry = %d, want 1", n)
+	}
+}
+
 func TestLimiterGroupsIPv6By64(t *testing.T) {
 	l := newPhotoLimits()
 	key := func(remote string) string {

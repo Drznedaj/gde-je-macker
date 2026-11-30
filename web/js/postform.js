@@ -14,7 +14,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 
 export const LIMITS = { name: 80, description: 2000, contactMin: 3, contact: 200, photos: 10 };
-const MAX_SIDE = 1600;
+const MAX_SIDE = 1280;
 const TOKENS_KEY = 'gjm.manage';
 
 // ---- token storage (device only) ----
@@ -179,11 +179,11 @@ function renderPhotos() {
 
 // 503 = decode slots busy: wait (server sends Retry-After: 5) and retry the same upload, a few times.
 // 429 (hourly limit) is never retried. Errors from here are tagged so the message names photos.
-const RETRY_WAIT_MS = 5000, RETRY_MAX = 6;
+const RETRY_MAX = 6;
 async function uploadWithRetry(blob) {
   for (let n = 0; ; n++) {
     try { return await uploadPhoto(blob); } catch (err) {
-      if (err instanceof ApiError && err.status === 503 && n < RETRY_MAX) { await new Promise((r) => setTimeout(r, RETRY_WAIT_MS)); continue; }
+      if (err instanceof ApiError && err.status === 503 && n < RETRY_MAX) { await new Promise((r) => setTimeout(r, (err.retryAfter || 5) * 1000)); continue; }
       if (err instanceof ApiError) err.photoStage = true;
       throw err;
     }
