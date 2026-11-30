@@ -56,3 +56,14 @@ label.inline{display:inline-block!important;margin-right:12px!important}
 .thumbs .row{margin:0;gap:2px}.thumbs button{min-width:32px;padding:2px}
 .pickbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:2px solid var(--accent);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .pickbar p{margin:0;flex:1 1 200px}.pickbar[hidden]{display:none}
+.msg-form,.inbox{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.msg-form h3,.inbox h3{margin:0 0 4px;font-size:1rem}
+.msg-form label{display:block;font-size:.85rem}
+.msg-form small,.inbox small{display:block;color:#555}
+.counter{text-align:right}
+.msg-status.ok{color:#1c6b43}.msg-status.err{color:#b00020}
+.msgs{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.msgs li{border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fff}
+.msgs li.unread{border-left:6px solid var(--accent)}
+.msgs p{margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.row{flex-wrap:wrap}

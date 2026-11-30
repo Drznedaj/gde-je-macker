@@ -65,7 +65,16 @@ export class ApiError extends Error {
 }
 
 const mockPhotos = new Map(); // photo id -> object URL (mock only)
-const mockTokens = new Map(); // post id -> token (mock only)
+const mockTokens = new Map([['00000000-0000-4000-8000-000000000001', 'mock-token']]); // post id -> token (mock only; post 1 has a fixed one)
+const ago = (min) => new Date(Date.now() - min * 6e4).toISOString();
+// Mock messages for post 1: open  /?mock=1#manage=00000000-0000-4000-8000-000000000001.mock-token
+const mockMessages = new Map([['00000000-0000-4000-8000-000000000001', [
+  { id: 'a0000000-0000-4000-8000-000000000001', body: 'Mislim da sam ga videla kod pijace, oko 8 uvece. Zove me na 064 111 2222.', created_at: ago(20), read_at: null },
+  { id: 'a0000000-0000-4000-8000-000000000002', body: 'Videli smo psa slicnog opisa u parku.', created_at: ago(300), read_at: null },
+  { id: 'a0000000-0000-4000-8000-000000000003', body: 'Hope you find him soon!', created_at: ago(2000), read_at: ago(1500) },
+  { id: 'a0000000-0000-4000-8000-000000000004', body: 'Sinoc sam cula lavez iz dvorista iza skole.', created_at: ago(4000), read_at: ago(3900) },
+]]]);
+const mockPush = new Set();
 const post = (id) => encodeURIComponent(id);
 const jsonReq = (token, body, method = 'POST') => ({
   method,
@@ -139,4 +148,57 @@ export async function reunitePost(id, token) {
   if (MOCK) { (await mockManage(id, token)).status = 'reunited'; return; }
   const res = await fetch(`${API_BASE}/posts/${post(id)}/reunite`, jsonReq(token, {}));
   if (!res.ok) throw new ApiError(res.status);
+}
+
+// ---- Private messages (ADR 0003). Mock triggers: body containing "#422" -> 422, "#429" -> 429, "#404" -> 404. ----
+export async function sendMessage(id, body) {
+  if (MOCK) {
+    if (body.includes('#422')) throw new ApiError(422);
+    if (body.includes('#429')) throw new ApiError(429);
+    if (body.includes('#404')) throw new ApiError(404);
+    const m = { id: crypto.randomUUID(), body, created_at: new Date().toISOString(), read_at: null };
+    mockMessages.set(id, [m, ...(mockMessages.get(id) ?? [])]);
+    return { id: m.id, created_at: m.created_at };
+  }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages`, jsonReq(null, { body }));
+  if (res.status !== 201) throw new ApiError(res.status);
+  return res.json();
+}
+
+/** Newest first. `read_at` is the state before this request. */
+export async function listMessages(id, token) {
+  if (MOCK) {
+    await mockManage(id, token);
+    const list = (mockMessages.get(id) ?? []).map((m) => ({ ...m }));
+    for (const m of mockMessages.get(id) ?? []) m.read_at ??= new Date().toISOString();
+    return list;
+  }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages`, jsonReq(token, undefined, 'GET'));
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json();
+}
+
+export async function deleteMessage(id, mid, token) {
+  if (MOCK) {
+    await mockManage(id, token);
+    const list = mockMessages.get(id) ?? [];
+    if (!list.some((m) => m.id === mid)) throw new ApiError(404);
+    mockMessages.set(id, list.filter((m) => m.id !== mid));
+    return;
+  }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages/${encodeURIComponent(mid)}`, jsonReq(token, undefined, 'DELETE'));
+  if (res.status !== 204) throw new ApiError(res.status);
+}
+
+/** @param {{transport:'webpush', endpoint:string, p256dh:string, auth:string}} sub */
+export async function setOwnerPush(id, token, sub) {
+  if (MOCK) { await mockManage(id, token); mockPush.add(id); return; }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/owner-push`, jsonReq(token, sub, 'PUT'));
+  if (res.status !== 204) throw new ApiError(res.status);
+}
+
+export async function clearOwnerPush(id, token) {
+  if (MOCK) { await mockManage(id, token); mockPush.delete(id); return; }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/owner-push`, jsonReq(token, undefined, 'DELETE'));
+  if (res.status !== 204) throw new ApiError(res.status);
 }
