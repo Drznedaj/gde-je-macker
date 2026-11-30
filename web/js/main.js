@@ -1,6 +1,7 @@
 import { BRAND, MAP, DEBOUNCE_MS } from './config.js';
 import { listPosts, getPost, reportPost, MOCK } from './api.js';
 import { initPostForm, isPicking, manageButton } from './postform.js';
+import { contactBlock, messageForm } from './messages.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -143,7 +144,7 @@ async function openDetail(id) {
     ...row('neutered', tri(p.neutered)),
     ...row('goes_outside', tri(p.goes_outside)),
     ...row('description', p.description),
-    ...row('contact', p.contact));
+    ...(p.contact ? [el('dt', {}, t('contact')), el('dd', {}, contactBlock(p, 'd'))] : []));
   const reason = el('textarea', { rows: 3, maxLength: 500, id: 'r-reason' });
   const msg = el('p', { role: 'status' });
   const form = el('form', { hidden: true }, el('label', { htmlFor: 'r-reason' }, t('report.reason')), reason,
@@ -159,7 +160,7 @@ async function openDetail(id) {
   const close = el('button', { type: 'button' }, t('close'));
   close.addEventListener('click', () => dlg.close());
   const manage = manageButton(p.id, () => dlg.close());
-  dlg.replaceChildren(title, photos, dl, el('div', { className: 'row' }, reportBtn, manage, close), form);
+  dlg.replaceChildren(title, photos, dl, messageForm(p), el('div', { className: 'row' }, reportBtn, manage, close), form);
   if (!dlg.open) dlg.showModal();
 }
 
