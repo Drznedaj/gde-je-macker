@@ -190,6 +190,21 @@ func (l *msgLimits) allow(postID, clientKey string, now time.Time) bool {
 	return true
 }
 
+// refund undoes the most recent allow() for these keys, for requests that were
+// accepted by the limiter but never got served (e.g. 503 busy).
+func (l *msgLimits) refund(postID, clientKey string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, m := range []struct {
+		m map[string][]time.Time
+		k string
+	}{{l.post, postID}, {l.client, clientKey}} {
+		if ts := m.m[m.k]; len(ts) > 0 {
+			m.m[m.k] = ts[:len(ts)-1]
+		}
+	}
+}
+
 // ---- automated text check ----
 
 var linkRe = regexp.MustCompile(`(?i)(https?://|www\.|[a-z0-9-]+\.(com|net|org|rs|ru|xyz|top|click|info)\b)`)

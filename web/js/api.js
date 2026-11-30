@@ -61,8 +61,15 @@ export async function reportPost(id, reason) {
 
 // ---- Create / manage (token goes in the X-Manage-Token header; never logged) ----
 export class ApiError extends Error {
-  constructor(status) { super(`HTTP ${status}`); this.status = status; }
+  constructor(status, retryAfter) { super(`HTTP ${status}`); this.status = status; this.retryAfter = retryAfter; }
 }
+
+/** Retry-After header (seconds) -> number of seconds, default 5, clamped to 1..60. */
+export function parseRetryAfter(value) {
+  const n = Number.parseInt(value ?? '', 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 60) : 5;
+}
+let mock503Left = Number(params.get('mock503')) || 0; // mock only: ?mock=1&mock503=2 fails the first 2 uploads with 503, Retry-After 1
 
 const mockPhotos = new Map(); // photo id -> object URL (mock only)
 const mockTokens = new Map([['00000000-0000-4000-8000-000000000001', 'mock-token']]); // post id -> token (mock only; post 1 has a fixed one)
@@ -93,6 +100,7 @@ async function mockManage(id, token) {
 /** @param {Blob} blob already downscaled */
 export async function uploadPhoto(blob) {
   if (MOCK) {
+    if (mock503Left > 0) { mock503Left--; throw new ApiError(503, 1); }
     const id = crypto.randomUUID();
     const url = URL.createObjectURL(blob);
     mockPhotos.set(id, url);
@@ -101,7 +109,7 @@ export async function uploadPhoto(blob) {
   const fd = new FormData();
   fd.append('file', blob, 'photo.jpg');
   const res = await fetch(`${API_BASE}/photos`, { method: 'POST', body: fd });
-  if (res.status !== 201) throw new ApiError(res.status);
+  if (res.status !== 201) throw new ApiError(res.status, res.status === 503 ? parseRetryAfter(res.headers.get('Retry-After')) : undefined);
   return res.json();
 }
 

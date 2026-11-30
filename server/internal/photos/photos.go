@@ -15,7 +15,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/HugoSmits86/nativewebp"
+	"github.com/gen2brain/webp"
 	"golang.org/x/image/draw"
 )
 
@@ -24,6 +24,8 @@ const (
 	MaxUploadBytes = 10 << 20
 	// MaxSide is the longest edge of the stored image.
 	MaxSide = 1280
+	// Quality is the lossy WebP quality (0-100).
+	Quality = 80
 	// maxPixels guards against decompression bombs.
 	maxPixels = 40_000_000
 )
@@ -87,7 +89,7 @@ func Process(r io.Reader) (Result, error) {
 		out = orient(dst, jpegOrientation(data))
 	}
 	var buf bytes.Buffer
-	if err := nativewebp.Encode(&buf, out, nil); err != nil {
+	if err := webp.Encode(&buf, out, webp.Options{Quality: Quality}); err != nil {
 		return Result{}, err
 	}
 	ob := out.Bounds()

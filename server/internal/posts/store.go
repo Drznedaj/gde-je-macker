@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HugoSmits86/nativewebp"
+	"github.com/gen2brain/webp"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -188,7 +188,7 @@ func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []s
 		if err != nil {
 			return nil, validationError{fieldErrors{"photo_ids": "unknown photo " + id}}
 		}
-		cfg, err := nativewebp.DecodeConfig(f)
+		cfg, err := webp.DecodeConfig(f)
 		f.Close()
 		if err != nil {
 			return nil, validationError{fieldErrors{"photo_ids": "unreadable photo " + id}}

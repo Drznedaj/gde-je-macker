@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HugoSmits86/nativewebp"
+	"github.com/gen2brain/webp"
 )
 
 const gpsSentinel = "GPS 44.8125N 20.4612E SENTINEL-CAMERA-9917"
@@ -112,7 +112,7 @@ func TestOrientationApplied(t *testing.T) {
 	if res.Width != 20 || res.Height != 40 {
 		t.Fatalf("size %dx%d", res.Width, res.Height)
 	}
-	img, err := nativewebp.Decode(bytes.NewReader(res.WebP))
+	img, err := webp.Decode(bytes.NewReader(res.WebP))
 	if err != nil {
 		t.Fatal(err)
 	}
