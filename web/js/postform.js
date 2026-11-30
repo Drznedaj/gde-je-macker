@@ -298,7 +298,7 @@ async function openManage(id) {
   const dlg = $('manage-dlg');
   const token = getToken(id);
   let p;
-  try { p = await getPost(id); } catch { p = null; }
+  try { p = await getPost(id, token); } catch { p = null; }
   if (!p || !token) {
     dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t('manage.gone')), closeBtn(dlg));
     if (!dlg.open) dlg.showModal();
@@ -308,13 +308,19 @@ async function openManage(id) {
   const say = (k, vars) => { msg.textContent = t(k, vars); };
   const desc = el('textarea', { id: 'mg-desc', rows: 4, maxLength: LIMITS.description, value: p.description ?? '' });
   const contact = el('input', { id: 'mg-contact', maxLength: LIMITS.contact, value: p.contact ?? '', autocomplete: 'off' });
-  const guard = async (fn, okKey) => {
+  const guard = async (fn, okKey, errKeys = {}) => {
     try { await fn(); say(okKey); ctx.onChanged(); }
     catch (err) {
-      if (err instanceof ApiError && err.status === 401) { forgetToken(id); say('manage.bad_token'); }
-      else say('err.submit');
+      const s = err instanceof ApiError ? err.status : 0;
+      if (s === 401) { forgetToken(id); say('manage.bad_token'); }
+      else say(errKeys[s] ?? 'err.submit');
     }
   };
+  // Opt-in (default off) to keep name + first photo after "reunited". Lives here because the reunite button does.
+  const keepBox = el('input', { type: 'checkbox', id: 'mg-keep', checked: p.keep_after_reunion === true });
+  const keepNote = el('small', { id: 'mg-keep-note' });
+  keepBox.setAttribute('aria-describedby', keepNote.id);
+  if (!p.name) keepNote.textContent = t('keep.no_name'); // hint only: not disabled, the server answers 422 with the specific message
   const save = el('button', { type: 'button', className: 'primary' }, t('manage.save'));
   save.addEventListener('click', () => {
     const d = desc.value.trim();
@@ -328,17 +334,19 @@ async function openManage(id) {
   const reunite = el('button', { type: 'button' }, t('manage.reunite'));
   reunite.addEventListener('click', () => {
     if (!confirm(t('manage.reunite_confirm'))) return;
-    guard(async () => { await reunitePost(id, token); reunite.disabled = renew.disabled = save.disabled = true; }, 'manage.reunited');
+    guard(async () => { await reunitePost(id, token, keepBox.checked); reunite.disabled = renew.disabled = save.disabled = true; },
+      'manage.reunited', { 422: 'keep.err_422', 409: 'keep.err_409' });
   });
   const forget = el('button', { type: 'button' }, t('manage.forget'));
   forget.addEventListener('click', () => { forgetToken(id); dlg.close(); });
   dlg.replaceChildren(
-    el('h2', { id: 'mg-title' }, `${t('manage.title')}: `, p.name || t('unnamed'), ' ', el('span', { className: `tag ${p.kind}` }, t('kind.' + p.kind))),
+    el('h2', { id: 'mg-title' }, `${t('manage.title')}: `, p.name || t('unnamed'), ' ', p.kind ? el('span', { className: `tag ${p.kind}` }, t('kind.' + p.kind)) : null),
     el('p', {}, `${t('last_seen')}: ${formatDate(p.last_seen_at)} · ${t('manage.expires')}: ${formatDate(p.expires_at)}`),
     el('p', {}, el('small', {}, t('manage.photos_note'))),
     el('label', { htmlFor: 'mg-desc' }, t('description')), desc,
     el('label', { htmlFor: 'mg-contact' }, t('post.contact')), contact,
     el('small', {}, t('post.contact_public')),
+    el('div', { className: 'keep' }, el('label', {}, keepBox, ' ', el('span', {}, t('keep.label'))), keepNote),
     el('div', { className: 'row' }, save, renew, reunite),
     msg,
     ownerInbox(id, token, () => { forgetToken(id); say('manage.bad_token'); }),
