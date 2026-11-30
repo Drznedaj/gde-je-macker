@@ -1,4 +1,7 @@
 # Local development database. Not for production.
+# Fixed project name: every checkout/worktree shares one container and volume
+# (each uses its own logical database, see the Makefile).
+name: gde-je-macker
 services:
   db:
     image: postgis/postgis:16-3.4
