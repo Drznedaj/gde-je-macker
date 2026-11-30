@@ -39,11 +39,11 @@ test:         ## go vet + go test
 # --- Self-hosted basemap (story 010, see docs/map.md) ---
 MAPLIBRE_VERSION ?= 4.7.1
 PMTILES_JS_VERSION ?= 3.2.0
-# Pin to a commit of protomaps/basemaps-assets once recorded in docs/map.md.
-ASSETS_REF ?= main
+# Commit of protomaps/basemaps-assets (from git ls-remote, 30 Nov 2026).
+ASSETS_REF ?= 028c18f713baecad011301ff7a69acc39bcc2ae7
 ASSETS_URL = https://raw.githubusercontent.com/protomaps/basemaps-assets/$(ASSETS_REF)
-GLYPH_FONTS = Noto Sans Regular
-GLYPH_FONTS_URL = Noto%20Sans%20Regular
+# Font stacks used by web/assets/style/light.json (underscore instead of space in the loop below).
+GLYPH_FONTS = Noto_Sans_Regular Noto_Sans_Medium Noto_Sans_Italic
 GLYPH_RANGES = 0-255 256-511 512-767 1024-1279 1280-1535 7680-7935 8192-8447
 # Pinned Protomaps daily build and the Serbia bbox (keep in sync with MAP.maxBounds in web/js/config.js).
 PM_BUILD ?= 20261129
@@ -58,12 +58,14 @@ tiles:        ## extract Serbia from a pinned Protomaps build into web/tiles/ser
 	@ls -l web/tiles/serbia.pmtiles
 
 vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/vendor/SHA256SUMS
-	@mkdir -p web/vendor "web/assets/fonts/$(GLYPH_FONTS)"
+	@mkdir -p web/vendor
 	curl -fsSL -o web/vendor/maplibre-gl.js  https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.js
 	curl -fsSL -o web/vendor/maplibre-gl.css https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.css
 	curl -fsSL -o web/vendor/pmtiles.js      https://unpkg.com/pmtiles@$(PMTILES_JS_VERSION)/dist/pmtiles.js
-	@for r in $(GLYPH_RANGES); do \
-	  curl -fsSL -o "web/assets/fonts/$(GLYPH_FONTS)/$$r.pbf" "$(ASSETS_URL)/fonts/$(GLYPH_FONTS_URL)/$$r.pbf" || exit 1; \
+	@for f in $(GLYPH_FONTS); do n=$$(echo $$f | tr _ ' '); u=$$(echo $$f | sed 's/_/%20/g'); mkdir -p "web/assets/fonts/$$n"; \
+	  for r in $(GLYPH_RANGES); do \
+	    curl -fsSL -o "web/assets/fonts/$$n/$$r.pbf" "$(ASSETS_URL)/fonts/$$u/$$r.pbf" || exit 1; \
+	  done; \
 	done
 	@cd web && if [ -s vendor/SHA256SUMS ]; then shasum -a 256 -c vendor/SHA256SUMS; \
 	else { ls vendor/*.js vendor/*.css; find assets -name '*.pbf' | sort; } | tr '\n' '\0' | xargs -0 shasum -a 256 > vendor/SHA256SUMS; \

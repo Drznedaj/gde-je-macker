@@ -1,7 +1,7 @@
 import { BRAND, MAP, DEBOUNCE_MS } from './config.js';
 import { listPosts, getPost, reportPost, MOCK } from './api.js';
 import { initPostForm, isPicking, manageButton } from './postform.js';
-import { buildBasemapStyle, labelExpr, LABEL_LAYERS } from './basemap.js';
+import { buildBasemapStyle, labelExpr, loadStyleSpec } from './basemap.js';
 import { contactBlock, messageForm } from './messages.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 
@@ -13,6 +13,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 
 let map;
+let styleSpec = null;
 let posts = [];
 let timer;
 let controller;
@@ -40,10 +41,14 @@ const geojson = () => ({
 
 async function initMap() {
   const tilesUrl = await probeTiles();
-  if (tilesUrl) maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
+  if (tilesUrl) {
+    maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
+    try { styleSpec = await loadStyleSpec(abs(MAP.styleUrl)); } catch { /* falls back to a blank background */ }
+  }
+  const glyphs = abs(MAP.glyphsUrl.slice(0, MAP.glyphsUrl.indexOf('{'))) + MAP.glyphsUrl.slice(MAP.glyphsUrl.indexOf('{'));
   map = new maplibregl.Map({
     container: 'map',
-    style: buildBasemapStyle({ glyphs: abs(MAP.glyphsUrl.slice(0, MAP.glyphsUrl.indexOf('{'))) + MAP.glyphsUrl.slice(MAP.glyphsUrl.indexOf('{')), tilesUrl, lang: getLang() }),
+    style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec }),
     center: MAP.center, zoom: MAP.zoom, maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
   });
@@ -178,7 +183,7 @@ function init() {
   $('lang').addEventListener('change', (e) => setLang(e.target.value));
   document.addEventListener('langchange', () => {
     apply(); render();
-    if (map?.getStyle()) for (const id of LABEL_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-field', labelExpr(getLang()));
+    if (map?.getStyle()) for (const id of styleSpec?.labelLayers || []) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-field', labelExpr(getLang()));
     if ($('detail').open) $('detail').close();
   });
   for (const id of ['f-kind', 'f-species', 'f-days']) $(id).addEventListener('change', load);

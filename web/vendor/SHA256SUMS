@@ -1,6 +1,20 @@
 576b085fdd9487a65a19215328c1e086c07ce5bf6da09b666b3806d3d008dae9  vendor/maplibre-gl.css
 be9633c4d870e26fb37f1cfe5c5a77181667114003ea16207ac7850d8da8add1  vendor/maplibre-gl.js
 367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045  vendor/pmtiles.js
+43edfca91c285ba1226f09d5e74d68e1473a088c517f02a5212ff6ccb10037dc  assets/fonts/Noto Sans Italic/0-255.pbf
+9c3f67dce1f538ee635405a5562c364c95ba4db06a6b312a45c84ad6edf4c28a  assets/fonts/Noto Sans Italic/1024-1279.pbf
+12c88da54998281f49363094120d158ab9fd956573c724f632aa6745be998566  assets/fonts/Noto Sans Italic/1280-1535.pbf
+a6f9f6574c86a4a28aba630ca1017857ceadd2370ed32a1293c35f819ab9bd60  assets/fonts/Noto Sans Italic/256-511.pbf
+5849298255f12639422a8b8ef32927b1ac49d59f725afaa6cbaf51550a5752fe  assets/fonts/Noto Sans Italic/512-767.pbf
+781d61c4e6c2634d704579906c71b064c4b62d7da7f06141a2babc0870c05ebb  assets/fonts/Noto Sans Italic/7680-7935.pbf
+5dc4e6680116fef01be024e272859d130262613c7e634409a590e5d50ad124ae  assets/fonts/Noto Sans Italic/8192-8447.pbf
+ba2f0118dd024e3041b158e5f9eb49bc0a658019f53f458e9f5c0b8efcd79b91  assets/fonts/Noto Sans Medium/0-255.pbf
+1fd3385560bae824ee48de8c920412ca3a75cabe5ada5ea67d8d188787018319  assets/fonts/Noto Sans Medium/1024-1279.pbf
+655ca6c720bba0bbfc5c6e916eac896a38f6c92346cead859dcbbc7a6ee7544e  assets/fonts/Noto Sans Medium/1280-1535.pbf
+d5e801a1a5b1d409d3298c3a1e1ca76328e2314a751078833a618620e8e66e4d  assets/fonts/Noto Sans Medium/256-511.pbf
+985e56060887a8e774fdf62ec4619f26bd44d264fcb837d315023f87d768f8e2  assets/fonts/Noto Sans Medium/512-767.pbf
+21c35a285f8abc65e05bd55e80f8782d10a179831a83b31d983aa00a783a258b  assets/fonts/Noto Sans Medium/7680-7935.pbf
+cc38e4956207f0edba1aaf749b61e8f6f1678ef1ad443d32ee285b21d0eb67aa  assets/fonts/Noto Sans Medium/8192-8447.pbf
 62c6d49b15fa836eb6aa45e259c7ca6762f44b011b09e47776efbe4a6db1b397  assets/fonts/Noto Sans Regular/0-255.pbf
 302231023f7048d9694a7b3f3b737c8bc378f5af0175aed5bb4f2f3b6188919a  assets/fonts/Noto Sans Regular/1024-1279.pbf
 34345ffc1a3c6748147e079a7971a4ef10561f721fdf76a4a91491280ab8bccb  assets/fonts/Noto Sans Regular/1280-1535.pbf
