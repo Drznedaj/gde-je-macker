@@ -455,3 +455,43 @@ func (s *Store) SweepRetention(ctx context.Context) (int64, error) {
 	}
 	return n, err
 }
+
+// SweepOrphanPhotos deletes uploaded photo files that no post references and
+// that were last written before cutoff, plus stale temp files. Uploads have no
+// database row until they are attached, so the file's age is the clock.
+func (s *Store) SweepOrphanPhotos(ctx context.Context, cutoff time.Time) (int, error) {
+	entries, err := os.ReadDir(s.photoDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		name := e.Name()
+		stem, hasExt := strings.CutSuffix(name, ".webp")
+		isPhoto := hasExt && uuidRe.MatchString(stem)
+		isTmp := strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".tmp")
+		if e.IsDir() || !(isPhoto || isTmp) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if isPhoto {
+			var attached bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM post_photos WHERE id = $1)`, stem).Scan(&attached); err != nil {
+				return n, err
+			}
+			if attached {
+				continue
+			}
+		}
+		if os.Remove(filepath.Join(s.photoDir, name)) == nil {
+			n++
+		}
+	}
+	return n, nil
+}

@@ -46,18 +46,26 @@ const (
 // ---- rate limiting ----
 
 type msgLimits struct {
-	mu                   sync.Mutex
-	perPost, perClient   int
-	window               time.Duration
-	salt                 [16]byte
-	post, client         map[string][]time.Time
-	lastPrune            time.Time
+	mu                 sync.Mutex
+	perPost, perClient int
+	window             time.Duration
+	salt               [16]byte
+	post, client       map[string][]time.Time
+	lastPrune          time.Time
 }
 
 func newMsgLimits() *msgLimits {
 	l := &msgLimits{perPost: messagesPerPost, perClient: messagesPerClient, window: messageWindow,
 		post: map[string][]time.Time{}, client: map[string][]time.Time{}}
 	_, _ = rand.Read(l.salt[:])
+	return l
+}
+
+// newPhotoLimits is a per-client limiter for uploads; the per-post limit is
+// unused (effectively unlimited).
+func newPhotoLimits() *msgLimits {
+	l := newMsgLimits()
+	l.perClient, l.perPost = photosPerClient, 1<<30
 	return l
 }
 
