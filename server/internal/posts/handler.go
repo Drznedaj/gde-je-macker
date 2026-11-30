@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
 	"github.com/Drznedaj/gde-je-macker/server/internal/photos"
+	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
 const (
@@ -57,9 +57,9 @@ type Handler struct {
 	spawn       func(func())   // runs push delivery; tests make it synchronous
 }
 
-// New creates a Handler that keeps photos under photoDir.
-func New(pool *pgxpool.Pool, photoDir string, log *slog.Logger) *Handler {
-	return &Handler{store: &Store{pool: pool, photoDir: photoDir}, log: log, now: time.Now,
+// New creates a Handler that keeps photos in the given storage driver.
+func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
+	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
@@ -209,7 +209,7 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := newUUID()
 	if err == nil {
-		err = h.store.SavePhoto(id, res.WebP)
+		err = h.store.SavePhoto(r.Context(), id, res.WebP)
 	}
 	if err != nil {
 		h.internal(w, "photo save failed", err)
@@ -269,18 +269,31 @@ func (h *Handler) servePhoto(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, "photo lookup failed", err)
 		return
 	}
-	f, ferr := os.Open(h.store.photoPath(id))
-	if ferr == nil {
-		defer f.Close()
-	}
-	if !public || ferr != nil {
+	if !public {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	w.Header().Set("Content-Type", "image/webp")
+	f, meta, err := h.store.photos.Get(r.Context(), photoKey(id))
+	if errors.Is(err, storage.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if err != nil {
+		h.internal(w, "photo read failed", err)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "image/webp") // never the stored type: only WebP is ever written
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	http.ServeContent(w, r, "", time.Time{}, f)
+	// The id is random and a photo never changes, so it can be cached for good.
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if meta.Size >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, f)
+	}
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {

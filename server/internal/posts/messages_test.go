@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
+	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
 const otherUUID = "00000000-0000-4000-8000-0000000000bb"
@@ -520,7 +521,7 @@ func TestLogsNeverContainMessageBody(t *testing.T) {
 	e := newEnv(t)
 	buf := &syncBuf{}
 	log := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	h := New(e.pool, e.dir, log)
+	h := New(e.pool, storage.NewDisk(e.dir), log)
 	h.spawn = func(f func()) { f() }
 	h.SetPusher(&fakePusher{err: errors.New("boom SECRET-LOG-BODY-91")})
 	srv := httptest.NewServer(httpapi.NewRouter(e.pool, log, h.Mount))

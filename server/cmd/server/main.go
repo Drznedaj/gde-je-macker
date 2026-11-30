@@ -16,6 +16,7 @@ import (
 	"github.com/Drznedaj/gde-je-macker/server/internal/db"
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
 	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
+	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
 func main() {
@@ -43,7 +44,17 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	api := posts.New(pool, cfg.PhotoDir, log)
+	scfg, err := storage.LoadConfig(os.LookupEnv, cfg.PhotoDir)
+	if err != nil {
+		return err
+	}
+	files, err := storage.New(scfg)
+	if err != nil {
+		return err
+	}
+	log.Info("photo storage", "driver", scfg.Driver) // never log endpoint credentials
+
+	api := posts.New(pool, files, log)
 	api.SetTrustedProxies(cfg.TrustedProxies)
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
 	go api.RunExpiry(ctx, time.Minute)
