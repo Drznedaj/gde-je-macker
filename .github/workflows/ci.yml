@@ -35,6 +35,9 @@ jobs:
       - name: Go vet and test
         if: hashFiles('server/go.mod') != ''
         working-directory: server
+        env:
+          # DB tests run against the postgis service (migrations applied above).
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
         run: |
           go vet ./...
           go test ./...
