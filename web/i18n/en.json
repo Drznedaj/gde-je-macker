@@ -44,6 +44,7 @@
  "report.error":"Could not send the report.",
  "photo.alt":"{kind} {species}, last seen {date}",
  "no_photo":"No photo",
+ "map.no_tiles":"Map tiles are not built. Run: make tiles",
  "mock":"Demo data",
  "skip":"Skip to content",
  "cluster":"Cluster of {n} posts",

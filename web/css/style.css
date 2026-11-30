@@ -56,3 +56,5 @@ label.inline{display:inline-block!important;margin-right:12px!important}
 .thumbs .row{margin:0;gap:2px}.thumbs button{min-width:32px;padding:2px}
 .pickbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:2px solid var(--accent);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .pickbar p{margin:0;flex:1 1 200px}.pickbar[hidden]{display:none}
+
+.map-msg{position:absolute;inset:auto 1rem 2.5rem 1rem;z-index:2;margin:0;padding:.6rem .8rem;background:#fff8e1;border:1px solid #c9a227;border-radius:6px;font-size:.9rem;text-align:center}

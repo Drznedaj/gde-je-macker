@@ -44,6 +44,7 @@
  "report.error":"Prijava nije poslata.",
  "photo.alt":"{kind}, {species}, viđen/a {date}",
  "no_photo":"Nema fotografije",
+ "map.no_tiles":"Mapa nije napravljena. Pokrenite: make tiles",
  "mock":"Demo podaci",
  "skip":"Preskoči na sadržaj",
  "cluster":"Grupa od {n} oglasa",

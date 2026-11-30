@@ -3,7 +3,7 @@
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 PSQL = $(COMPOSE) exec -T db psql -U macker -d macker -v ON_ERROR_STOP=1 -q
 
-.PHONY: run test db-up db-down db-migrate db-reset db-psql
+.PHONY: run test db-up db-down db-migrate db-reset db-psql tiles vendor
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 	$(COMPOSE) up -d
@@ -35,3 +35,36 @@ run:          ## run the API server locally (needs make db-up)
 
 test:         ## go vet + go test
 	cd server && go vet ./... && go test ./...
+
+# --- Self-hosted basemap (story 010, see docs/map.md) ---
+MAPLIBRE_VERSION ?= 4.7.1
+PMTILES_JS_VERSION ?= 3.2.0
+# Pin to a commit of protomaps/basemaps-assets once recorded in docs/map.md.
+ASSETS_REF ?= main
+ASSETS_URL = https://raw.githubusercontent.com/protomaps/basemaps-assets/$(ASSETS_REF)
+GLYPH_FONTS = Noto Sans Regular
+GLYPH_FONTS_URL = Noto%20Sans%20Regular
+GLYPH_RANGES = 0-255 256-511 512-767 1024-1279 1280-1535 7680-7935 8192-8447
+# Pinned Protomaps daily build and the Serbia bbox (keep in sync with MAP.maxBounds in web/js/config.js).
+PM_BUILD ?= 20261129
+PM_URL ?= https://build.protomaps.com/$(PM_BUILD).pmtiles
+TILES_BBOX ?= 18.5,42.1,23.1,46.3
+TILES_MAXZOOM ?= 15
+
+tiles:        ## extract Serbia from a pinned Protomaps build into web/tiles/serbia.pmtiles (needs the pmtiles CLI)
+	@command -v pmtiles >/dev/null || { echo "pmtiles CLI not found: https://docs.protomaps.com/pmtiles/cli" >&2; exit 1; }
+	@mkdir -p web/tiles
+	pmtiles extract "$(PM_URL)" web/tiles/serbia.pmtiles --bbox=$(TILES_BBOX) --maxzoom=$(TILES_MAXZOOM)
+	@ls -l web/tiles/serbia.pmtiles
+
+vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/vendor/SHA256SUMS
+	@mkdir -p web/vendor "web/assets/fonts/$(GLYPH_FONTS)"
+	curl -fsSL -o web/vendor/maplibre-gl.js  https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.js
+	curl -fsSL -o web/vendor/maplibre-gl.css https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.css
+	curl -fsSL -o web/vendor/pmtiles.js      https://unpkg.com/pmtiles@$(PMTILES_JS_VERSION)/dist/pmtiles.js
+	@for r in $(GLYPH_RANGES); do \
+	  curl -fsSL -o "web/assets/fonts/$(GLYPH_FONTS)/$$r.pbf" "$(ASSETS_URL)/fonts/$(GLYPH_FONTS_URL)/$$r.pbf" || exit 1; \
+	done
+	@cd web && if [ -s vendor/SHA256SUMS ]; then shasum -a 256 -c vendor/SHA256SUMS; \
+	else { ls vendor/*.js vendor/*.css; find assets -name '*.pbf' | sort; } | tr '\n' '\0' | xargs -0 shasum -a 256 > vendor/SHA256SUMS; \
+	echo "recorded vendor/SHA256SUMS (first run): review and commit it"; fi

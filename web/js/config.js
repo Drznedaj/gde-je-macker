@@ -11,11 +11,10 @@ export const MAP = {
   center: [20.46, 44.8], // Belgrade [lon, lat]
   zoom: 11,
   maxBounds: [[18.5, 42.1], [23.1, 46.3]], // Serbia, with margin
-  // Hosted vector tiles (PMTiles). Leave empty until tiles are hosted; the raster fallback is used then.
-  pmtilesUrl: '',
-  // Dev fallback: public OpenStreetMap raster tiles (light dev use only, see OSM tile policy).
-  fallbackTiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-  fallbackAttribution: '© OpenStreetMap contributors',
+  // Self-hosted Protomaps tiles built by `make tiles` (gitignored). Empty means: show the "tiles not built" message.
+  pmtilesUrl: 'tiles/serbia.pmtiles',
+  glyphsUrl: 'assets/fonts/{fontstack}/{range}.pbf',
+  attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://protomaps.com">Protomaps</a>',
 };
 
 // Rough Serbia box for the client-side pin check (the server does the exact check).
