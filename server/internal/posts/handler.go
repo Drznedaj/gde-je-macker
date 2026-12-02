@@ -2,7 +2,6 @@
 package posts
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -39,8 +39,15 @@ const (
 	// OrphanPhotoAge is how long an upload may stay unattached to a post.
 	OrphanPhotoAge = time.Hour
 
-	// maxServedPhoto bounds what the media handler holds in memory per request.
+	// maxServedPhoto is the largest object the media handler will serve.
 	maxServedPhoto = 8 << 20
+	// At most defaultMediaConcurrency media responses run at once
+	// (MEDIA_MAX_CONCURRENT); a request waits up to mediaQueueWait for a slot,
+	// then gets 503. mediaWriteDeadline bounds how long a client may take to
+	// receive one response.
+	defaultMediaConcurrency = 32
+	mediaQueueWait          = 2 * time.Second
+	mediaWriteDeadline      = 30 * time.Second
 	// mediaCacheControl keeps a deleted photo from living long in caches (docs/storage.md, Caching).
 	mediaCacheControl = "public, max-age=300, must-revalidate"
 
@@ -55,11 +62,13 @@ type Handler struct {
 	now   func() time.Time
 
 	limits      *msgLimits
-	chipLimits  *msgLimits // chip claim attempts per post and sender per day
+	chipLimits  *msgLimits     // chip claim attempts per post and sender per day
 	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
 	photoSem    chan struct{}
 	photoWait   time.Duration
+	mediaSem    chan struct{} // nil = no cap
+	mediaWait   time.Duration
 	trusted     []netip.Prefix // proxies whose X-Forwarded-For is believed
 	push        Pusher         // nil = owner push not configured
 	spawn       func(func())   // runs push delivery; tests make it synchronous
@@ -70,7 +79,25 @@ func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
+		mediaSem: make(chan struct{}, mediaConcurrencyFromEnv()), mediaWait: mediaQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
+}
+
+// mediaConcurrencyFromEnv reads MEDIA_MAX_CONCURRENT (1..1024); anything else
+// keeps the default.
+func mediaConcurrencyFromEnv() int {
+	if n, err := strconv.Atoi(os.Getenv("MEDIA_MAX_CONCURRENT")); err == nil && n >= 1 && n <= 1024 {
+		return n
+	}
+	return defaultMediaConcurrency
+}
+
+// SetMediaConcurrency caps simultaneous media responses. Call it before serving.
+func (h *Handler) SetMediaConcurrency(n int) {
+	if n < 1 {
+		n = 1
+	}
+	h.mediaSem = make(chan struct{}, n)
 }
 
 // SetTrustedProxies sets which peers may supply X-Forwarded-For.
@@ -293,19 +320,37 @@ func (h *Handler) servePhoto(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	f, meta, err := h.store.photos.Get(r.Context(), photoKey(id))
+	h.streamPhoto(w, r, id)
+}
+
+// streamPhoto serves one stored photo. It holds a media slot for the whole
+// response, so memory and S3 connections stay bounded; http.ServeContent streams
+// from the seekable reader and does Range (206/416), If-None-Match and HEAD the
+// same way for both drivers.
+func (h *Handler) streamPhoto(w http.ResponseWriter, r *http.Request, id string) {
+	if h.mediaSem != nil {
+		t := time.NewTimer(h.mediaWait)
+		select {
+		case h.mediaSem <- struct{}{}:
+			t.Stop()
+			defer func() { <-h.mediaSem }()
+		case <-t.C:
+			w.Header().Set("Retry-After", "1")
+			writeErr(w, http.StatusServiceUnavailable, "busy")
+			return
+		case <-r.Context().Done():
+			t.Stop()
+			return
+		}
+	}
+	f, meta, err := h.store.photos.Open(r.Context(), photoKey(id))
 	if errors.Is(err, storage.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	var body []byte
 	if err == nil {
 		defer f.Close()
-		// Photos are small re-encoded WebP, so the body is read once and served
-		// from memory; http.ServeContent then does Range (206/416), If-None-Match
-		// and HEAD the same way for both drivers.
-		body, err = io.ReadAll(io.LimitReader(f, maxServedPhoto+1))
-		if err == nil && len(body) > maxServedPhoto {
+		if meta.Size > maxServedPhoto {
 			err = errors.New("stored photo too large")
 		}
 	}
@@ -324,8 +369,11 @@ func (h *Handler) servePhoto(w http.ResponseWriter, r *http.Request) {
 	// Short on purpose: a deleted photo must not stay alive in caches for long,
 	// and we cannot purge browsers or proxies. The ETag makes revalidation cheap.
 	w.Header().Set("Cache-Control", mediaCacheControl)
-	w.Header().Set("ETag", `"`+strconv.FormatInt(int64(len(body)), 16)+"-"+strconv.FormatInt(meta.ModTime.UnixNano(), 16)+`"`)
-	http.ServeContent(w, r, "", meta.ModTime, bytes.NewReader(body))
+	w.Header().Set("ETag", `"`+strconv.FormatInt(meta.Size, 16)+"-"+strconv.FormatInt(meta.ModTime.UnixNano(), 16)+`"`)
+	// A slow client must not hold the slot (and an S3 connection) for long.
+	// Writers without deadline support (tests) just skip it.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(mediaWriteDeadline))
+	http.ServeContent(w, r, "", meta.ModTime, f)
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
