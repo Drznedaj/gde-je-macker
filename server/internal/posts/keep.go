@@ -96,7 +96,9 @@ func (s *Store) Reunite(ctx context.Context, id string, in reuniteInput) (reunit
 		for _, q := range []string{
 			`DELETE FROM post_messages WHERE post_id = $1`,
 			`DELETE FROM post_owner_push WHERE post_id = $1`,
-			`DELETE FROM reports WHERE post_id = $1`,
+			// Open abuse reports survive: moderation still has to decide on them.
+			// The reports table holds only post id, reason and times; no message
+			// text or contact is stored there, so there is nothing to clear.
 		} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return reuniteResult{}, err
@@ -204,7 +206,7 @@ type KeptPost struct {
 func (s *Store) ListKept(ctx context.Context, limit, offset int) ([]KeptPost, error) {
 	rows, err := s.pool.Query(ctx, `SELECT p.id::text, p.name, pp.id::text
 		FROM posts p LEFT JOIN post_photos pp ON pp.post_id = p.id AND pp.position = 0
-		WHERE `+keptPredicate("p.")+`
+		WHERE `+galleryPredicate("p.")+`
 		ORDER BY p.reunited_at DESC, p.id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
@@ -225,10 +227,29 @@ func (s *Store) ListKept(ctx context.Context, limit, offset int) ([]KeptPost, er
 	return out, rows.Err()
 }
 
-// keptPredicate selects kept reunited posts that moderation has not hidden.
+// keptPredicate selects kept reunited posts whose cover photo may be served:
+// moderation has not hidden them (pending still shows to the owner's own view).
 func keptPredicate(alias string) string {
 	return alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND ` + alias + `name IS NOT NULL AND ` +
 		alias + `moderation IN ('pending', 'approved')`
+}
+
+// galleryPredicate selects kept posts shown in the public gallery: approved by
+// moderation and without an open (unhandled) abuse report.
+func galleryPredicate(alias string) string {
+	return alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND ` + alias + `name IS NOT NULL AND ` +
+		alias + `moderation = 'approved' AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.post_id = ` + alias + `id AND r.handled_at IS NULL)`
+}
+
+// SweepableOrModeratable is the SQL condition (on the posts table, optionally
+// with an alias prefix such as "p.") that a retention sweep or any future
+// moderation worker must AND into its delete selection. It exempts only kept
+// reunited posts whose moderation is pending or approved: they stay until
+// their owner deletes them (ADR 0005). Held, rejected or removed kept posts
+// remain sweepable, so moderation can still get rid of them.
+func SweepableOrModeratable(alias string) string {
+	return `NOT (` + alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND ` +
+		alias + `moderation IN ('pending', 'approved'))`
 }
 
 func (h *Handler) reunite(w http.ResponseWriter, r *http.Request) {

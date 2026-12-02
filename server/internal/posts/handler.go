@@ -331,7 +331,22 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	p, err := h.store.Get(r.Context(), id, true)
+	// A valid X-Manage-Token selects the owner view (incl. keep_after_reunion);
+	// a missing or wrong token gives the public response, never an error.
+	owner := false
+	if tok := r.Header.Get("X-Manage-Token"); tok != "" {
+		var err error
+		if owner, err = h.store.Authorize(r.Context(), id, tok); err != nil {
+			h.internal(w, "authorize failed", err)
+			return
+		}
+	}
+	p, err := h.store.Get(r.Context(), id, !owner)
+	if !owner {
+		p.Keep = false
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	switch {
 	case errors.Is(err, errNotFound):
 		writeErr(w, http.StatusNotFound, "not_found")

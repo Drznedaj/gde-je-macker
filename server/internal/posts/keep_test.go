@@ -52,7 +52,8 @@ func (e *env) fullPost(n int, name string) (PostWithToken, []string) {
 		map[string]string{"transport": "fcm", "endpoint": "tok-" + p.ID}); c >= 300 {
 		e.t.Fatalf("owner push: %d", c)
 	}
-	e.pool.Exec(context.Background(), `INSERT INTO reports (post_id, reason) VALUES ($1, 'x')`, p.ID)
+	e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'approved' WHERE id = $1`, p.ID)
+	e.pool.Exec(context.Background(), `INSERT INTO reports (post_id, reason, handled_at) VALUES ($1, 'x', now())`, p.ID)
 	e.pool.Exec(context.Background(), `INSERT INTO moderation_log (post_id, stage, verdict, reason) VALUES ($1, 'omni', 'approved', 'cute cat')`, p.ID)
 	return p, ids
 }
@@ -65,7 +66,7 @@ func (e *env) reunite(p PostWithToken, body any) int {
 
 func (e *env) noSideData(id string) {
 	e.t.Helper()
-	for _, tbl := range []string{"post_messages", "post_owner_push", "reports"} {
+	for _, tbl := range []string{"post_messages", "post_owner_push"} {
 		if n := e.count(`SELECT count(*) FROM `+tbl+` WHERE post_id = $1`, id); n != 0 {
 			e.t.Errorf("%s: %d rows left", tbl, n)
 		}
@@ -416,5 +417,112 @@ func TestGalleryOrderAndPaging(t *testing.T) {
 	}
 	if c, _ := e.do("GET", "/api/v1/reunited?limit=0", "", nil); c != 422 {
 		t.Errorf("bad limit: %d", c)
+	}
+}
+
+func (e *env) inGallery(id string) bool {
+	e.t.Helper()
+	c, b := e.do("GET", "/api/v1/reunited?limit=100", "", nil)
+	if c != 200 {
+		e.t.Fatalf("gallery: %d", c)
+	}
+	return containsID(b, id)
+}
+
+func TestGalleryOnlyApprovedAndNoOpenReport(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	p, _ := e.fullPost(1, "Pend")
+	if c := e.reunite(p, map[string]any{"keep": true}); c != 200 {
+		t.Fatal(c)
+	}
+	e.pool.Exec(ctx, `UPDATE posts SET moderation = 'pending' WHERE id = $1`, p.ID)
+	if e.inGallery(p.ID) {
+		t.Errorf("pending kept post in gallery")
+	}
+	e.pool.Exec(ctx, `UPDATE posts SET moderation = 'approved' WHERE id = $1`, p.ID)
+	if !e.inGallery(p.ID) {
+		t.Fatalf("approved kept post missing")
+	}
+	e.pool.Exec(ctx, `INSERT INTO reports (post_id, reason) VALUES ($1, 'spam')`, p.ID)
+	if e.inGallery(p.ID) {
+		t.Errorf("kept post with an open report in gallery")
+	}
+	e.pool.Exec(ctx, `UPDATE reports SET handled_at = now() WHERE post_id = $1`, p.ID)
+	if !e.inGallery(p.ID) {
+		t.Errorf("kept post still hidden after the report was handled")
+	}
+}
+
+func TestReportsSurviveReunite(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	for _, keep := range []bool{false, true} {
+		p, _ := e.fullPost(1, "Rep")
+		e.pool.Exec(ctx, `INSERT INTO reports (post_id, reason) VALUES ($1, 'abuse')`, p.ID)
+		if c := e.reunite(p, map[string]any{"keep": keep}); c != 200 {
+			t.Fatal(c)
+		}
+		if n := e.count(`SELECT count(*) FROM reports WHERE post_id = $1 AND reason = 'abuse' AND handled_at IS NULL`, p.ID); n != 1 {
+			t.Errorf("keep=%v: open report lost at reunite (%d)", keep, n)
+		}
+		if n := e.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'reports'`); n != 5 {
+			t.Errorf("reports has %d columns; check that none holds message text or contact", n)
+		}
+		if keep && e.inGallery(p.ID) {
+			t.Errorf("kept post with open report in gallery")
+		}
+	}
+}
+
+func TestSweepableOrModeratableGuard(t *testing.T) {
+	e := newEnv(t)
+	k, _ := e.fullPost(1, "K")
+	e.reunite(k, map[string]any{"keep": true})
+	u, _ := e.fullPost(1, "U")
+	e.reunite(u, map[string]any{})
+	if n := e.count(`SELECT count(*) FROM posts WHERE id IN ($1, $2) AND `+SweepableOrModeratable(""), k.ID, u.ID); n != 1 {
+		t.Errorf("guard matched %d of 2 posts, want only the unkept one", n)
+	}
+}
+
+func TestSweepableGuardOnlyExemptsPendingOrApprovedKept(t *testing.T) {
+	e := newEnv(t)
+	for state, wantSweepable := range map[string]bool{"pending": false, "approved": false, "held": true, "rejected": true} {
+		k, _ := e.fullPost(1, "K")
+		e.reunite(k, map[string]any{"keep": true})
+		e.pool.Exec(context.Background(), `UPDATE posts SET moderation = $2 WHERE id = $1`, k.ID, state)
+		n := e.count(`SELECT count(*) FROM posts WHERE id = $1 AND `+SweepableOrModeratable(""), k.ID)
+		if (n == 1) != wantSweepable {
+			t.Errorf("kept post moderation=%s sweepable=%v, want %v", state, n == 1, wantSweepable)
+		}
+	}
+}
+
+func TestOwnerGetKeepAfterReunion(t *testing.T) {
+	e := newEnv(t)
+	k, _ := e.fullPost(1, "K")
+	if c := e.reunite(k, map[string]any{"keep": true}); c != 200 {
+		t.Fatalf("reunite: %d", c)
+	}
+	has := func(token string) (int, bool, bool) {
+		code, b := e.do("GET", "/api/v1/posts/"+k.ID, token, nil)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		v, ok := m["keep_after_reunion"]
+		return code, ok, v == true
+	}
+	if code, ok, v := has(k.ManageToken); code != 200 || !ok || !v {
+		t.Errorf("valid token: code %d present %v value %v", code, ok, v)
+	}
+	if code, ok, _ := has("A" + k.ManageToken[1:]); code != 404 || ok {
+		t.Errorf("wrong token: code %d present %v", code, ok)
+	}
+	if code, ok, _ := has(""); code != 404 || ok {
+		t.Errorf("no token: code %d present %v", code, ok)
+	}
+	a, _ := e.create(validPost())
+	if _, ok, _ := has(a.ManageToken); ok {
+		t.Errorf("another post's token leaked the field")
 	}
 }
