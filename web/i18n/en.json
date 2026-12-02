@@ -194,5 +194,22 @@
  "msg.chip_note": "If you say this pet is yours, enter its chip number. The finder only sees whether it is correct.",
  "msg.err_chip_429": "Too many chip number attempts for this post. Try again tomorrow.",
  "msg.err_chip_422": "A chip number has exactly 15 digits.",
- "status.reunited": "Reunited"
+ "status.reunited": "Reunited",
+ "post.page": "Post",
+ "post.back": "Back",
+ "share.open": "Share",
+ "post.last_seen_title": "Last seen",
+ "post.area_unknown": "Approximate spot on the map",
+ "sub.male": "male",
+ "sub.female": "female",
+ "post.saw": "I saw this pet",
+ "post.poster": "Poster",
+ "post.gone": "This post is no longer available.",
+ "share.title": "Share this post",
+ "share.viber": "Viber",
+ "share.whatsapp": "WhatsApp",
+ "share.facebook": "Facebook",
+ "share.copy": "Copy link",
+ "share.copied": "Link copied.",
+ "share.copy_err": "Could not copy the link."
 }
