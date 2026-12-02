@@ -37,9 +37,3 @@ make db-psql      # shell
 make test         # go vet + go test against your database
 ```
 Connection string (main checkout): `postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable` (local only).
-
-### Parallel worktrees
-All checkouts share one Postgres container (compose project `gde-je-macker`) but each uses its own logical database: `macker` in the main checkout, `macker_wt_NNN` in a folder named `wt-NNN` (override with `make DB_NAME=... <target>`). `make db-reset` drops only that database. Housekeeping:
-- `make db-list` lists the `macker_wt_*` databases; `make db-drop-stale` drops those whose `../wt-NNN` folder is gone.
-- `make db-nuke` runs `compose down -v` and wipes every checkout's data. Use with care.
-- Older per-folder volumes (`wt-001_pgdata`, `wt-011_pgdata`, `wt-016_pgdata`, `lost-pets-wt-021_pgdata`) are leftovers; remove them with `docker volume rm <name>`.
