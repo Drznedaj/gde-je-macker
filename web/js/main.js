@@ -127,7 +127,7 @@ function render() {
     const img = el('img', { src: photo?.url ?? '', alt: photo ? photoAlt(p) : t('no_photo'), loading: 'lazy' });
     const btn = el('button', { className: 'item', type: 'button' }, img,
       el('span', {}, el('b', {}, p.name || t('unnamed')),
-        el('small', {}, `${t('kind.' + p.kind)} · ${t('species.' + p.species)} · ${formatDate(p.last_seen_at)}`)));
+        el('small', {}, `${t('kind.' + p.kind)} · ${t('species.' + p.species)} · ${formatDate(p.last_seen_at)} · ${t('chipped')}: ${t('chipped.' + (p.chipped ?? 'unknown'))}`)));
     btn.dataset.kind = p.kind;
     btn.addEventListener('click', () => {
       map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
@@ -163,6 +163,7 @@ function gallery(p) {
   return el('div', { className: 'gallery' }, strip, nav('prev', '‹', 'gallery.prev', -1), nav('next', '›', 'gallery.next', 1));
 }
 
+document.addEventListener('openpost', (e) => openDetail(e.detail)); // chip-match links from the manage view
 async function openDetail(id) {
   if (isPicking()) return;
   const p = posts.find((x) => x.id === id) ?? (await getPost(id));
@@ -179,6 +180,7 @@ async function openDetail(id) {
     ...row('sex', t('sex.' + (p.sex ?? 'unknown'))),
     ...row('neutered', tri(p.neutered)),
     ...row('goes_outside', tri(p.goes_outside)),
+    ...row('chipped', t('chipped.' + (p.chipped ?? 'unknown'))),
     ...row('description', p.description),
     ...(p.contact ? [el('dt', {}, t('contact')), el('dd', {}, contactBlock(p, 'd'))] : []));
   const reason = el('textarea', { rows: 3, maxLength: 500, id: 'r-reason' });

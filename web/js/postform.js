@@ -40,7 +40,30 @@ export function validate(v, now = Date.now()) {
   else if (!inSerbia(v.point)) errs.pin = ['err.pin_outside', {}];
   if (!v.lastSeen || Number.isNaN(Date.parse(v.lastSeen))) errs.when = ['err.when_required', {}];
   else if (Date.parse(v.lastSeen) > now + 60e3) errs.when = ['err.when_future', {}];
+  if (v.chipped === 'yes' && v.chipNumber && !chipValid(v.chipNumber)) errs.chip = ['chip.err_digits', {}];
   return errs;
+}
+
+// Chip number: ISO 11784/11785, 15 digits; spaces are ignored. Never shown back, never stored on the device.
+export const chipDigits = (s) => String(s ?? '').replace(/\s+/g, '');
+export const chipValid = (s) => /^\d{15}$/.test(chipDigits(s));
+
+/** "Microchipped" select + chip number input (shown only when yes). Used by the create form and the manage view. */
+function chipFields(uid, { chipped = 'unknown', found = false } = {}) {
+  const tr = (node, key) => { node.dataset.i18n = key; node.textContent = t(key); return node; };
+  const sel = el('select', { id: `${uid}-chipped`, name: 'chipped' },
+    ...['unknown', 'yes', 'no'].map((v) => tr(el('option', { value: v, selected: v === chipped }), `chipped.${v}`)));
+  const err = el('span', { id: `${uid}-e-chip`, className: 'err' });
+  const hint = tr(el('small', { id: `${uid}-h-chip`, hidden: !found }), 'chip.hint_found');
+  const input = el('input', { id: `${uid}-chip`, name: 'chip_number', inputMode: 'numeric', maxLength: 30, autocomplete: 'off' });
+  input.setAttribute('aria-describedby', `${err.id} ${hint.id} ${uid}-p-chip`);
+  const wrap = el('div', { id: `${uid}-chip-wrap`, hidden: chipped !== 'yes' },
+    el('label', {}, tr(el('span'), 'chip.number'), input), hint,
+    tr(el('small', { id: `${uid}-p-chip` }), 'chip.private'), err);
+  const sync = (isFound = found) => { wrap.hidden = sel.value !== 'yes'; hint.hidden = !isFound; if (wrap.hidden) { input.value = ''; err.textContent = ''; } };
+  sel.addEventListener('change', () => sync(!hint.hidden));
+  const root = el('div', {}, el('label', {}, tr(el('span'), 'chipped'), sel), wrap);
+  return { root, sel, input, err, sync };
 }
 
 /** Downscale to MAX_SIDE and re-encode as JPEG. Drawing on a canvas also drops EXIF client-side. */
@@ -61,6 +84,7 @@ let point = null;      // chosen last-seen point
 let marker = null;
 let photos = [];       // { blob, url }
 let picking = false;
+let chip;              // create-form chip fields
 export const isPicking = () => picking;
 
 const nowLocalInput = () => {
@@ -78,6 +102,9 @@ export function initPostForm(context) {
   $('pick-cancel').addEventListener('click', () => endPick(false));
   $('photo-input').addEventListener('change', onFiles);
   form.addEventListener('submit', onSubmit);
+  chip = chipFields('pf');
+  form.description.closest('label').before(chip.root);
+  form.addEventListener('change', (e) => { if (e.target.name === 'kind') chip.sync(e.target.value === 'found'); });
   $('tk-copy').addEventListener('click', copyLink);
   $('tk-done').addEventListener('click', () => $('token-dlg').close());
   $('token-dlg').addEventListener('close', () => { $('tk-link').value = ''; $('tk-msg').textContent = ''; });
@@ -200,11 +227,13 @@ const values = () => {
     kind: f.kind.value, species: f.species.value, name: f.name.value.trim(), sex: f.sex.value,
     neutered: f.neutered.value, goes_outside: f.goes_outside.value, description: f.description.value.trim(),
     contact: f.contact.value.trim(), lastSeen: f.last_seen_at.value, point,
+    chipped: chip.sel.value, chipNumber: chip.input.value.trim(),
   };
 };
 
 function clearErrors() {
   for (const id of ['e-name', 'e-description', 'e-pin', 'e-when', 'e-contact', 'e-photos', 'pf-summary']) $(id).textContent = '';
+  chip.err.textContent = '';
   $('post-form').querySelectorAll('[aria-invalid]').forEach((n) => n.removeAttribute('aria-invalid'));
 }
 
@@ -213,6 +242,7 @@ function showErrors(errs) {
   const map = { name: 'e-name', description: 'e-description', pin: 'e-pin', when: 'e-when', contact: 'e-contact' };
   const inputs = { name: 'name', description: 'description', when: 'last_seen_at', contact: 'contact' };
   for (const [k, [key, vars]] of Object.entries(errs)) {
+    if (k === 'chip') { chip.err.textContent = t(key, vars); chip.input.setAttribute('aria-invalid', 'true'); continue; }
     $(map[k]).textContent = t(key, vars);
     if (inputs[k]) $('post-form')[inputs[k]].setAttribute('aria-invalid', 'true');
   }
@@ -239,6 +269,8 @@ async function onSubmit(e) {
     if (v.name) body.name = v.name;
     if (v.description) body.description = v.description;
     if (v.contact) body.contact = v.contact;
+    body.chipped = v.chipped;
+    if (v.chipped === 'yes' && v.chipNumber) body.chip_number = chipDigits(v.chipNumber);
     if (ids.length) body.photo_ids = ids;
     const created = await createPost(body);
     saveToken(created.id, created.manage_token);
@@ -248,6 +280,7 @@ async function onSubmit(e) {
     ctx.onChanged(created);
   } catch (err) {
     const s = err instanceof ApiError ? err.status : 0;
+    if (s === 422 && v.chipped === 'yes' && v.chipNumber) { chip.err.textContent = t('chip.err_422'); chip.input.setAttribute('aria-invalid', 'true'); }
     $('pf-summary').textContent = t(err.photoStage && s === 429 ? 'err.photo_rate' : err.photoStage && s === 503 ? 'err.photo_busy' : s === 429 ? 'err.rate' : s === 422 ? 'err.server_invalid' : s === 413 ? 'err.photo_big' : 'err.submit');
     $('pf-summary').focus();
   } finally {
@@ -258,6 +291,7 @@ async function onSubmit(e) {
 
 function resetForm() {
   $('post-form').reset();
+  chip.sync(false);
   photos.forEach((p) => URL.revokeObjectURL(p.url));
   photos = [];
   point = null;
@@ -326,14 +360,38 @@ async function openManage(id) {
   const keepNote = el('small', { id: 'mg-keep-note' });
   keepBox.setAttribute('aria-describedby', keepNote.id);
   if (!p.name) keepNote.textContent = t('keep.no_name'); // hint only: not disabled, the server answers 422 with the specific message
+  const mchip = chipFields('mg', { chipped: p.chipped ?? 'unknown', found: p.kind === 'found' });
+  const matches = Array.isArray(p.chip_matches) ? p.chip_matches : [];
+  const matchBox = matches.length
+    ? el('div', { className: 'chip-match', role: 'status' }, el('b', {}, t('chip.match')),
+      el('ul', {}, ...matches.map((mid, i) => {
+        const a = el('a', { href: `#post=${encodeURIComponent(mid)}` }, t('chip.match_link', { n: i + 1 }));
+        a.addEventListener('click', (e) => { e.preventDefault(); dlg.close(); document.dispatchEvent(new CustomEvent('openpost', { detail: mid })); });
+        return el('li', {}, a);
+      }))) : null;
   const save = el('button', { type: 'button', className: 'primary' }, t('manage.save'));
   save.addEventListener('click', () => {
     const d = desc.value.trim();
     const c = contact.value.trim();
     if (d.length > LIMITS.description) return say('err.max', { n: LIMITS.description });
     if (c && (c.length < LIMITS.contactMin || c.length > LIMITS.contact)) return say('err.contact_len', { min: LIMITS.contactMin, max: LIMITS.contact });
-    guard(() => updatePost(id, token, { description: d, contact: c }), 'manage.saved');
+    const patch = { description: d, contact: c, chipped: mchip.sel.value };
+    const num = mchip.input.value.trim();
+    mchip.err.textContent = '';
+    if (patch.chipped === 'yes' && num) {
+      if (!chipValid(num)) { mchip.err.textContent = t('chip.err_digits'); return; }
+      patch.chip_number = chipDigits(num);
+    }
+    guard(async () => {
+      try { await updatePost(id, token, patch); } catch (err) {
+        if (err instanceof ApiError && err.status === 422 && patch.chip_number) mchip.err.textContent = t('chip.err_422');
+        throw err;
+      }
+      mchip.input.value = '';
+    }, 'manage.saved', { 422: patch.chip_number ? 'chip.err_422' : 'err.server_invalid' });
   });
+  const unchip = el('button', { type: 'button' }, t('chip.remove'));
+  unchip.addEventListener('click', () => guard(async () => { await updatePost(id, token, { chip_number: '' }); mchip.input.value = ''; }, 'chip.removed'));
   const renew = el('button', { type: 'button' }, t('manage.renew'));
   renew.addEventListener('click', () => guard(() => renewPost(id, token), 'manage.renewed'));
   const reunite = el('button', { type: 'button' }, t('manage.reunite'));
@@ -345,12 +403,14 @@ async function openManage(id) {
   const forget = el('button', { type: 'button' }, t('manage.forget'));
   forget.addEventListener('click', () => { forgetToken(id); dlg.close(); });
   dlg.replaceChildren(
-    el('h2', { id: 'mg-title' }, `${t('manage.title')}: `, p.name || t('unnamed'), ' ', p.kind ? el('span', { className: `tag ${p.kind}` }, t('kind.' + p.kind)) : null),
+    el('h2', { id: 'mg-title' }, `${t('manage.title')}: `, p.name || t('unnamed'), ' ', p.kind ? el('span', { className: `tag ${p.kind}` }, p.status === 'reunited' ? t('status.reunited') : t('kind.' + p.kind)) : null),
+    matchBox,
     el('p', {}, `${t('last_seen')}: ${formatDate(p.last_seen_at)} · ${t('manage.expires')}: ${formatDate(p.expires_at)}`),
     el('p', {}, el('small', {}, t('manage.photos_note'))),
     el('label', { htmlFor: 'mg-desc' }, t('description')), desc,
     el('label', { htmlFor: 'mg-contact' }, t('post.contact')), contact,
     el('small', {}, t('post.contact_public')),
+    mchip.root, unchip,
     el('div', { className: 'keep' }, el('label', {}, keepBox, ' ', el('span', {}, t('keep.label'))), keepNote),
     el('div', { className: 'row' }, save, renew, reunite),
     msg,
