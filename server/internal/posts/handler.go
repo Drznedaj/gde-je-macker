@@ -62,14 +62,14 @@ type Handler struct {
 	now   func() time.Time
 
 	limits      *msgLimits
-	chipLimits  *msgLimits // chip claim attempts per post and sender per day
+	chipLimits  *msgLimits     // chip claim attempts per post and sender per day
 	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
 	photoSem    chan struct{}
 	photoWait   time.Duration
 	mediaSem    chan struct{} // nil = no cap
 	mediaWait   time.Duration
-	trusted    []netip.Prefix // proxies whose X-Forwarded-For is believed
+	trusted     []netip.Prefix // proxies whose X-Forwarded-For is believed
 	push        Pusher         // nil = owner push not configured
 	spawn       func(func())   // runs push delivery; tests make it synchronous
 }

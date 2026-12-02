@@ -567,7 +567,7 @@ func (s *Store) SweepOrphanPhotos(ctx context.Context, cutoff time.Time) (int, e
 		// Narrow the race with a concurrent upload or attach: re-check the
 		// mtime right before removing. (An attach in the last microseconds
 		// can still lose its file; the post then keeps a photo row whose file is
-	// gone, and the media route answers 404 for it.)
+		// gone, and the media route answers 404 for it.)
 		if m, err := s.photos.Stat(ctx, name); err != nil || m.ModTime.After(cutoff) {
 			continue
 		}
