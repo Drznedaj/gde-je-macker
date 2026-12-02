@@ -24,7 +24,7 @@ func TestLogsNeverContainChipNumber(t *testing.T) {
 
 	found, _ := e.create(chipPost("found", chipA))
 	e.create(chipPost("lost", chipA))
-	e.create(chipPost("lost", "12345"))              // 422 path
+	e.create(chipPost("lost", "12345"))               // 422 path
 	e.create(chipPost("found", "941 0000 1234 5678")) // spaced form
 	e.chipMsg(found.ID, chipA)
 	e.chipMsg(found.ID, "9410000")

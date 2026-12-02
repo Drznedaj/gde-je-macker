@@ -22,6 +22,8 @@ type Config struct {
 	EnvUnset bool
 	// PhotoConcurrency caps simultaneous photo decodes (PHOTO_CONCURRENCY).
 	PhotoConcurrency int
+	// MediaMaxConcurrent caps simultaneous media responses (MEDIA_MAX_CONCURRENT).
+	MediaMaxConcurrent int
 
 	// TrustedProxies lists the proxies whose X-Forwarded-For header is believed
 	// (TRUSTED_PROXIES, comma-separated CIDRs or IPs). Default: loopback only.
@@ -51,7 +53,8 @@ const (
 	defaultPort        = "8080"
 	defaultPhotoDir    = "./photos"
 
-	defaultPhotoConcurrency = 2
+	defaultPhotoConcurrency   = 2
+	defaultMediaMaxConcurrent = 32
 
 	// MinChipKeyBytes is the shortest accepted CHIP_HMAC_KEY.
 	MinChipKeyBytes = 32
@@ -99,6 +102,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("invalid PHOTO_CONCURRENCY %q", v)
 		}
 		c.PhotoConcurrency = n
+	}
+	c.MediaMaxConcurrent = defaultMediaMaxConcurrent
+	if v := get("MEDIA_MAX_CONCURRENT", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1024 {
+			return Config{}, fmt.Errorf("invalid MEDIA_MAX_CONCURRENT %q", v)
+		}
+		c.MediaMaxConcurrent = n
 	}
 	c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 	if v := get("TRUSTED_PROXIES", ""); v != "" {

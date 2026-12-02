@@ -59,6 +59,7 @@ func run(log *slog.Logger) error {
 	api.SetChipKey(cfg.ChipHMACKey)
 	api.SetTrustedProxies(cfg.TrustedProxies)
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
+	api.SetMediaConcurrency(cfg.MediaMaxConcurrent)
 	if err := setupPush(cfg, api, log); err != nil {
 		return err
 	}
