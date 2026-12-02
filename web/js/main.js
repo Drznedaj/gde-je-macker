@@ -65,6 +65,7 @@ async function initMap() {
   geo.on('geolocate', (e) => setDevice({ lat: e.coords.latitude, lon: e.coords.longitude }, true));
   map.addControl(geo, 'top-right');
   map.on('load', () => {
+    mapLoadedOnce = true;
     markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
     map.on('idle', paintWhere); // place labels arrive with the tiles, after the first render
     load();
@@ -175,11 +176,14 @@ let postOpen = false;
 let listScroll = 0;
 let opener = null;
 let prevView = null;
+let routeSeq = 0; // bumped on every route change; async work from an older route must not show the page
+let mapLoadedOnce = false;
 let pendingScroll = null;
 const openPost = (id) => { if (!isPicking()) { opener = id; openPostRoute(id); } };
 document.addEventListener('openpost', (e) => openPost(e.detail)); // chip-match links from the manage view
 
 async function onRoute(r) {
+  const mine = ++routeSeq;
   if (!r) {
     if (!postOpen) return;
     postOpen = false;
@@ -202,8 +206,11 @@ async function onRoute(r) {
   document.body.classList.add('post-open');
   document.documentElement.style.setProperty('--chrome-h', `${document.querySelector('.chrome').offsetHeight}px`);
   select(r.id);
-  if (map && !map.loaded()) await Promise.race([new Promise((ok) => map.once('load', ok)), new Promise((ok) => setTimeout(ok, 3000))]);
+  // Only a deep link before the first map load waits (a later 'load' never fires, so waiting then would stall 3 s and reopen a closed page).
+  if (map && !mapLoadedOnce) await Promise.race([new Promise((ok) => map.once('load', ok)), new Promise((ok) => setTimeout(ok, 3000))]);
+  if (mine !== routeSeq || !postOpen) return;
   const p = await postPage.open(r.id);
+  if (mine !== routeSeq || !postOpen) return;
   // Deep link to a post outside the current view: bring the map to it.
   if (p && map && !map.getBounds().contains([p.last_seen_point.lon, p.last_seen_point.lat])) map.jumpTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: 15 });
 }
