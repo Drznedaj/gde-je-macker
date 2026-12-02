@@ -404,5 +404,38 @@
     ],
     "days_ago": 2,
     "name": "Rex"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "kind": "lost",
+    "species": "cat",
+    "sex": "female",
+    "neutered": "unknown",
+    "goes_outside": "unknown",
+    "description": "Mock post 13. Reunited 20 days ago (keep window of 14 days has passed).",
+    "last_seen_point": { "lat": 44.8062, "lon": 20.4652 },
+    "radius_m": 1500,
+    "status": "reunited",
+    "photos": [{ "id": "10000000-0000-4000-8000-000000000030", "url": "fixtures/photos/cat-03.jpg", "width": 800, "height": 600 }],
+    "days_ago": 40,
+    "reunited_days_ago": 20,
+    "name": "Stara"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000014",
+    "kind": "lost",
+    "species": "dog",
+    "sex": "male",
+    "neutered": "unknown",
+    "goes_outside": "unknown",
+    "description": "Mock post 14. Reunited 3 days ago and kept (server says keep_after_reunion true).",
+    "last_seen_point": { "lat": 44.8063, "lon": 20.4653 },
+    "radius_m": 1500,
+    "status": "reunited",
+    "photos": [{ "id": "10000000-0000-4000-8000-000000000031", "url": "fixtures/photos/dog-15.jpg", "width": 800, "height": 600 }],
+    "days_ago": 10,
+    "reunited_days_ago": 3,
+    "keep_after_reunion": true,
+    "name": "Cuvan"
   }
 ]

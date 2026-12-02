@@ -1,7 +1,7 @@
 // Private messages (ADR 0003): finder form, owner inbox in the manage view, owner Web Push opt-in.
 // The manage token is only sent in the X-Manage-Token header by api.js.
 import { VAPID_PUBLIC_KEY } from './config.js';
-import { MOCK, ApiError, getPost, setKeepPref, sendMessage, listMessages, deleteMessage, reportMessage, setOwnerPush, clearOwnerPush } from './api.js';
+import { MOCK, ApiError, sendMessage, listMessages, deleteMessage, reportMessage, setOwnerPush, clearOwnerPush } from './api.js';
 import { t, getLang } from './i18n.js';
 
 const el = (tag, props = {}, ...kids) => {
@@ -156,20 +156,5 @@ export function ownerInbox(postId, token, onBadToken) {
   });
   renderNote();
   listMessages(postId, token).then(render, (err) => { list.replaceChildren(); fail(err, 'inbox.err'); });
-  const frag = document.createDocumentFragment();
-  frag.append(keepOption(postId), root);
-  return frag;
-}
-
-/** Opt-in (default off) to keep name + first photo after "reunited". Read by api.reunitePost. */
-function keepOption(postId) {
-  setKeepPref(postId, false);
-  const box = el('input', { type: 'checkbox', id: 'mg-keep' });
-  const note = el('small', { id: 'mg-keep-note' });
-  box.setAttribute('aria-describedby', note.id);
-  box.addEventListener('change', () => setKeepPref(postId, box.checked));
-  getPost(postId).then((p) => {
-    if (p && !p.name) { box.disabled = true; note.textContent = t('keep.no_name'); }
-  }, () => {});
-  return el('div', { className: 'keep' }, el('label', {}, box, ' ', el('span', {}, t('keep.label'))), note);
+  return root;
 }

@@ -459,7 +459,7 @@ func (s *Store) SweepRetention(ctx context.Context) (int64, error) {
 	var ids []string
 	var n int64
 	err := s.pool.QueryRow(ctx, `
-		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND NOT keep_after_reunion AND expires_at < now() - $1::interval),
+		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND ` + SweepableOrModeratable("") + ` AND expires_at < now() - $1::interval),
 			outc AS (` + outcomeInsert(closedOutcome, closedEnd, `posts p JOIN old ON old.id = p.id`, `p.status IN ('expired', 'removed')`) + ` RETURNING 1),
 		photos AS (SELECT pp.id::text AS id FROM post_photos pp JOIN old ON old.id = pp.post_id),
 		gone AS (DELETE FROM posts WHERE id IN (SELECT id FROM old) RETURNING id)

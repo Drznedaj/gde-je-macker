@@ -11,9 +11,11 @@ async function fixtures() {
     const raw = await res.json();
     const now = Date.now();
     // Fixtures use days_ago so they never go stale.
-    fixtureCache = raw.map(({ days_ago, ...p }) => {
+    fixtureCache = raw.map(({ days_ago, reunited_days_ago, ...p }) => {
       const seen = new Date(now - days_ago * 864e5).toISOString();
-      return { ...p, last_seen_at: seen, created_at: seen, expires_at: new Date(now + (30 - days_ago) * 864e5).toISOString() };
+      const out = { ...p, last_seen_at: seen, created_at: seen, expires_at: new Date(now + (30 - days_ago) * 864e5).toISOString() };
+      if (reunited_days_ago != null) out.reunited_at = new Date(now - reunited_days_ago * 864e5).toISOString();
+      return out;
     });
   }
   return fixtureCache;
@@ -45,9 +47,15 @@ export async function listPosts({ bbox, kind, species, sinceDays, limit = 200 },
   return res.json();
 }
 
-export async function getPost(id) {
-  if (MOCK) return (await fixtures()).find((p) => p.id === id);
-  const res = await fetch(`${API_BASE}/posts/${encodeURIComponent(id)}`);
+/** With a manage token the owner response also carries `keep_after_reunion` (missing = false). */
+export async function getPost(id, token) {
+  if (MOCK) {
+    const p = (await fixtures()).find((x) => x.id === id);
+    if (!p) return p;
+    const { keep_after_reunion, ...pub } = p;
+    return token && mockTokens.get(id) === token ? p : pub;
+  }
+  const res = await fetch(`${API_BASE}/posts/${encodeURIComponent(id)}`, token ? { headers: { 'X-Manage-Token': token } } : undefined);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -76,7 +84,8 @@ export function parseRetryAfter(value) {
 let mock503Left = Number(params.get('mock503')) || 0; // mock only: ?mock=1&mock503=2 fails the first 2 uploads with 503, Retry-After 1
 
 const mockPhotos = new Map(); // photo id -> object URL (mock only)
-const mockTokens = new Map([['00000000-0000-4000-8000-000000000001', 'mock-token']]); // post id -> token (mock only; post 1 has a fixed one)
+// post id -> token (mock only). Fixed "mock-token" for post 1; 3 = nameless; 13 = reunited 20 days ago; 14 = reunited and kept.
+const mockTokens = new Map(['01', '03', '13', '14'].map((n) => [`00000000-0000-4000-8000-0000000000${n}`, 'mock-token']));
 const ago = (min) => new Date(Date.now() - min * 6e4).toISOString();
 // Mock messages for post 1: open  /?mock=1#manage=00000000-0000-4000-8000-000000000001.mock-token
 const mockMessages = new Map([['00000000-0000-4000-8000-000000000001', [
@@ -157,22 +166,22 @@ export async function renewPost(id, token) {
   if (!res.ok) throw new ApiError(res.status);
 }
 
-// The opt-in checkbox (messages.js) records its state here; the manage "reunited" button reads it.
-const keepPref = new Map();
-export const setKeepPref = (id, keep) => { keepPref.set(id, !!keep); };
-
 let mockKept; // mock only: reunited posts kept by the owner ({id, name, photo})
 async function keptFixtures() {
   mockKept ??= await (await fetch(new URL('../fixtures/reunited.json', import.meta.url))).json();
   return mockKept;
 }
 
-export async function reunitePost(id, token) {
-  const keep = keepPref.get(id) === true;
+/** `keep`: opt-in to keep name + first photo. 422 = post has no name, 409 = more than 14 days since reunite. */
+export async function reunitePost(id, token, keep = false) {
+  keep = keep === true;
   if (MOCK) {
     const p = await mockManage(id, token);
     if (keep && !p.name) throw new ApiError(422);
+    if (keep && p.status === 'reunited' && p.reunited_at && Date.now() - new Date(p.reunited_at) > 14 * 864e5) throw new ApiError(409);
+    if (p.status !== 'reunited') p.reunited_at = new Date().toISOString();
     p.status = 'reunited';
+    p.keep_after_reunion = keep;
     if (keep) (await keptFixtures()).unshift({ id: p.id, name: p.name, photo: p.photos?.[0]?.url ?? '' });
     return { status: 'reunited', keep };
   }
@@ -183,7 +192,7 @@ export async function reunitePost(id, token) {
 
 /** Kept reunited posts, newest first: [{id, name, photo}]. */
 export async function listReunited({ limit = 24, offset = 0 } = {}) {
-  if (MOCK) return (await keptFixtures()).slice(offset, offset + limit);
+  if (MOCK) return (await keptFixtures()).filter((k) => !k.moderation || k.moderation === 'approved').slice(offset, offset + limit);
   const res = await fetch(`${API_BASE}/reunited?${new URLSearchParams({ limit: String(limit), offset: String(offset) })}`);
   if (!res.ok) throw new ApiError(res.status);
   return res.json();
