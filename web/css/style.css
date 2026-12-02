@@ -33,8 +33,6 @@ input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(-
 .thumbs li{display:flex;flex-direction:column;gap:4px;width:110px}
 .thumbs img{width:110px;height:84px;object-fit:cover;border-radius:var(--radius-tag)}
 .thumbs .row{margin:0;gap:2px}.thumbs button{min-width:var(--tap);padding:2px}
-.pickbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--surface);color:var(--text);border-top:2px solid var(--primary);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pickbar p{margin:0;flex:1 1 200px}.pickbar[hidden]{display:none}
 .map-msg{position:absolute;inset:auto 1rem 2.5rem 1rem;z-index:2;margin:0;padding:.6rem .8rem;background:var(--surface-2);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-control);font-size:var(--fs-secondary);text-align:center}
 .msg-form,.inbox{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
 .msg-form h3,.inbox h3{margin:0 0 4px;font-size:var(--fs-card)}
@@ -120,7 +118,6 @@ main{position:fixed;inset:0}
 .actions{position:fixed;left:0;right:0;bottom:0;z-index:7;height:var(--actions-h);display:flex;gap:8px;padding:12px;background:var(--surface);border-top:1px solid var(--border)}
 .actions button{flex:1;min-height:50px;font-weight:600;padding:0 8px}
 .actions .primary{flex:1.3}
-body:has(#pick-bar:not([hidden])) :is(.chrome,#sheet,.actions){display:none}
 @media (min-width:768px){
   body{grid-template-columns:400px 1fr;grid-template-rows:auto 1fr}
   .chrome{position:static;grid-column:1;grid-row:1;padding:12px 12px 0;background:var(--surface);pointer-events:auto}
@@ -207,3 +204,49 @@ body:has(#pick-bar:not([hidden])) :is(.chrome,#sheet,.actions){display:none}
 .share-status:empty{display:none}
 /* Desktop: the page sits under the search bar (language button stays reachable); chips are hidden while it is open. */
 @media (min-width:768px){.post-page{top:var(--chrome-h,0);right:auto;width:400px;border-right:1px solid var(--border)}body.post-open .chips{display:none}}
+
+/* ---- Post form wizard (story 032): full screen on phones, a card from 768 px ---- */
+.wiz{padding:0;max-width:none;width:100vw;height:100dvh;max-height:none;border:0;border-radius:0;overflow:hidden}
+.wiz[open]{display:flex}
+.wiz [hidden]{display:none!important}
+.wiz form{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+@media (min-width:768px){.wiz{max-width:560px;height:min(760px,92dvh);border:1px solid var(--border);border-radius:var(--radius-sheet);box-shadow:var(--shadow-sheet)}}
+.wz-head{flex:none;padding:8px 16px 10px;border-bottom:1px solid var(--border)}
+.wz-top{display:flex;align-items:center;justify-content:space-between;min-height:var(--tap)}
+.wz-progress{margin:0;font-size:var(--fs-secondary);font-weight:600;color:var(--text-2)}
+.wz-x,.wz-x:hover{width:var(--tap);padding:0;border:0;border-radius:50%;background:none;font-size:28px;line-height:1;color:var(--text)}
+.wz-x:hover{background:var(--surface-2)}
+.wz-bar{height:6px;border-radius:3px;background:var(--surface-2);border:1px solid var(--border);overflow:hidden}
+.wz-bar span{display:block;height:100%;background:var(--primary);transition:width .2s ease}
+.wiz h2{margin:10px 0 0;font-size:var(--fs-section);font-weight:700}
+.wiz h2:focus{outline:0}
+.wz-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 16px 16px}
+.wz-foot{flex:none;display:flex;gap:8px;padding:12px;border-top:1px solid var(--border);background:var(--surface)}
+.wz-foot button{flex:1;min-height:50px;font-weight:600}
+.wz-foot .primary{flex:1.6}
+#pf-summary{margin:8px 0}
+.wiz small{display:block;color:var(--text-2);font-size:var(--fs-secondary)}
+#post-form .seg-set{margin:12px 0}
+#post-form .seg{display:flex;gap:8px;margin-top:6px}
+#post-form .seg label{flex:1;position:relative;margin:0}
+#post-form .seg input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+#post-form .seg span{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);font-size:var(--fs-body);font-weight:500;color:var(--text)}
+#post-form .seg input:checked+span{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600}
+#post-form .seg input:checked+span::before{content:"\2713"}
+#post-form .seg input:focus-visible+span{outline:2px solid var(--primary);outline-offset:2px}
+#post-form label.addphoto{position:relative;display:flex;align-items:center;justify-content:center;min-height:48px;margin:6px 0;border:1px dashed var(--border-strong);border-radius:var(--radius-control);background:var(--surface-2);cursor:pointer}
+#post-form .addphoto span{font-size:var(--fs-body);font-weight:600;color:var(--text)}
+#post-form .addphoto input{position:absolute;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;overflow:hidden}
+#post-form .addphoto:focus-within{outline:2px solid var(--primary);outline-offset:2px}
+.thumbs li:first-child img{outline:2px solid var(--primary);outline-offset:-2px}
+.wz-lead{margin:8px 0 0;font-weight:600}
+.wz-map{height:min(300px,38dvh);min-height:200px;margin:8px 0;border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden;background:var(--surface-2)}
+.wz-maprow{align-items:center;margin:0 0 6px}
+#pin-text{font-size:var(--fs-secondary);color:var(--text-2)}
+.wz-review-h{margin:20px 0 6px;font-size:var(--fs-section)}
+.wz-review{margin:0;padding:12px 14px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-card);font-size:var(--fs-secondary)}
+.wz-review dt{color:var(--text-2);font-weight:500}
+.wz-ok{margin:8px 0;font-size:var(--fs-card);font-weight:600}
+a.btn{display:inline-flex;align-items:center;min-height:var(--tap);padding:6px 14px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);color:var(--text);text-decoration:none}
+a.btn:hover{background:var(--surface-2)}
+#post-form input[readonly]{background:var(--surface-2)}

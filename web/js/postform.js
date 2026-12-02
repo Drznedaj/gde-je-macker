@@ -1,10 +1,10 @@
-// Create-post form, pin picker, photo downscale, and manage-token flows (edit, renew, reunite).
+// Create-post wizard (3 steps), photo downscale, and manage-token flows (edit, renew, reunite).
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
 import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, ApiError } from './api.js';
 import { ownerInbox } from './messages.js';
-import { t, formatDate } from './i18n.js';
+import { t, formatDate, getLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -81,13 +81,22 @@ export async function downscale(file) {
 }
 
 // ---- state ----
+// The wizard keeps its state in the form fields themselves (plus `point` and `photos`). Everything except photos
+// and the chip number is mirrored to sessionStorage until publish; photos cannot be stored there and stay in memory.
 let ctx;               // { getMap, onChanged }
 let point = null;      // chosen last-seen point
-let marker = null;
 let photos = [];       // { blob, url }
-let picking = false;
 let chip;              // create-form chip fields
-export const isPicking = () => picking;
+let step = 1;
+let done = false;      // manage-link screen showing
+let wmap = null;       // inline map of step 2
+let wmarker = null;
+const STEPS = 3;
+const DRAFT_KEY = 'gjm.draft';
+const DRAFT_FIELDS = ['kind', 'species', 'name', 'sex', 'neutered', 'goes_outside', 'description', 'contact', 'last_seen_at'];
+const STEP_OF = { pin: 2, when: 2, name: 3, description: 3, contact: 3, chip: 3 };
+export const isPicking = () => false; // kept for main.js: the pin is now placed inside the form, never on the main map
+const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 const nowLocalInput = () => {
   const d = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4);
@@ -97,20 +106,25 @@ const nowLocalInput = () => {
 export function initPostForm(context) {
   ctx = context;
   const form = $('post-form');
-  $('new-post').addEventListener('click', openForm);
-  $('pf-cancel').addEventListener('click', () => $('post-dlg').close());
-  $('pin-btn').addEventListener('click', startPick);
-  $('pick-ok').addEventListener('click', () => endPick(true));
-  $('pick-cancel').addEventListener('click', () => endPick(false));
-  $('photo-input').addEventListener('change', onFiles);
-  form.addEventListener('submit', onSubmit);
   chip = chipFields('pf');
   form.description.closest('label').before(chip.root);
-  form.addEventListener('change', (e) => { if (e.target.name === 'kind') chip.sync(e.target.value === 'found'); });
+  restoreDraft();
+  $('new-post').addEventListener('click', openForm);
+  $('pf-cancel').addEventListener('click', closeForm);
+  $('tk-done').addEventListener('click', closeForm);
+  $('wz-back').addEventListener('click', () => go(step - 1));
+  $('wz-next').addEventListener('click', next);
+  $('wz-locate').addEventListener('click', locate);
+  $('photo-input').addEventListener('change', onFiles);
   $('tk-copy').addEventListener('click', copyLink);
-  $('tk-done').addEventListener('click', () => $('token-dlg').close());
-  $('token-dlg').addEventListener('close', () => { $('tk-link').value = ''; $('tk-msg').textContent = ''; });
-  document.addEventListener('langchange', () => { clearErrors(); renderPin(); renderPhotos(); $('manage-dlg').close(); $('token-dlg').close(); });
+  form.addEventListener('submit', onSubmit);
+  form.addEventListener('change', (e) => { if (e.target.name === 'kind') chip.sync(e.target.value === 'found'); saveDraft(); });
+  form.addEventListener('input', saveDraft);
+  $('post-dlg').addEventListener('close', onClosed);
+  document.addEventListener('langchange', () => {
+    clearErrors(); renderPin(); renderPhotos(); paint(); if (step === 3 && !done) renderReview();
+    $('manage-dlg').close();
+  });
   window.addEventListener('hashchange', handleHash);
   $('manage-dlg').addEventListener('close', () => {
     if (location.hash.startsWith('#manage=')) history.replaceState(null, '', location.pathname + location.search);
@@ -119,60 +133,157 @@ export function initPostForm(context) {
 }
 
 function openForm() {
-  if (!$('post-form').last_seen_at.value) $('post-form').last_seen_at.value = nowLocalInput();
-  $('post-form').last_seen_at.max = nowLocalInput();
-  renderPin();
-  renderPhotos();
+  const f = $('post-form');
+  if (!f.last_seen_at.value) f.last_seen_at.value = nowLocalInput();
+  f.last_seen_at.max = nowLocalInput();
+  done = false;
   if (!$('post-dlg').open) $('post-dlg').showModal();
+  go(1);
 }
 
-// ---- pin picker (uses the main map) ----
-let draft = null;
-function startPick() {
-  picking = true;
-  draft = point;
-  $('post-dlg').close();
-  $('tab-map').click();
-  $('pick-bar').hidden = false;
-  $('pick-ok').disabled = !draft;
-  $('pick-msg').textContent = t('pick.hint');
-  ctx.getMap().on('click', onMapClick);
-  ctx.getMap().getCanvas().style.cursor = 'crosshair';
+function closeForm() { $('post-dlg').close(); }
+
+function onClosed() {
+  done = false;
+  $('tk-link').value = '';
+  $('tk-msg').textContent = '';
+  wmap?.remove();
+  wmap = null;
+  wmarker = null;
 }
 
-function onMapClick(e) {
-  const p = { lat: +e.lngLat.lat.toFixed(5), lon: +e.lngLat.lng.toFixed(5) };
-  if (!inSerbia(p)) {
-    $('pick-msg').textContent = t('err.pin_outside');
-    return;
-  }
-  draft = p;
-  $('pick-ok').disabled = false;
-  $('pick-msg').textContent = t('pick.set', { lat: p.lat.toFixed(3), lon: p.lon.toFixed(3) });
-  placeMarker(p);
+// ---- draft (sessionStorage, this tab only; no photos, no chip number) ----
+function saveDraft() {
+  if (done) return;
+  const f = $('post-form');
+  const d = { point, chipped: chip.sel.value };
+  for (const k of DRAFT_FIELDS) d[k] = f[k].value;
+  try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* storage full or blocked: the draft is optional */ }
+}
+
+function restoreDraft() {
+  let d;
+  try { d = JSON.parse(sessionStorage.getItem(DRAFT_KEY)); } catch { d = null; }
+  if (!d || typeof d !== 'object') return;
+  const f = $('post-form');
+  for (const k of DRAFT_FIELDS) if (typeof d[k] === 'string') f[k].value = d[k];
+  if (['yes', 'no', 'unknown'].includes(d.chipped)) chip.sel.value = d.chipped;
+  chip.sync(f.kind.value === 'found');
+  if (d.point && Number.isFinite(d.point.lat) && Number.isFinite(d.point.lon) && inSerbia(d.point)) point = d.point;
+  renderPin();
+}
+
+// ---- steps ----
+function paint() {
+  const bar = $('wz-bar');
+  $('wz-progress').hidden = bar.hidden = done;
+  if (done) { $('pf-title').textContent = t('wiz.done_title'); return; }
+  $('wz-progress').textContent = t('wiz.progress', { n: step, total: STEPS });
+  bar.setAttribute('aria-valuenow', String(step));
+  $('wz-fill').style.width = `${(step / STEPS) * 100}%`;
+  $('pf-title').textContent = t(`wiz.step${step}`);
+}
+
+function go(n) {
+  step = Math.max(1, Math.min(STEPS, n));
+  clearErrors();
+  for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = s !== step;
+  $('wz-done').hidden = true;
+  $('wz-back').hidden = step === 1;
+  $('wz-next').hidden = step === STEPS;
+  $('pf-submit').hidden = step !== STEPS;
+  $('tk-done').hidden = true;
+  paint();
+  if (step === 2) ensureMap();
+  if (step === 3) renderReview();
+  saveDraft();
+  $('post-dlg').querySelector('.wz-body').scrollTop = 0;
+  $('pf-title').focus();
+}
+
+function next() {
+  const errs = validate(values());
+  const mine = Object.fromEntries(Object.entries(errs).filter(([k]) => STEP_OF[k] === step));
+  if (Object.keys(mine).length) { showErrors(mine); return; }
+  go(step + 1);
+}
+
+// ---- inline map (step 2) ----
+function ensureMap() {
+  if (wmap) { wmap.resize(); return; }
+  const main = ctx.getMap();
+  let style;
+  try { style = main.getStyle(); } catch { style = { version: 8, sources: {}, layers: [] }; }
+  wmap = new maplibregl.Map({
+    container: 'wz-map', style,
+    center: point ? [point.lon, point.lat] : main.getCenter().toArray(),
+    zoom: point ? 15 : main.getZoom(),
+  });
+  wmap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  wmap.on('click', (e) => setPoint({ lat: +e.lngLat.lat.toFixed(5), lon: +e.lngLat.lng.toFixed(5) }));
+  if (point) placeMarker(point);
 }
 
 function placeMarker(p) {
-  const map = ctx.getMap();
-  marker ??= new maplibregl.Marker({ color: '#d64545' });
-  marker.setLngLat([p.lon, p.lat]).addTo(map);
+  if (!wmap) return;
+  if (!wmarker) {
+    wmarker = new maplibregl.Marker({ color: '#4F46E5', draggable: true });
+    wmarker.on('dragend', () => {
+      const ll = wmarker.getLngLat();
+      setPoint({ lat: +ll.lat.toFixed(5), lon: +ll.lng.toFixed(5) });
+    });
+  }
+  wmarker.setLngLat([p.lon, p.lat]).addTo(wmap);
 }
 
-function endPick(ok) {
-  const map = ctx.getMap();
-  map.off('click', onMapClick);
-  map.getCanvas().style.cursor = '';
-  $('pick-bar').hidden = true;
-  if (ok) point = draft;
-  if (point) placeMarker(point); else marker?.remove();
-  if (!ok && !point) marker?.remove();
-  // keep a click on a post marker from opening details in the same tick
-  setTimeout(() => { picking = false; }, 0);
-  openForm();
+function setPoint(p) {
+  if (!inSerbia(p)) {
+    $('e-pin').textContent = t('err.pin_outside');
+    if (point) placeMarker(point); // a dragged marker snaps back
+    return;
+  }
+  $('e-pin').textContent = '';
+  point = p;
+  placeMarker(p);
+  renderPin();
+  saveDraft();
+}
+
+// "My location": read once in the browser and used only as the starting pin. Nothing is sent or stored by this button.
+function locate() {
+  const btn = $('wz-locate');
+  const fail = () => { $('e-pin').textContent = t('wiz.locate_failed'); btn.disabled = false; };
+  if (!navigator.geolocation) { fail(); return; }
+  btn.disabled = true;
+  $('e-pin').textContent = '';
+  navigator.geolocation.getCurrentPosition((pos) => {
+    btn.disabled = false;
+    const p = { lat: +pos.coords.latitude.toFixed(5), lon: +pos.coords.longitude.toFixed(5) };
+    if (!inSerbia(p)) { $('e-pin').textContent = t('err.pin_outside'); return; }
+    setPoint(p);
+    wmap?.jumpTo({ center: [p.lon, p.lat], zoom: 15 });
+  }, fail, { timeout: 10000, maximumAge: 60000 });
 }
 
 function renderPin() {
   $('pin-text').textContent = point ? t('pick.set', { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) }) : t('pick.none');
+}
+
+// ---- review summary (step 3) ----
+function renderReview() {
+  const v = values();
+  const dash = '—';
+  const when = v.lastSeen && !Number.isNaN(Date.parse(v.lastSeen)) ? new Date(v.lastSeen).toLocaleString(getLang() === 'en' ? 'en-GB' : getLang() === 'sr-Cyrl' ? 'sr-Cyrl-RS' : 'sr-Latn-RS', { dateStyle: 'medium', timeStyle: 'short' }) : dash;
+  const rows = [
+    ['kind', `${t('kind.' + v.kind)}, ${t('species.' + v.species)}`],
+    ['post.photos', photos.length ? t('wiz.photos_count', { n: photos.length }) : dash],
+    ['post.where', point ? t('pick.set', { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) }) : dash],
+    ['last_seen', when],
+    ['name', v.name || dash],
+    ['chipped', t('chipped.' + v.chipped)],
+    ['post.contact', v.contact || dash],
+  ];
+  $('wz-review').replaceChildren(...rows.flatMap(([k, val]) => [el('dt', {}, t(k).replace(/ \(.*\)$/, '')), el('dd', {}, val)]));
 }
 
 // ---- photos ----
@@ -181,7 +292,8 @@ async function onFiles(e) {
   e.target.value = '';
   $('e-photos').textContent = '';
   for (const f of files) {
-    if (photos.length >= LIMITS.photos) { $('e-photos').textContent = t('err.photos_max', { n: LIMITS.photos }); break; }    if (!/^image\/(jpeg|png|webp)$/.test(f.type)) { $('e-photos').textContent = t('err.photo_type'); continue; }
+    if (photos.length >= LIMITS.photos) { $('e-photos').textContent = t('err.photos_max', { n: LIMITS.photos }); break; }
+    if (!/^image\/(jpeg|png|webp)$/.test(f.type)) { $('e-photos').textContent = t('err.photo_type'); continue; }
     try {
       const blob = await downscale(f);
       photos.push({ blob, url: URL.createObjectURL(blob) });
@@ -239,24 +351,32 @@ function clearErrors() {
   $('post-form').querySelectorAll('[aria-invalid]').forEach((n) => n.removeAttribute('aria-invalid'));
 }
 
+/** Inline errors next to each field; focus goes to the first invalid one. */
 function showErrors(errs) {
   clearErrors();
-  const map = { name: 'e-name', description: 'e-description', pin: 'e-pin', when: 'e-when', contact: 'e-contact' };
-  const inputs = { name: 'name', description: 'description', when: 'last_seen_at', contact: 'contact' };
+  const slot = { name: 'e-name', description: 'e-description', pin: 'e-pin', when: 'e-when', contact: 'e-contact' };
+  const input = { name: 'name', description: 'description', when: 'last_seen_at', contact: 'contact' };
+  let first;
   for (const [k, [key, vars]] of Object.entries(errs)) {
-    if (k === 'chip') { chip.err.textContent = t(key, vars); chip.input.setAttribute('aria-invalid', 'true'); continue; }
-    $(map[k]).textContent = t(key, vars);
-    if (inputs[k]) $('post-form')[inputs[k]].setAttribute('aria-invalid', 'true');
+    const node = k === 'chip' ? chip.input : k === 'pin' ? $('wz-locate') : $('post-form')[input[k]];
+    (k === 'chip' ? chip.err : $(slot[k])).textContent = t(key, vars);
+    if (k !== 'pin') node.setAttribute('aria-invalid', 'true');
+    first ??= node;
   }
-  $('pf-summary').textContent = t('err.fix');
-  $('pf-summary').focus();
+  first?.focus();
 }
 
 async function onSubmit(e) {
   e.preventDefault();
+  if (step < STEPS) { next(); return; }
   const v = values();
   const errs = validate(v);
-  if (Object.keys(errs).length) { showErrors(errs); return; }
+  if (Object.keys(errs).length) {
+    const target = Math.min(...Object.keys(errs).map((k) => STEP_OF[k] ?? STEPS));
+    if (target !== step) go(target);
+    showErrors(errs);
+    return;
+  }
   clearErrors();
   const btn = $('pf-submit');
   btn.disabled = true;
@@ -276,9 +396,8 @@ async function onSubmit(e) {
     if (ids.length) body.photo_ids = ids;
     const created = await createPost(body);
     saveToken(created.id, created.manage_token);
-    showToken(created.id, created.manage_token);
     resetForm();
-    $('post-dlg').close();
+    showDone(created.id, created.manage_token);
     ctx.onChanged(created);
   } catch (err) {
     const s = err instanceof ApiError ? err.status : 0;
@@ -297,15 +416,26 @@ function resetForm() {
   photos.forEach((p) => URL.revokeObjectURL(p.url));
   photos = [];
   point = null;
-  marker?.remove();
+  wmarker?.remove();
+  try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
   renderPhotos();
   renderPin();
 }
 
-// ---- token shown once ----
-function showToken(id, token) {
-  $('tk-link').value = manageLink(id, token);
-  $('token-dlg').showModal();
+// ---- manage link, shown once, after publishing ----
+function showDone(id, token) {
+  done = true;
+  const link = manageLink(id, token);
+  for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = true;
+  $('wz-done').hidden = false;
+  for (const b of ['wz-back', 'wz-next', 'pf-submit']) $(b).hidden = true;
+  $('tk-done').hidden = false;
+  $('tk-link').value = link;
+  const viber = $('tk-viber');
+  viber.hidden = !isMobile();
+  viber.href = `viber://forward?text=${encodeURIComponent(link)}`;
+  paint();
+  $('post-dlg').querySelector('.wz-body').scrollTop = 0;
   $('tk-link').select();
 }
 
