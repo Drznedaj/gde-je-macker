@@ -166,5 +166,14 @@
  "reunited.open": "Pomogli smo da se pronađu",
  "reunited.empty": "Još nema sačuvanih priča.",
  "reunited.more": "Prikaži još",
- "reunited.err": "Nije moguće učitati."
+ "reunited.err": "Nije moguće učitati.",
+ "area.line": "{city} · {n} km oko vas",
+ "area.pick": "Izaberite grad",
+ "area.change": "Promenite lokaciju",
+ "city.title": "Izaberite grad",
+ "city.search": "Pretražite gradove",
+ "city.use_device": "Koristi moju lokaciju",
+ "city.device_failed": "Lokacija nije dostupna. Izaberite grad sa liste.",
+ "city.count": "{n} gradova",
+ "city.none": "Nema rezultata."
 }
