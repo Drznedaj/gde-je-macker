@@ -194,5 +194,22 @@
  "msg.chip_note": "Ako tvrdite da je ljubimac vaš, upišite broj čipa. Nalazač vidi samo da li je tačan.",
  "msg.err_chip_429": "Previše pokušaja sa brojem čipa za ovaj oglas. Pokušajte sutra.",
  "msg.err_chip_422": "Broj čipa ima tačno 15 cifara.",
- "status.reunited": "Pronađen"
+ "status.reunited": "Pronađen",
+ "post.page": "Oglas",
+ "post.back": "Nazad",
+ "share.open": "Podeli",
+ "post.last_seen_title": "Poslednji put viđen",
+ "post.area_unknown": "Približno mesto na mapi",
+ "sub.male": "mužjak",
+ "sub.female": "ženka",
+ "post.saw": "Video sam ga",
+ "post.poster": "Plakat",
+ "post.gone": "Ovaj oglas više nije dostupan.",
+ "share.title": "Podelite oglas",
+ "share.viber": "Viber",
+ "share.whatsapp": "WhatsApp",
+ "share.facebook": "Facebook",
+ "share.copy": "Kopiraj link",
+ "share.copied": "Link je kopiran.",
+ "share.copy_err": "Link nije moguće kopirati."
 }
