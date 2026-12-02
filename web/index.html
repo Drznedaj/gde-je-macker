@@ -12,37 +12,45 @@
 </head>
 <body>
 <a class="skip" href="#list-panel" data-i18n="skip">Skip to content</a>
-<header class="top">
-  <h1 id="brand"></h1>
-  <span id="mock-badge" class="badge" hidden data-i18n="mock"></span>
-  <button id="new-post" type="button" class="primary" data-i18n="post.new"></button>
-  <label class="lang"><span class="sr" data-i18n="language"></span>
-    <select id="lang" data-i18n-label="language">
-      <option value="sr-Latn">Srpski (lat)</option>
-      <option value="sr-Cyrl">Српски (ћир)</option>
-      <option value="en">English</option>
-    </select>
-  </label>
-</header>
-<section class="filters" aria-label="Filters" data-i18n-label="filters">
-  <label><span data-i18n="kind"></span>
-    <select id="f-kind"><option value="" data-i18n="kind.all"></option><option value="lost" data-i18n="kind.lost"></option><option value="found" data-i18n="kind.found"></option></select></label>
-  <label><span data-i18n="species"></span>
-    <select id="f-species"><option value="" data-i18n="species.all"></option><option value="dog" data-i18n="species.dog"></option><option value="cat" data-i18n="species.cat"></option></select></label>
-  <label><span data-i18n="period"></span>
-    <select id="f-days"><option value="" data-i18n="period.all"></option><option value="7" data-i18n="period.7"></option><option value="30" data-i18n="period.30"></option></select></label>
-</section>
-<nav class="tabs" aria-label="View">
-  <button id="tab-map" aria-pressed="true" data-i18n="view.map"></button>
-  <button id="tab-list" aria-pressed="false" data-i18n="view.list"></button>
-</nav>
+<div class="chrome">
+  <header class="searchbar">
+    <div class="brandbox">
+      <h1 id="brand"></h1>
+      <p id="area" data-i18n="tagline"></p>
+    </div>
+    <span id="mock-badge" class="badge" hidden data-i18n="mock"></span>
+    <button id="lang-btn" type="button" class="langbtn"></button>
+  </header>
+  <div class="chips" role="group" aria-label="Filters" data-i18n-label="filters">
+    <button type="button" class="chip" data-chip="lost" aria-pressed="true" data-i18n="chip.lost"></button>
+    <button type="button" class="chip" data-chip="found" aria-pressed="false" data-i18n="chip.found"></button>
+    <button type="button" class="chip" data-chip="dog" aria-pressed="false" data-i18n="chip.dog"></button>
+    <button type="button" class="chip" data-chip="cat" aria-pressed="false" data-i18n="chip.cat"></button>
+    <button type="button" class="chip" data-chip="days7" aria-pressed="false" data-i18n="chip.days7"></button>
+  </div>
+</div>
 <main>
   <div id="map" role="region" data-i18n-label="map"></div>
-  <aside id="list-panel" tabindex="-1">
-    <p id="status" role="status" aria-live="polite"></p>
-    <ul id="list"></ul>
-  </aside>
+  <section id="sheet" data-state="peek" aria-label="List" data-i18n-label="list">
+    <div class="sheet-head">
+      <button id="sheet-grab" type="button" class="grab" aria-expanded="false" aria-controls="list-panel" data-i18n-label="sheet.toggle"><span class="handle" aria-hidden="true"></span></button>
+      <div class="sheet-title">
+        <p id="status" role="status" aria-live="polite"></p>
+        <span class="sort" data-i18n="sheet.sort"></span>
+        <button id="sheet-close" type="button" class="sheet-close" hidden data-i18n="sheet.close"></button>
+      </div>
+    </div>
+    <aside id="list-panel" tabindex="-1">
+      <ul id="list"></ul>
+    </aside>
+  </section>
 </main>
+<nav class="actions" aria-label="Report" data-i18n-label="actions">
+  <button id="act-lost" type="button" class="primary" data-i18n="action.lost"></button>
+  <button id="act-found" type="button" data-i18n="action.found"></button>
+</nav>
+<button id="new-post" type="button" hidden data-i18n="post.new"></button>
+<button id="tab-map" type="button" hidden></button>
 <dialog id="detail" aria-labelledby="d-title"></dialog>
 <div id="pick-bar" class="pickbar" hidden>
   <p id="pick-msg" role="status" aria-live="polite" data-i18n="pick.hint"></p>
