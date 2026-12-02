@@ -55,15 +55,44 @@ paths:
           schema:
             type: string
             pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$'
+        - name: Range
+          in: header
+          required: false
+          description: "Single byte range, for example bytes=0-1023 or bytes=1024-"
+          schema: { type: string }
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
       responses:
         "200":
           description: The photo
           headers:
-            Cache-Control: { schema: { type: string }, description: "public, max-age=31536000, immutable (ids are random and photos never change)" }
+            Cache-Control: { schema: { type: string }, description: "public, max-age=300, must-revalidate (short on purpose, so a deleted photo leaves caches quickly)" }
+            ETag: { schema: { type: string } }
+            Accept-Ranges: { schema: { type: string }, description: bytes }
           content:
             image/webp:
               schema: { type: string, format: binary }
-        "404": { description: "Unknown name, photo not found, or its post is not public" }
+        "206":
+          description: The requested byte range
+          headers:
+            Content-Range: { schema: { type: string }, description: "bytes first-last/size" }
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        "304": { description: "Not modified (If-None-Match matched the ETag)" }
+        "404": { description: "Unknown name, photo not found, or its post is not public (also for conditional requests)" }
+        "416":
+          description: Range not satisfiable
+          headers:
+            Content-Range: { schema: { type: string }, description: "bytes */size" }
+        "503":
+          description: Object storage did not answer in time
+          headers:
+            Retry-After: { schema: { type: string } }
   /posts:
     get:
       summary: List active posts in a bounding box (moderation pending or approved; held and rejected are hidden)

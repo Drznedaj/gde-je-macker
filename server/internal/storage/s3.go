@@ -28,6 +28,8 @@ type S3 struct {
 	secretKey string
 	client    *http.Client
 	now       func() time.Time
+	putTO     time.Duration // overall deadline of one Put
+	otherTO   time.Duration // overall deadline of Get, Stat, Delete and List
 }
 
 // NewS3 validates c and returns the driver. No network call is made.
@@ -61,7 +63,9 @@ func NewS3(c Config) (*S3, error) {
 			// Never follow a redirect with signed headers.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		now: time.Now,
+		now:     time.Now,
+		putTO:   orDefault(c.PutTimeout, DefaultPutTimeout),
+		otherTO: orDefault(c.OpTimeout, DefaultOpTimeout),
 	}, nil
 }
 
@@ -117,6 +121,8 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, conte
 	}
 	sum := sha256.Sum256(buf)
 	hash := hex.EncodeToString(sum[:])
+	ctx, cancel := context.WithTimeout(ctx, s.putTO)
+	defer cancel()
 	req, err := s.newRequest(ctx, http.MethodPut, key, nil, buf)
 	if err != nil {
 		return err
@@ -144,27 +150,47 @@ func metaFrom(resp *http.Response) Meta {
 	return m
 }
 
+// cancelOnClose ends the request context when the body is closed, so the
+// deadline also covers streaming the body.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
 func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, Meta, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.otherTO)
 	req, err := s.newRequest(ctx, http.MethodGet, key, nil, nil)
 	if err != nil {
+		cancel()
 		return nil, Meta{}, ErrNotFound
 	}
 	resp, err := s.do(req, emptySHA)
 	if err != nil {
+		cancel()
 		return nil, Meta{}, err
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return resp.Body, metaFrom(resp), nil
+		return cancelOnClose{resp.Body, cancel}, metaFrom(resp), nil
 	case http.StatusNotFound:
 		resp.Body.Close()
+		cancel()
 		return nil, Meta{}, ErrNotFound
 	}
+	defer cancel()
 	defer resp.Body.Close()
 	return nil, Meta{}, apiError("get", resp)
 }
 
 func (s *S3) Delete(ctx context.Context, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, s.otherTO)
+	defer cancel()
 	req, err := s.newRequest(ctx, http.MethodDelete, key, nil, nil)
 	if err != nil {
 		return err
@@ -183,6 +209,8 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 }
 
 func (s *S3) Stat(ctx context.Context, key string) (Meta, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.otherTO)
+	defer cancel()
 	req, err := s.newRequest(ctx, http.MethodHead, key, nil, nil)
 	if err != nil {
 		return Meta{}, ErrNotFound
@@ -224,35 +252,48 @@ func (s *S3) List(ctx context.Context) ([]Object, error) {
 	var out []Object
 	token := ""
 	for {
-		q := url.Values{"list-type": {"2"}}
-		if token != "" {
-			q.Set("continuation-token", token)
-		}
-		req, err := s.newRequest(ctx, http.MethodGet, "", q, nil)
+		page, next, err := s.listPage(ctx, token)
 		if err != nil {
 			return nil, err
 		}
-		resp, err := s.do(req, emptySHA)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode != http.StatusOK {
-			defer resp.Body.Close()
-			return nil, apiError("list", resp)
-		}
-		var res listResult
-		err = xml.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&res)
-		resp.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("storage: s3 list: %w", err)
-		}
-		for _, c := range res.Contents {
-			t, _ := time.Parse(time.RFC3339, c.LastModified)
-			out = append(out, Object{Key: c.Key, Size: c.Size, ModTime: t})
-		}
-		if !res.IsTruncated || res.NextToken == "" {
+		out = append(out, page...)
+		if next == "" {
 			return out, nil
 		}
-		token = res.NextToken
+		token = next
 	}
+}
+
+// listPage fetches one page under its own deadline. next is empty on the last page.
+func (s *S3) listPage(ctx context.Context, token string) (objs []Object, next string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, s.otherTO)
+	defer cancel()
+	q := url.Values{"list-type": {"2"}}
+	if token != "" {
+		q.Set("continuation-token", token)
+	}
+	req, err := s.newRequest(ctx, http.MethodGet, "", q, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := s.do(req, emptySHA)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", apiError("list", resp)
+	}
+	var res listResult
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&res); err != nil {
+		return nil, "", fmt.Errorf("storage: s3 list: %w", err)
+	}
+	for _, c := range res.Contents {
+		t, _ := time.Parse(time.RFC3339, c.LastModified)
+		objs = append(objs, Object{Key: c.Key, Size: c.Size, ModTime: t})
+	}
+	if res.IsTruncated {
+		next = res.NextToken
+	}
+	return objs, next, nil
 }
