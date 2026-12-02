@@ -4,6 +4,7 @@ import { initPostForm, isPicking, manageButton } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
 import { contactBlock, messageForm } from './messages.js';
 import { initSheet } from './sheet.js';
+import { initMarkers, photoNode, placeIndex, nearestPlace, roundedPoint, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,9 @@ let map;
 let styleSpec = null;
 let labels = null;
 let posts = [];
+let markers = null;
+let selectedId = null;
+let userPos = null; // in memory only, set when the user taps the locate button this session; never stored
 let timer;
 let controller;
 
@@ -32,15 +36,6 @@ async function probeTiles() {
   } catch { return ''; }
 }
 
-const geojson = () => ({
-  type: 'FeatureCollection',
-  features: posts.map((p) => ({
-    type: 'Feature',
-    properties: { id: p.id, kind: p.kind },
-    geometry: { type: 'Point', coordinates: [p.last_seen_point.lon, p.last_seen_point.lat] },
-  })),
-});
-
 async function initMap() {
   const tilesUrl = await probeTiles();
   if (tilesUrl) {
@@ -53,6 +48,7 @@ async function initMap() {
     style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec }),
     center: MAP.center, zoom: MAP.zoom, maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
+    locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate') },
   });
   if (tilesUrl && styleSpec) labels = attachLabels(map, styleSpec, getLang);
   if (!tilesUrl) {
@@ -62,27 +58,12 @@ async function initMap() {
     map.getContainer().append(msg);
   }
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  const geo = new maplibregl.GeolocateControl({ fitBoundsOptions: { maxZoom: 14 } });
+  geo.on('geolocate', (e) => { userPos = { lat: e.coords.latitude, lon: e.coords.longitude }; render(); });
+  map.addControl(geo, 'top-right');
   map.on('load', () => {
-    map.addSource('posts', { type: 'geojson', data: geojson(), cluster: true, clusterRadius: 50, clusterMaxZoom: 14 });
-    map.addLayer({ id: 'clusters', type: 'circle', source: 'posts', filter: ['has', 'point_count'],
-      paint: { 'circle-color': '#1f5fa8', 'circle-radius': ['step', ['get', 'point_count'], 16, 10, 22, 50, 28], 'circle-stroke-width': 2, 'circle-stroke-color': '#fff' } });
-    map.addLayer({ id: 'cluster-count', type: 'symbol', source: 'posts', filter: ['has', 'point_count'],
-      layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 13, 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#fff' } });
-    // Lost = red filled circle; found = green circle with a thick white ring (shape/ring differ, not only colour).
-    map.addLayer({ id: 'lost', type: 'circle', source: 'posts', filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'kind'], 'lost']],
-      paint: { 'circle-color': '#d64545', 'circle-radius': 9, 'circle-stroke-width': 2, 'circle-stroke-color': '#fff' } });
-    map.addLayer({ id: 'found', type: 'circle', source: 'posts', filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'kind'], 'found']],
-      paint: { 'circle-color': '#fff', 'circle-radius': 9, 'circle-stroke-width': 5, 'circle-stroke-color': '#2a8f5b' } });
-    for (const l of ['lost', 'found']) {
-      map.on('click', l, (e) => openDetail(e.features[0].properties.id));
-      map.on('mouseenter', l, () => { map.getCanvas().style.cursor = 'pointer'; });
-      map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; });
-    }
-    map.on('click', 'clusters', async (e) => {
-      const f = e.features[0];
-      const zoom = await map.getSource('posts').getClusterExpansionZoom(f.properties.cluster_id);
-      map.easeTo({ center: f.geometry.coordinates, zoom });
-    });
+    markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
+    map.on('idle', paintWhere); // place labels arrive with the tiles, after the first render
     load();
   });
   map.on('moveend', scheduleLoad);
@@ -117,28 +98,68 @@ async function load() {
   render();
 }
 
+// Posts after the kind chips: the map and the list both draw exactly this set.
+const visiblePosts = () => posts.filter((p) => listKinds().includes(p.kind));
+
 function render() {
-  map?.getSource('posts')?.setData(geojson());
+  const shown = visiblePosts();
+  markers?.setPosts(shown);
   const list = $('list');
   list.replaceChildren();
-  // The map shows what was fetched; the sheet applies the kind chips (default: lost only).
-  const shown = posts.filter((p) => listKinds().includes(p.kind));
   if (shown.length) $('status').textContent = t('count', { n: shown.length });
   else if ($('status').textContent !== t('error')) $('status').textContent = t('empty');
   for (const p of shown) {
     const photo = p.photos?.[0];
-    const img = el('img', { src: photo?.url ?? '', alt: photo ? photoAlt(p) : t('no_photo'), loading: 'lazy' });
-    const btn = el('button', { className: 'item', type: 'button' }, img,
-      el('span', {}, el('b', {}, p.name || t('unnamed')),
-        el('small', {}, `${t('kind.' + p.kind)} · ${t('species.' + p.species)} · ${formatDate(p.last_seen_at)}`)));
+    const thumb = photoNode(p, 'thumb');
+    thumb.setAttribute('role', 'img');
+    thumb.setAttribute('aria-label', photo ? photoAlt(p) : t('no_photo'));
+    const desc = (p.description ?? '').replace(/\s+/g, ' ').trim();
+    const what = [t('species.' + p.species), p.breed, desc.length > 30 ? `${desc.slice(0, 30).trimEnd()}…` : desc].filter(Boolean).join(' · ');
+    const where = el('small', { className: 'where' });
+    where.dataset.lon = p.last_seen_point.lon;
+    where.dataset.lat = p.last_seen_point.lat;
+    const btn = el('button', { className: 'item', type: 'button' }, thumb,
+      el('span', { className: 'body' },
+        el('span', { className: 'head' }, el('b', {}, p.name || t('unnamed')), el('span', { className: `tag ${p.kind}` }, t('kind.' + p.kind))),
+        el('small', { className: 'what' }, what), where));
     btn.dataset.kind = p.kind;
+    btn.dataset.id = p.id;
     btn.addEventListener('click', () => {
       sheet?.set('peek');
       map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
+      select(p.id);
       openDetail(p.id);
     });
     list.append(el('li', {}, btn));
   }
+  paintSelected();
+  paintWhere();
+}
+
+// "Vračar · pre 2 sata · 1,2 km": area from the nearest basemap place label (else the rounded point),
+// distance only after the user shared location this session. Recomputed from loaded tiles, stored nowhere.
+function paintWhere() {
+  const index = map ? placeIndex(map, getLang()) : [];
+  for (const w of $('list').querySelectorAll('.where')) {
+    const pt = { lat: +w.dataset.lat, lon: +w.dataset.lon };
+    const p = posts.find((x) => x.id === w.closest('button').dataset.id);
+    const parts = [nearestPlace(index, pt) || roundedPoint(pt), p ? relTime(p.last_seen_at, getLang()) : ''];
+    if (userPos) parts.push(fmtDistance(distanceKm(userPos, pt), getLang()));
+    w.textContent = parts.filter(Boolean).join(' · ');
+  }
+}
+
+function select(id, { fromMap = false } = {}) {
+  selectedId = id;
+  paintSelected();
+  if (fromMap) {
+    $('list').querySelector(`button.item[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    openDetail(id);
+  }
+}
+function paintSelected() {
+  markers?.select(selectedId);
+  for (const b of $('list').querySelectorAll('button.item')) b.setAttribute('aria-current', String(b.dataset.id === selectedId));
 }
 
 const photoAlt = (p) => t('photo.alt', { kind: t('kind.' + p.kind), species: t('species.' + p.species), date: formatDate(p.last_seen_at) });
@@ -243,19 +264,18 @@ function initReunited() {
   document.addEventListener('langchange', () => { if (dlg.open) show(); });
 }
 
-// Filter chips. Kind chips default to lost-only for the sheet (story 027); the map shows every
-// kind until the user touches a kind chip. ?kind=&species=&days= in the URL seeds the chips.
+// Filter chips. Kind chips default to lost-only (story 027) for the map and the sheet alike. ?kind=&species=&days= in the URL seeds the chips.
 const urlParams = new URLSearchParams(location.search);
 const chips = { lost: true, found: false, dog: false, cat: false, days7: false };
-let kindTouched = false;
-if (urlParams.has('kind')) { kindTouched = true; chips.lost = urlParams.get('kind') !== 'found'; chips.found = urlParams.get('kind') !== 'lost'; }
+if (urlParams.has('kind')) { chips.lost = urlParams.get('kind') !== 'found'; chips.found = urlParams.get('kind') !== 'lost'; }
 if (urlParams.has('species')) { chips.dog = urlParams.get('species') === 'dog'; chips.cat = urlParams.get('species') === 'cat'; }
 if (urlParams.get('days') === '7') chips.days7 = true;
 // None or both pressed means "all" within a group.
 const pick = (a, b) => (chips[a] === chips[b] ? undefined : chips[a] ? a : b);
 const chipSpecies = () => pick('dog', 'cat');
-const apiKind = () => (kindTouched ? pick('lost', 'found') : undefined);
-const listKinds = () => (kindTouched ? ['lost', 'found'].filter((k) => !pick('lost', 'found') || pick('lost', 'found') === k) : ['lost']);
+const apiKind = () => pick('lost', 'found');
+// Kind chips always match the map: at least one is on, both on means both kinds.
+const listKinds = () => ['lost', 'found'].filter((k) => chips[k]);
 let sheet = null;
 
 const LANG_BTN = { 'sr-Latn': ['SR', 'Srpski (lat)'], 'sr-Cyrl': ['СР', 'Српски (ћир)'], en: ['EN', 'English'] };
@@ -282,13 +302,14 @@ function init() {
     labels?.update();
     if ($('detail').open) $('detail').close();
   });
+  $('detail').addEventListener('close', () => { selectedId = null; paintSelected(); });
   for (const b of document.querySelectorAll('.chip')) {
     const key = b.dataset.chip;
     b.setAttribute('aria-pressed', String(chips[key]));
     b.addEventListener('click', () => {
       chips[key] = !chips[key];
-      if (key === 'lost' || key === 'found') kindTouched = true;
-      b.setAttribute('aria-pressed', String(chips[key]));
+      if (!chips.lost && !chips.found) chips.lost = chips.found = true; // turning the last kind off means "both"
+      for (const c of document.querySelectorAll('.chip')) c.setAttribute('aria-pressed', String(chips[c.dataset.chip]));
       load();
     });
   }
