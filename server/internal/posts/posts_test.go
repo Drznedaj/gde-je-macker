@@ -208,6 +208,7 @@ func newEnv(t *testing.T) *env {
 	}
 	dir := t.TempDir()
 	h := New(pool, storage.NewDisk(dir), quiet)
+	h.SetChipKey([]byte(testChipKey))
 	srv := httptest.NewServer(httpapi.NewRouter(pool, quiet, h.Mount))
 	t.Cleanup(srv.Close)
 	return &env{t: t, pool: pool, srv: srv, dir: dir, h: h}

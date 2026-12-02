@@ -104,6 +104,8 @@ type createInput struct {
 	LastSeenAt  *time.Time `json:"last_seen_at"`
 	Contact     *string    `json:"contact"`
 	PhotoIDs    []string   `json:"photo_ids"`
+	Chipped     string     `json:"chipped"`
+	ChipNumber  *string    `json:"chip_number"` // never stored or echoed; only its HMAC is kept
 }
 
 type pointJSON struct {
@@ -114,8 +116,9 @@ type pointJSON struct {
 // validated is a createInput that passed validation, with defaults applied.
 type validated struct {
 	createInput
-	lat, lon float64
-	contact  string
+	lat, lon   float64
+	contact    string
+	chipDigits string // normalized chip number, empty = none
 }
 
 func (in createInput) validate(now time.Time) (validated, fieldErrors) {
@@ -160,6 +163,15 @@ func (in createInput) validate(now time.Time) (validated, fieldErrors) {
 		v.contact = c
 	}
 	v.PhotoIDs = validatePhotoIDs(in.PhotoIDs, errs)
+	if v.Chipped == "" {
+		v.Chipped = "unknown"
+	}
+	validateEnum("chipped", v.Chipped, tri, errs)
+	if digits, problem := validateChipNumber(in.ChipNumber, v.Chipped == "yes"); problem != "" {
+		errs["chip_number"] = problem
+	} else {
+		v.chipDigits = digits
+	}
 	return v, errs
 }
 
@@ -167,4 +179,19 @@ type updateInput struct {
 	Description *string   `json:"description"`
 	Contact     *string   `json:"contact"`
 	PhotoIDs    *[]string `json:"photo_ids"`
+	Chipped     *string   `json:"chipped"`
+	// ChipNumber sets the chip number; an empty string removes it.
+	ChipNumber *string `json:"chip_number"`
+}
+
+// validateChipNumber checks an optional chip number. It is only accepted when
+// the post says it is chipped. Empty or nil means none.
+func validateChipNumber(n *string, chipped bool) (digits, problem string) {
+	if n == nil || strings.TrimSpace(*n) == "" {
+		return "", ""
+	}
+	if !chipped {
+		return "", "requires chipped = yes"
+	}
+	return normalizeChip(*n)
 }

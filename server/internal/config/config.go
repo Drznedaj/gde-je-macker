@@ -27,6 +27,11 @@ type Config struct {
 	// (TRUSTED_PROXIES, comma-separated CIDRs or IPs). Default: loopback only.
 	TrustedProxies []netip.Prefix
 
+	// ChipHMACKey keys the microchip number hash (CHIP_HMAC_KEY, at least 32
+	// bytes). Required unless ENV is explicitly development or test, which get a
+	// fixed public dev key (an unset ENV does not). Never log it.
+	ChipHMACKey []byte
+
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
@@ -40,6 +45,12 @@ const (
 	defaultPhotoDir    = "./photos"
 
 	defaultPhotoConcurrency = 2
+
+	// MinChipKeyBytes is the shortest accepted CHIP_HMAC_KEY.
+	MinChipKeyBytes = 32
+	// devChipKey is public on purpose: it only exists so development works
+	// without setup. Production refuses to start without a real key.
+	devChipKey = "dev-only-chip-hmac-key-not-a-secret-0001"
 )
 
 // Load reads configuration using the given lookup function (os.LookupEnv in production).
@@ -97,6 +108,22 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			}
 			c.TrustedProxies = append(c.TrustedProxies, pfx)
 		}
+	}
+	// Fail closed: only an explicit ENV=development or ENV=test may use the
+	// public dev key. An unset ENV (assumed development above) must not.
+	explicitDev := !envUnset && (env == "development" || env == "test")
+	if k := get("CHIP_HMAC_KEY", ""); k != "" {
+		if len(k) < MinChipKeyBytes {
+			return Config{}, fmt.Errorf("CHIP_HMAC_KEY must be at least %d bytes", MinChipKeyBytes)
+		}
+		if k == devChipKey && !explicitDev {
+			return Config{}, errors.New("CHIP_HMAC_KEY is the public dev key; set a real secret outside ENV=development or test")
+		}
+		c.ChipHMACKey = []byte(k)
+	} else if explicitDev {
+		c.ChipHMACKey = []byte(devChipKey)
+	} else {
+		return Config{}, errors.New("CHIP_HMAC_KEY is required unless ENV=development or test is set explicitly")
 	}
 	if p, err := strconv.Atoi(c.Port); err != nil || p < 1 || p > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT %q", c.Port)

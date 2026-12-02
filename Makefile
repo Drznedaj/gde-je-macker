@@ -62,7 +62,7 @@ db-nuke:      ## DANGER: delete the shared container AND volume, wiping EVERY ch
 
 # nodynamic drops purego and the host-libwebp loader of gen2brain/webp (ADR 0004).
 run:          ## run the API server locally against $(DB_NAME) (needs make db-up)
-	cd server && DATABASE_URL="$(DB_URL)" go run -tags nodynamic ./cmd/server
+	cd server && ENV=development DATABASE_URL="$(DB_URL)" go run -tags nodynamic ./cmd/server
 
 build:        ## build the static server binary into server/bin/server
 	cd server && CGO_ENABLED=0 go build -tags nodynamic -o bin/server ./cmd/server

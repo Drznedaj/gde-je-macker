@@ -121,7 +121,8 @@ function render() {
     const btn = el('button', { className: 'item', type: 'button' }, thumb,
       el('span', { className: 'body' },
         el('span', { className: 'head' }, el('b', {}, p.name || t('unnamed')), el('span', { className: `tag ${p.kind}` }, t('kind.' + p.kind))),
-        el('small', { className: 'what' }, what), where));
+        el('small', { className: 'what' }, what),
+        el('small', { className: 'chipped' }, `${t('chipped')}: ${t('chipped.' + (p.chipped ?? 'unknown'))}`), where));
     btn.dataset.kind = p.kind;
     btn.dataset.id = p.id;
     btn.addEventListener('click', () => {
@@ -188,6 +189,7 @@ function gallery(p) {
   return el('div', { className: 'gallery' }, strip, nav('prev', '‹', 'gallery.prev', -1), nav('next', '›', 'gallery.next', 1));
 }
 
+document.addEventListener('openpost', (e) => openDetail(e.detail)); // chip-match links from the manage view
 async function openDetail(id) {
   if (isPicking()) return;
   const p = posts.find((x) => x.id === id) ?? (await getPost(id));
@@ -204,6 +206,7 @@ async function openDetail(id) {
     ...row('sex', t('sex.' + (p.sex ?? 'unknown'))),
     ...row('neutered', tri(p.neutered)),
     ...row('goes_outside', tri(p.goes_outside)),
+    ...row('chipped', t('chipped.' + (p.chipped ?? 'unknown'))),
     ...row('description', p.description),
     ...(p.contact ? [el('dt', {}, t('contact')), el('dd', {}, contactBlock(p, 'd'))] : []));
   const reason = el('textarea', { rows: 3, maxLength: 500, id: 'r-reason' });

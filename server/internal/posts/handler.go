@@ -49,6 +49,8 @@ type Handler struct {
 	now   func() time.Time
 
 	limits      *msgLimits
+	chipLimits  *msgLimits // chip claim attempts per post and sender per day
+	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
 	photoSem    chan struct{}
 	photoWait   time.Duration
@@ -60,7 +62,7 @@ type Handler struct {
 // New creates a Handler that keeps photos in the given storage driver.
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
-		limits: newMsgLimits(), photoLimits: newPhotoLimits(),
+		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
 }
@@ -308,6 +310,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, errs)
 		return
 	}
+	if v.chipDigits != "" && !h.chipSets.allow(r, h.trusted, "", h.now()) {
+		w.Header().Set("Retry-After", "86400")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	p, token, err := h.store.Create(r.Context(), v)
 	var ve validationError
 	switch {
@@ -317,6 +324,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internal(w, "create post failed", err)
 		return
+	}
+	if v.chipDigits != "" {
+		h.notifyChipMatch(p.ID)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, struct {
@@ -334,6 +344,8 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	// A valid X-Manage-Token selects the owner view (incl. keep_after_reunion);
 	// a missing or wrong token gives the public response, never an error.
 	owner := false
+	// The response differs by token, so caches must key on it.
+	w.Header().Add("Vary", "X-Manage-Token")
 	if tok := r.Header.Get("X-Manage-Token"); tok != "" {
 		var err error
 		if owner, err = h.store.Authorize(r.Context(), id, tok); err != nil {
@@ -345,7 +357,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if !owner {
 		p.Keep = false
 	} else {
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
 	switch {
 	case errors.Is(err, errNotFound):
@@ -353,6 +365,17 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internal(w, "get post failed", err)
 	default:
+		if owner {
+			// Possible chip matches are for the owner only (ADR 0006).
+			_, ms, err := h.store.ChipMatches(r.Context(), id, false)
+			if err != nil {
+				h.internal(w, "chip match lookup failed", err)
+				return
+			}
+			for _, m := range ms {
+				p.ChipMatches = append(p.ChipMatches, m.ID)
+			}
+		}
 		writeJSON(w, http.StatusOK, p)
 	}
 }
@@ -438,7 +461,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	errs := fieldErrors{}
-	if in.Description == nil && in.Contact == nil && in.PhotoIDs == nil {
+	if in.Description == nil && in.Contact == nil && in.PhotoIDs == nil && in.Chipped == nil && in.ChipNumber == nil {
 		errs["body"] = "nothing to update"
 	}
 	if in.Description != nil {
@@ -451,12 +474,26 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 			errs["contact"] = problem
 		}
 	}
+	if in.Chipped != nil {
+		validateEnum("chipped", *in.Chipped, tri, errs)
+	}
+	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" {
+		// Format is checked here; whether the post may carry a number (chipped = yes) in the store.
+		if _, problem := normalizeChip(*in.ChipNumber); problem != "" {
+			errs["chip_number"] = problem
+		}
+	}
 	var photoIDs []string
 	if in.PhotoIDs != nil {
 		photoIDs = validatePhotoIDs(*in.PhotoIDs, errs)
 	}
 	if len(errs) > 0 {
 		writeValidation(w, errs)
+		return
+	}
+	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" && !h.chipSets.allow(r, h.trusted, id, h.now()) {
+		w.Header().Set("Retry-After", "86400")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	p, err := h.store.Update(r.Context(), id, in, contact, photoIDs)
@@ -469,6 +506,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internal(w, "update post failed", err)
 	default:
+		if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" {
+			h.notifyChipMatch(id)
+		}
 		writeJSON(w, http.StatusOK, p)
 	}
 }

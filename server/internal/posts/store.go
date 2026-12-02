@@ -31,7 +31,7 @@ const publicPredicate = `status = 'active' AND moderation IN ('pending', 'approv
 
 const postColumns = `id, kind::text, species::text, sex::text, neutered::text, goes_outside::text,
 	name, description, ST_Y(last_seen_point::geometry), ST_X(last_seen_point::geometry),
-	last_seen_at, contact, radius_m, status::text, created_at, expires_at, keep_after_reunion`
+	last_seen_at, contact, radius_m, status::text, created_at, expires_at, keep_after_reunion, chipped`
 
 var errNotFound = errors.New("not found")
 var errNotActive = errors.New("post is not active")
@@ -43,8 +43,9 @@ func (e validationError) Error() string { return "validation failed" }
 
 // Store is the Postgres-backed posts repository.
 type Store struct {
-	pool   *pgxpool.Pool
-	photos storage.Store
+	pool    *pgxpool.Pool
+	photos  storage.Store
+	chipKey []byte // HMAC key for chip numbers (see chip.go)
 }
 
 // PhotoRef is the public view of a photo.
@@ -75,6 +76,11 @@ type Post struct {
 	CreatedAt   time.Time   `json:"created_at"`
 	ExpiresAt   time.Time   `json:"expires_at"`
 	Keep        bool        `json:"keep_after_reunion,omitempty"` // owner view of a reunited post
+	// Chipped is yes, no or unknown. The chip number itself is never exposed.
+	Chipped string `json:"chipped,omitempty"`
+	// ChipMatches lists active posts of the opposite kind with the same chip.
+	// Manage view only; never in a public response.
+	ChipMatches []string `json:"chip_matches,omitempty"`
 }
 
 type publicPoint struct {
@@ -128,6 +134,13 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 	if err != nil {
 		return Post{}, "", err
 	}
+	var chip []byte
+	if v.chipDigits != "" {
+		if len(s.chipKey) == 0 {
+			return Post{}, "", errNoChipKey
+		}
+		chip = chipHash(s.chipKey, v.chipDigits)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Post{}, "", err
@@ -137,12 +150,13 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 	var id string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO posts (kind, species, sex, neutered, goes_outside, name, description,
-			last_seen_point, last_seen_at, contact, manage_token_hash, expires_at)
+			last_seen_point, last_seen_at, contact, manage_token_hash, expires_at, chipped, chip_hmac)
 		VALUES ($1::post_kind, $2::species, $3::pet_sex, $4::tri_state, $5::tri_state, NULLIF($6, ''), $7,
-			ST_SetSRID(ST_MakePoint($9, $8), 4326)::geography, $10, $11, $12, now() + $13::interval)
+			ST_SetSRID(ST_MakePoint($9, $8), 4326)::geography, $10, $11, $12, now() + $13::interval, $14, $15)
 		RETURNING id`,
 		v.Kind, v.Species, v.Sex, v.Neutered, v.GoesOutside, v.Name, v.Description,
 		v.lat, v.lon, *v.LastSeenAt, nilIfEmpty(v.contact), hash, fmt.Sprintf("%d seconds", int(DefaultLifetime.Seconds())),
+		v.Chipped, chip,
 	).Scan(&id)
 	if err != nil {
 		return Post{}, "", err
@@ -209,7 +223,7 @@ func scanPost(row pgx.Row) (Post, error) {
 	var name, contact, kind, species *string
 	var lat, lon *float64
 	err := row.Scan(&p.ID, &kind, &species, &p.Sex, &p.Neutered, &p.GoesOutside, &name, &p.Description,
-		&lat, &lon, &p.LastSeenAt, &contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt, &p.Keep)
+		&lat, &lon, &p.LastSeenAt, &contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt, &p.Keep, &p.Chipped)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Post{}, errNotFound
 	}
@@ -224,7 +238,7 @@ func scanPost(row pgx.Row) (Post, error) {
 	}
 	if kind == nil || species == nil || lat == nil || lon == nil {
 		// Kept reunited post: only id, status, keep flag, name and photo mean anything.
-		p.Sex, p.Neutered, p.GoesOutside, p.RadiusM = "", "", "", nil
+		p.Sex, p.Neutered, p.GoesOutside, p.RadiusM, p.Chipped = "", "", "", nil, ""
 		p.Photos = []PhotoRef{}
 		return p, nil
 	}
@@ -355,15 +369,39 @@ func (s *Store) Update(ctx context.Context, id string, in updateInput, contact s
 		return Post{}, err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
-		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END, updated_at = now()
-			WHERE id = $1 AND status = 'active'`,
-		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact))
+	var curChipped string
+	err = tx.QueryRow(ctx, `SELECT chipped FROM posts WHERE id = $1 AND status = 'active' FOR UPDATE`, id).Scan(&curChipped)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Post{}, errNotFound
+	}
 	if err != nil {
 		return Post{}, err
 	}
-	if tag.RowsAffected() == 0 {
-		return Post{}, errNotFound
+	chipped := curChipped
+	if in.Chipped != nil {
+		chipped = *in.Chipped
+	}
+	// A chip number needs chipped = yes; leaving "yes" drops the stored hash.
+	setChip := in.ChipNumber != nil || chipped != "yes"
+	var chip []byte
+	if in.ChipNumber != nil {
+		digits, problem := validateChipNumber(in.ChipNumber, chipped == "yes")
+		if problem != "" {
+			return Post{}, validationError{fieldErrors{"chip_number": problem}}
+		}
+		if digits != "" {
+			if len(s.chipKey) == 0 {
+				return Post{}, errNoChipKey
+			}
+			chip = chipHash(s.chipKey, digits)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
+		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END,
+		chipped = $5, chip_hmac = CASE WHEN $6::boolean THEN $7::bytea ELSE chip_hmac END, updated_at = now()
+			WHERE id = $1`,
+		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact), chipped, setChip, chip); err != nil {
+		return Post{}, err
 	}
 	var dropped []string
 	if in.PhotoIDs != nil {
