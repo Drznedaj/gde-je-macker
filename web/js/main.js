@@ -1,11 +1,13 @@
-import { BRAND, MAP, DEBOUNCE_MS } from './config.js';
-import { listPosts, getPost, reportPost, listReunited, MOCK } from './api.js';
-import { initPostForm, isPicking, manageButton } from './postform.js';
+import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS, DEFAULT_RADIUS_KM } from './config.js';
+import { listPosts, getPost, listReunited, MOCK } from './api.js';
+import { initPostForm, isPicking } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
-import { contactBlock, messageForm } from './messages.js';
+import { initPostPage } from './post.js';
+import { initRouter, openPostRoute, closeRoute } from './router.js';
 import { initSheet } from './sheet.js';
-import { initMarkers, photoNode, placeIndex, nearestPlace, roundedPoint, relTime, distanceKm, fmtDistance } from './markers.js';
+import { initMarkers, photoNode, placeIndex, nearestPlace, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
+import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel } from './location.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -20,7 +22,6 @@ let labels = null;
 let posts = [];
 let markers = null;
 let selectedId = null;
-let userPos = null; // in memory only, set when the user taps the locate button this session; never stored
 let timer;
 let controller;
 
@@ -46,7 +47,9 @@ async function initMap() {
   map = new maplibregl.Map({
     container: 'map',
     style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec }),
-    center: MAP.center, zoom: MAP.zoom, maxBounds: MAP.maxBounds,
+    // All of Serbia until a location is known (story 036).
+    bounds: [[SERBIA_BOX.west, SERBIA_BOX.south], [SERBIA_BOX.east, SERBIA_BOX.north]], fitBoundsOptions: { padding: 8 },
+    maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
     locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate.unavailable') },
   });
@@ -59,9 +62,10 @@ async function initMap() {
   }
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   const geo = new maplibregl.GeolocateControl({ fitBoundsOptions: { maxZoom: 14 } });
-  geo.on('geolocate', (e) => { userPos = { lat: e.coords.latitude, lon: e.coords.longitude }; render(); });
+  geo.on('geolocate', (e) => setDevice({ lat: e.coords.latitude, lon: e.coords.longitude }, true));
   map.addControl(geo, 'top-right');
   map.on('load', () => {
+    mapLoadedOnce = true;
     markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
     map.on('idle', paintWhere); // place labels arrive with the tiles, after the first render
     load();
@@ -75,6 +79,7 @@ function scheduleLoad() {
 }
 
 async function load() {
+  if (postOpen) return; // the list stays as it was while a post page is open (back restores it)
   controller?.abort();
   controller = new AbortController();
   if (!map) return;
@@ -96,6 +101,7 @@ async function load() {
     return;
   }
   render();
+  if (pendingScroll != null) { $('list-panel').scrollTop = pendingScroll; pendingScroll = null; }
 }
 
 // Posts after the kind chips: the map and the list both draw exactly this set.
@@ -127,9 +133,8 @@ function render() {
     btn.dataset.id = p.id;
     btn.addEventListener('click', () => {
       sheet?.set('peek');
+      openPost(p.id); // saves list scroll and map view first
       map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
-      select(p.id);
-      openDetail(p.id);
     });
     list.append(el('li', {}, btn));
   }
@@ -138,14 +143,15 @@ function render() {
 }
 
 // "Vračar · pre 2 sata · 1,2 km": area from the nearest basemap place label (else the rounded point),
-// distance only after the user shared location this session. Recomputed from loaded tiles, stored nowhere.
+// distance only once a location is known (device this session, or a picked city). Recomputed from loaded tiles, stored nowhere.
 function paintWhere() {
   const index = map ? placeIndex(map, getLang()) : [];
   for (const w of $('list').querySelectorAll('.where')) {
     const pt = { lat: +w.dataset.lat, lon: +w.dataset.lon };
     const p = posts.find((x) => x.id === w.closest('button').dataset.id);
-    const parts = [nearestPlace(index, pt) || roundedPoint(pt), p ? relTime(p.last_seen_at, getLang()) : ''];
-    if (userPos) parts.push(fmtDistance(distanceKm(userPos, pt), getLang()));
+    const parts = [nearestPlace(index, pt), p ? relTime(p.last_seen_at, getLang()) : ''];
+    const from = origin();
+    if (from) parts.push(fmtDistance(distanceKm(from, pt), getLang()));
     w.textContent = parts.filter(Boolean).join(' · ');
   }
 }
@@ -155,7 +161,7 @@ function select(id, { fromMap = false } = {}) {
   paintSelected();
   if (fromMap) {
     $('list').querySelector(`button.item[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
-    openDetail(id);
+    openPost(id);
   }
 }
 function paintSelected() {
@@ -164,68 +170,49 @@ function paintSelected() {
 }
 
 const photoAlt = (p) => t('photo.alt', { kind: t('kind.' + p.kind), species: t('species.' + p.species), date: formatDate(p.last_seen_at) });
-const tri = (v) => t(v ?? 'unknown');
+// ---- Post page (story 031): #/p/{id} replaces the old modal ----
+let postPage = null;
+let postOpen = false;
+let listScroll = 0;
+let opener = null;
+let prevView = null;
+let routeSeq = 0; // bumped on every route change; async work from an older route must not show the page
+let mapLoadedOnce = false;
+let pendingScroll = null;
+const openPost = (id) => { if (!isPicking()) { opener = id; openPostRoute(id); } };
+document.addEventListener('openpost', (e) => openPost(e.detail)); // chip-match links from the manage view
 
-// Scroll-snap strip: touch swipe is native scrolling; prev/next buttons and arrow keys for the rest.
-function gallery(p) {
-  const list = p.photos ?? [];
-  const n = list.length;
-  const strip = el('div', { className: 'photos', tabIndex: 0 },
-    ...list.map((ph, i) => el('img', { src: ph.url, alt: `${photoAlt(p)} (${i + 1}/${n})`, loading: 'lazy' })));
-  if (!n) return strip;
-  strip.setAttribute('role', 'region');
-  strip.setAttribute('aria-label', t('gallery.label'));
-  const go = (d) => strip.scrollBy({ left: d * strip.clientWidth * 0.9, behavior: 'smooth' });
-  strip.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowRight') { e.preventDefault(); go(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
-  });
-  if (n < 2) return strip;
-  const nav = (cls, sym, key, d) => {
-    const b = el('button', { type: 'button', className: `gal-btn ${cls}`, textContent: sym });
-    b.setAttribute('aria-label', t(key));
-    b.addEventListener('click', () => go(d));
-    return b;
-  };
-  return el('div', { className: 'gallery' }, strip, nav('prev', '‹', 'gallery.prev', -1), nav('next', '›', 'gallery.next', 1));
-}
-
-document.addEventListener('openpost', (e) => openDetail(e.detail)); // chip-match links from the manage view
-async function openDetail(id) {
-  if (isPicking()) return;
-  const p = posts.find((x) => x.id === id) ?? (await getPost(id));
-  if (!p) return;
-  const dlg = $('detail');
-  const title = el('h2', { id: 'd-title' }, p.name || t('unnamed'), ' ', el('span', { className: `tag ${p.kind}` }, t('kind.' + p.kind)));
-  const photos = gallery(p);
-  const row = (k, v) => (v ? [el('dt', {}, t(k)), el('dd', {}, v)] : []);
-  const pt = p.last_seen_point;
-  const dl = el('dl', {},
-    ...row('species', t('species.' + p.species)),
-    ...row('last_seen', formatDate(p.last_seen_at)),
-    ...row('approx_location', `${pt.lat.toFixed(3)}, ${pt.lon.toFixed(3)}`),
-    ...row('sex', t('sex.' + (p.sex ?? 'unknown'))),
-    ...row('neutered', tri(p.neutered)),
-    ...row('goes_outside', tri(p.goes_outside)),
-    ...row('chipped', t('chipped.' + (p.chipped ?? 'unknown'))),
-    ...row('description', p.description),
-    ...(p.contact ? [el('dt', {}, t('contact')), el('dd', {}, contactBlock(p, 'd'))] : []));
-  const reason = el('textarea', { rows: 3, maxLength: 500, id: 'r-reason' });
-  const msg = el('p', { role: 'status' });
-  const form = el('form', { hidden: true }, el('label', { htmlFor: 'r-reason' }, t('report.reason')), reason,
-    el('div', { className: 'row' }, el('button', { type: 'submit' }, t('report.send'))), msg);
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!reason.value.trim()) return;
-    try { await reportPost(p.id, reason.value.trim()); msg.textContent = t('report.thanks'); }
-    catch { msg.textContent = t('report.error'); }
-  });
-  const reportBtn = el('button', { type: 'button' }, t('report'));
-  reportBtn.addEventListener('click', () => { form.hidden = false; reason.focus(); });
-  const close = el('button', { type: 'button' }, t('close'));
-  close.addEventListener('click', () => dlg.close());
-  const manage = manageButton(p.id, () => dlg.close());
-  dlg.replaceChildren(title, photos, dl, messageForm(p), el('div', { className: 'row' }, reportBtn, manage, close), form);
-  if (!dlg.open) dlg.showModal();
+async function onRoute(r) {
+  const mine = ++routeSeq;
+  if (!r) {
+    if (!postOpen) return;
+    postOpen = false;
+    postPage.hide();
+    document.body.classList.remove('post-open');
+    selectedId = null;
+    paintSelected();
+    $('list-panel').scrollTop = listScroll;
+    pendingScroll = listScroll;
+    if (map && prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
+    prevView = null;
+    document.querySelector(`button.item[data-id="${CSS.escape(opener ?? '')}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (!postOpen) {
+    listScroll = $('list-panel').scrollTop;
+    prevView = map ? { center: map.getCenter(), zoom: map.getZoom() } : null;
+  }
+  postOpen = true;
+  document.body.classList.add('post-open');
+  document.documentElement.style.setProperty('--chrome-h', `${document.querySelector('.chrome').offsetHeight}px`);
+  select(r.id);
+  // Only a deep link before the first map load waits (a later 'load' never fires, so waiting then would stall 3 s and reopen a closed page).
+  if (map && !mapLoadedOnce) await Promise.race([new Promise((ok) => map.once('load', ok)), new Promise((ok) => setTimeout(ok, 3000))]);
+  if (mine !== routeSeq || !postOpen) return;
+  const p = await postPage.open(r.id);
+  if (mine !== routeSeq || !postOpen) return;
+  // Deep link to a post outside the current view: bring the map to it.
+  if (p && map && !map.getBounds().contains([p.last_seen_point.lon, p.last_seen_point.lat])) map.jumpTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: 15 });
 }
 
 // "We helped them get found": photo + name only, opened from a button above the list. Not on the map.
@@ -297,6 +284,21 @@ function paintLocate() {
   b.setAttribute('aria-label', t('locate'));
 }
 
+// Search bar line: "<City> · 5 km oko vas", or "Izaberite grad" until a location is known. Tapping it opens the city picker.
+function paintArea() {
+  const c = currentCity();
+  const btn = $('area-btn');
+  btn.textContent = c ? t('area.line', { city: cityLabel(c), n: DEFAULT_RADIUS_KM }) : t('area.pick');
+  btn.setAttribute('aria-label', `${btn.textContent}. ${t('area.change')}`);
+}
+
+function onLocation({ quiet }) {
+  const o = origin();
+  if (o && !quiet && map) map.jumpTo({ center: [o.lon, o.lat], zoom: 12 });
+  paintArea();
+  render();
+}
+
 function applyBrand() {
   const name = BRAND.appName[getLang()] ?? BRAND.appName.en;
   document.title = name;
@@ -307,13 +309,18 @@ function init() {
   applyBrand();
   $('mock-badge').hidden = !MOCK;
   paintLangBtn();
+  // The tagline slot becomes the location button.
+  const area = $('area');
+  delete area.dataset.i18n;
+  area.replaceChildren(el('button', { type: 'button', id: 'area-btn', className: 'area-btn' }));
+  $('area-btn').setAttribute('aria-haspopup', 'dialog');
+  $('area-btn').addEventListener('click', openPicker);
+  paintArea();
   $('lang-btn').addEventListener('click', () => setLang(LANG_ORDER[(LANG_ORDER.indexOf(getLang()) + 1) % LANG_ORDER.length]));
   document.addEventListener('langchange', () => {
-    apply(); applyBrand(); paintLangBtn(); render(); paintLocate();
+    apply(); applyBrand(); paintLangBtn(); paintArea(); render(); paintLocate();
     labels?.update();
-    if ($('detail').open) $('detail').close();
   });
-  $('detail').addEventListener('close', () => { selectedId = null; paintSelected(); });
   for (const b of document.querySelectorAll('.chip')) {
     const key = b.dataset.chip;
     b.setAttribute('aria-pressed', String(chips[key]));
@@ -338,7 +345,12 @@ function init() {
     actions: document.querySelector('.actions'), chrome: document.querySelector('.chrome'),
     wide: matchMedia('(min-width:768px)'),
   });
-  initMap();
+  postPage = initPostPage({
+    getMap: () => map,
+    find: async (id) => posts.find((x) => x.id === id) ?? (await getPost(id)),
+    onClose: closeRoute,
+  });
+  initMap().then(() => { initLocation(onLocation); initRouter(onRoute); });
   initReunited();
   initPostForm({ getMap: () => map, onChanged: () => load() });
 }
