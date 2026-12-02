@@ -48,7 +48,7 @@ async function initMap() {
     style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec }),
     center: MAP.center, zoom: MAP.zoom, maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
-    locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate') },
+    locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate.unavailable') },
   });
   if (tilesUrl && styleSpec) labels = attachLabels(map, styleSpec, getLang);
   if (!tilesUrl) {
@@ -153,7 +153,7 @@ function select(id, { fromMap = false } = {}) {
   selectedId = id;
   paintSelected();
   if (fromMap) {
-    $('list').querySelector(`button.item[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    $('list').querySelector(`button.item[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
     openDetail(id);
   }
 }
@@ -286,6 +286,14 @@ function paintLangBtn() {
   $('lang-btn').setAttribute('aria-label', t('lang.current', { name }));
 }
 
+// MapLibre sets the locate button's text once at creation, so refresh it when the language changes.
+function paintLocate() {
+  const b = document.querySelector('.maplibregl-ctrl-geolocate');
+  if (!b) return;
+  b.title = t('locate');
+  b.setAttribute('aria-label', t('locate'));
+}
+
 function applyBrand() {
   const name = BRAND.appName[getLang()] ?? BRAND.appName.en;
   document.title = name;
@@ -298,7 +306,7 @@ function init() {
   paintLangBtn();
   $('lang-btn').addEventListener('click', () => setLang(LANG_ORDER[(LANG_ORDER.indexOf(getLang()) + 1) % LANG_ORDER.length]));
   document.addEventListener('langchange', () => {
-    apply(); applyBrand(); paintLangBtn(); render();
+    apply(); applyBrand(); paintLangBtn(); render(); paintLocate();
     labels?.update();
     if ($('detail').open) $('detail').close();
   });

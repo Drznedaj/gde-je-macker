@@ -96,14 +96,14 @@ export function initMarkers(map, { onOpen }) {
 
   map.addSource('posts', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 50, clusterMaxZoom: 14 });
   const notCluster = ['!', ['has', 'point_count']];
-  map.addLayer({ id: 'clusters', type: 'circle', source: 'posts', filter: ['has', 'point_count'], layout: { visibility: 'none' },
+  map.addLayer({ id: 'clusters', type: 'circle', source: 'posts', filter: ['has', 'point_count'],
     paint: { 'circle-color': PIN.cluster, 'circle-radius': ['step', ['get', 'point_count'], 16, 10, 20, 50, 24], 'circle-stroke-width': 2, 'circle-stroke-color': '#fff' } });
   map.addLayer({ id: 'cluster-count', type: 'symbol', source: 'posts', filter: ['has', 'point_count'],
-    layout: { visibility: 'none', 'text-field': ['concat', '+', ['get', 'point_count_abbreviated']], 'text-size': 13, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true },
+    layout: { 'text-field': ['concat', '+', ['get', 'point_count_abbreviated']], 'text-size': 13, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true },
     paint: { 'text-color': '#fff' } });
   // Lost = indigo disc; found = white disc with a thick blue ring (shape differs, not only colour).
   const isFound = ['==', ['get', 'kind'], 'found'];
-  map.addLayer({ id: 'pins', type: 'circle', source: 'posts', filter: notCluster, layout: { visibility: 'none' },
+  map.addLayer({ id: 'pins', type: 'circle', source: 'posts', filter: notCluster,
     paint: {
       'circle-color': ['case', isFound, '#fff', PIN.lost],
       'circle-radius': 9,
@@ -111,12 +111,17 @@ export function initMarkers(map, { onOpen }) {
       'circle-stroke-color': ['case', isFound, PIN.found, '#fff'],
     } });
 
+  // In HTML mode the layers stay "visible" but fully transparent: a source whose layers are all hidden is
+  // never loaded or tiled, so querySourceFeatures('posts') (used by sync) would return nothing.
+  const OPACITY = { clusters: ['circle-opacity', 'circle-stroke-opacity'], 'cluster-count': ['text-opacity'], pins: ['circle-opacity', 'circle-stroke-opacity'] };
+  const setLayerOpacity = (v) => { for (const [l, props] of Object.entries(OPACITY)) for (const pr of props) map.setPaintProperty(l, pr, v); };
+  setLayerOpacity(0);
   const expand = async (clusterId, center) => {
     const zoom = await map.getSource('posts').getClusterExpansionZoom(clusterId);
     map.easeTo({ center, zoom });
   };
-  map.on('click', 'pins', (e) => onOpen(e.features[0].properties.id, { fromMap: true }));
-  map.on('click', 'clusters', (e) => expand(e.features[0].properties.cluster_id, e.features[0].geometry.coordinates));
+  map.on('click', 'pins', (e) => mode === 'layers' && onOpen(e.features[0].properties.id, { fromMap: true }));
+  map.on('click', 'clusters', (e) => mode === 'layers' && expand(e.features[0].properties.cluster_id, e.features[0].geometry.coordinates));
   for (const l of ['pins', 'clusters']) {
     map.on('mouseenter', l, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; });
@@ -129,7 +134,10 @@ export function initMarkers(map, { onOpen }) {
     const want = new Map();
     for (const f of map.querySourceFeatures('posts')) {
       const pr = f.properties;
-      const key = pr.cluster ? `c${pr.cluster_id}:${pr.point_count}` : `p${pr.id}`;
+      // Pins are keyed by id plus what they show, so an edited post gets a fresh pin.
+      const p = pr.cluster ? null : byId.get(pr.id);
+      if (!pr.cluster && !p) continue;
+      const key = pr.cluster ? `c${pr.cluster_id}:${pr.point_count}` : `p${pr.id}:${p.kind}:${p.species}:${p.name ?? ''}:${p.photos?.[0]?.id ?? ''}`;
       if (!want.has(key)) want.set(key, f);
     }
     for (const [key, m] of live) if (!want.has(key)) { m.remove(); live.delete(key); }
@@ -167,8 +175,7 @@ export function initMarkers(map, { onOpen }) {
       byId.clear();
       for (const p of list) byId.set(p.id, p);
       mode = list.length <= HTML_MAX ? 'html' : 'layers';
-      const vis = mode === 'html' ? 'none' : 'visible';
-      for (const l of ['clusters', 'cluster-count', 'pins']) map.setLayoutProperty(l, 'visibility', vis);
+      setLayerOpacity(mode === 'html' ? 0 : 1);
       map.getSource('posts').setData({
         type: 'FeatureCollection',
         features: list.map((p) => ({
@@ -176,7 +183,7 @@ export function initMarkers(map, { onOpen }) {
           geometry: { type: 'Point', coordinates: [p.last_seen_point.lon, p.last_seen_point.lat] },
         })),
       });
-      if (mode === 'html') map.once('idle', sync); else clearHtml();
+      if (mode !== 'html') clearHtml(); // HTML mode: sync runs on the source's sourcedata event after setData
     },
     select(id) { selected = id; paintSelected(); },
     mode: () => mode,
@@ -205,8 +212,10 @@ export function distanceKm(a, b) {
 }
 
 export function fmtDistance(km, lang) {
-  if (km < 1) return `${Math.round(km * 100) * 10} ${t('unit.m')}`;
-  return `${km.toLocaleString(LOCALE[lang] ?? 'en-GB', { maximumFractionDigits: 1, minimumFractionDigits: km < 10 ? 1 : 0 })} ${t('unit.km')}`;
+  const m = Math.round(km * 100) * 10; // metres, to the nearest 10
+  if (m < 1000) return `${m} ${t('unit.m')}`;
+  const k = Math.round(km * 10) / 10;
+  return `${k.toLocaleString(LOCALE[lang] ?? 'en-GB', { maximumFractionDigits: 1, minimumFractionDigits: k < 10 ? 1 : 0 })} ${t('unit.km')}`;
 }
 
 // Nearest place label already loaded in the basemap tiles (no network, nothing stored).

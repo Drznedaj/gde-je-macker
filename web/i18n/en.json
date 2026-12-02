@@ -57,6 +57,7 @@
  "photo.alt": "{kind} {species}, last seen {date}",
  "no_photo": "No photo",
  "locate": "Show my location",
+ "locate.unavailable": "Location not available",
  "unit.km": "km",
  "unit.m": "m",
  "mock": "Demo data",

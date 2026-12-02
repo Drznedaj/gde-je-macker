@@ -57,6 +57,7 @@
  "photo.alt": "{kind}, {species}, viđen/a {date}",
  "no_photo": "Nema fotografije",
  "locate": "Prikaži moju lokaciju",
+ "locate.unavailable": "Lokacija nije dostupna",
  "unit.km": "km",
  "unit.m": "m",
  "mock": "Demo podaci",
