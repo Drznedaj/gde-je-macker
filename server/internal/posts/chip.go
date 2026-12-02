@@ -53,15 +53,20 @@ type chipMatch struct {
 	Kind string
 }
 
-// ChipMatches lists the active, approved posts of the opposite kind
-// that carry the same chip hash as post id. Empty when the post itself is not
-// active and approved, or has no chip: both sides of a match must be visible
-// (a pending post is not matched until moderation approves it). The result is only ever shown in manage views.
-func (s *Store) ChipMatches(ctx context.Context, id string) (selfKind string, out []chipMatch, err error) {
+// ChipMatches lists the publicly listed posts of the opposite kind that carry
+// the same chip hash as post id (the public listing filter on both sides). With
+// approvedOnly both posts must also be moderation-approved: the push uses that.
+// Empty when the post itself is not listed or has no chip. The result is only
+// ever shown in manage views.
+func (s *Store) ChipMatches(ctx context.Context, id string, approvedOnly bool) (selfKind string, out []chipMatch, err error) {
+	approved := ""
+	if approvedOnly {
+		approved = ` AND s.moderation = 'approved' AND o.moderation = 'approved'`
+	}
 	rows, err := s.pool.Query(ctx, `SELECT s.kind::text, o.id::text, o.kind::text
 		FROM posts s JOIN posts o ON o.chip_hmac = s.chip_hmac AND o.kind <> s.kind AND o.id <> s.id
-		WHERE s.id = $1 AND s.status = 'active' AND s.moderation = 'approved' AND s.chip_hmac IS NOT NULL
-			AND o.moderation = 'approved' AND o.`+strings.ReplaceAll(publicPredicate, " AND ", " AND o.")+`
+		WHERE s.id = $1 AND s.chip_hmac IS NOT NULL AND s.`+strings.ReplaceAll(publicPredicate, " AND ", " AND s.")+`
+			AND o.`+strings.ReplaceAll(publicPredicate, " AND ", " AND o.")+approved+`
 		ORDER BY o.created_at DESC, o.id DESC LIMIT 20`, id)
 	if err != nil {
 		return "", nil, err
@@ -99,7 +104,7 @@ func (h *Handler) notifyChipMatch(id string) {
 	spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 		defer cancel()
-		selfKind, ms, err := h.store.ChipMatches(ctx, id)
+		selfKind, ms, err := h.store.ChipMatches(ctx, id, true)
 		if err != nil || len(ms) == 0 {
 			return
 		}

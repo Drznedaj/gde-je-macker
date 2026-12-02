@@ -367,7 +367,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	default:
 		if owner {
 			// Possible chip matches are for the owner only (ADR 0006).
-			_, ms, err := h.store.ChipMatches(r.Context(), id)
+			_, ms, err := h.store.ChipMatches(r.Context(), id, false)
 			if err != nil {
 				h.internal(w, "chip match lookup failed", err)
 				return

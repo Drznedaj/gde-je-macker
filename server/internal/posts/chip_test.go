@@ -431,12 +431,18 @@ func TestChipMatchNeedsApprovalAndPushesOncePerPair(t *testing.T) {
 	lost, _ := e.create(chipPost("lost", chipA)) // pending
 	e.do("PUT", "/api/v1/posts/"+lost.ID+"/owner-push", lost.ManageToken, map[string]string{"transport": "fcm", "endpoint": "tok"})
 	found, _ := e.create(chipPost("found", chipA)) // pending
-	if len(fp.payloads) != 0 || len(e.manageGet(lost).ChipMatches) != 0 || len(e.manageGet(found).ChipMatches) != 0 {
-		t.Fatal("pending posts must not match or push")
+	// Pending posts are publicly listed, so the owner-only notice shows in both views, but no push yet.
+	if len(fp.payloads) != 0 || len(e.manageGet(lost).ChipMatches) != 1 || len(e.manageGet(found).ChipMatches) != 1 {
+		t.Fatal("pending pair: notice in both views, no push")
 	}
 	e.approve(found.ID)
+	e.h.notifyChipMatch(found.ID)
+	if len(fp.payloads) != 0 {
+		t.Fatal("the push needs both sides approved")
+	}
+	e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'held' WHERE id = $1`, lost.ID)
 	if len(e.manageGet(found).ChipMatches) != 0 {
-		t.Fatal("a match needs both sides approved")
+		t.Fatal("a held post is not publicly listed: no notice")
 	}
 	e.approve(lost.ID)
 	if len(e.manageGet(found).ChipMatches) != 1 || len(e.manageGet(lost).ChipMatches) != 1 {
