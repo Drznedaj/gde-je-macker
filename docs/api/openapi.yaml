@@ -236,8 +236,8 @@ paths:
     put:
       summary: Register the single push endpoint that is told about new messages (requires manage token)
       description: >
-        The push says "New message about your post" and carries no message text. An endpoint that
-        fails or has expired is deleted automatically. Deleted with the post.
+        The push carries a short Serbian title ("Nova poruka o vašem oglasu"), the post id and the notification type, and carries no message text. An endpoint that
+        the push service reports as gone (404 or 410) is deleted automatically; other failures keep it. Deleted with the post.
       security: [ { manageToken: [] } ]
       requestBody:
         required: true
@@ -345,6 +345,23 @@ paths:
                 reason: { type: string, maxLength: 500 }
       responses:
         "202": { description: Accepted }
+  /push/vapid-key:
+    get:
+      summary: Public VAPID key for Web Push subscriptions
+      description: >
+        Use `public_key` as `applicationServerKey` when calling `pushManager.subscribe`. 404 when the
+        server runs without VAPID keys (development and test only).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [public_key]
+                properties:
+                  public_key: { type: string, description: "base64url, 65-byte uncompressed P-256 point" }
+        "404": { description: Web push is not configured }
   /alerts/subscriptions:
     post:
       summary: Register or update a device with coarse geohash cells. The exact home point never leaves the device.

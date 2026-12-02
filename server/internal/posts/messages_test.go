@@ -152,7 +152,7 @@ func TestCheckMessage(t *testing.T) {
 
 func TestPushPayloadHasNoMessageText(t *testing.T) {
 	b := string(pushPayload("00000000-0000-4000-8000-000000000001"))
-	if !strings.Contains(b, "New message about your post") {
+	if !strings.Contains(b, "Nova poruka o vašem oglasu") {
 		t.Errorf("payload %s", b)
 	}
 }
@@ -489,17 +489,23 @@ func TestOwnerPush(t *testing.T) {
 	if len(fp.payloads) != 1 {
 		t.Fatalf("pushes: %d (held messages must not notify)", len(fp.payloads))
 	}
-	if strings.Contains(fp.payloads[0], secret) || !strings.Contains(fp.payloads[0], "New message about your post") {
+	if strings.Contains(fp.payloads[0], secret) || !strings.Contains(fp.payloads[0], "Nova poruka o vašem oglasu") {
 		t.Errorf("payload: %s", fp.payloads[0])
 	}
 
-	// A failing endpoint is deleted; the message is still stored.
-	fp.err = errors.New("410 gone")
+	// A transient failure keeps the endpoint.
+	fp.err = errors.New("push service answered 503")
+	e.msg(p.ID, "dva")
+	if n := count(e, "post_owner_push", p.ID); n != 1 {
+		t.Fatalf("endpoint deleted after a transient error")
+	}
+	// A gone endpoint is deleted; the message is still stored.
+	fp.err = ErrPushGone
 	e.msg(p.ID, "tri")
 	if n := count(e, "post_owner_push", p.ID); n != 0 {
 		t.Errorf("failed endpoint kept")
 	}
-	if len(e.messages(p)) != 2 {
+	if len(e.messages(p)) != 3 {
 		t.Error("message lost after push failure")
 	}
 
