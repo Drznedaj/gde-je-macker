@@ -4,7 +4,6 @@ import { t, getLang } from './i18n.js';
 import { distanceKm } from './markers.js';
 
 const KEY = 'gjm.city';
-export const RADIUS_KM = 5; // default radius shown in the search bar line
 
 let cities = [];
 let device = null; // { lat, lon } this session only

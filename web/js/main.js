@@ -1,4 +1,4 @@
-import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS } from './config.js';
+import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS, DEFAULT_RADIUS_KM } from './config.js';
 import { listPosts, getPost, reportPost, listReunited, MOCK } from './api.js';
 import { initPostForm, isPicking, manageButton } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
@@ -6,7 +6,7 @@ import { contactBlock, messageForm } from './messages.js';
 import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, placeIndex, nearestPlace, roundedPoint, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
-import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, RADIUS_KM } from './location.js';
+import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel } from './location.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -304,7 +304,7 @@ function paintLocate() {
 function paintArea() {
   const c = currentCity();
   const btn = $('area-btn');
-  btn.textContent = c ? t('area.line', { city: cityLabel(c), n: RADIUS_KM }) : t('area.pick');
+  btn.textContent = c ? t('area.line', { city: cityLabel(c), n: DEFAULT_RADIUS_KM }) : t('area.pick');
   btn.setAttribute('aria-label', `${btn.textContent}. ${t('area.change')}`);
 }
 
