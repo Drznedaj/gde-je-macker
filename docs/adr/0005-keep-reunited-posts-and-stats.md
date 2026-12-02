@@ -23,4 +23,4 @@ Success stories build trust and show the map works; stats help tune radius and a
 - A kept row sets `kind`, `species`, location and `last_seen_at` to NULL (a table CHECK allows this only for kept reunited posts). Its timestamps hold only the first day of the reunited month.
 
 ## Clarification (story 034)
-- Open abuse reports are not deleted at reunite (they hold only post id, reason, times); the gallery lists only approved kept posts without an open report, and `posts.SweepableOrModeratable` is the shared guard that keeps kept posts out of retention deletion and any future moderation worker's deletes.
+- Open abuse reports are not deleted at reunite (they hold only post id, reason, times); the gallery lists only approved kept posts without an open report, and `posts.SweepableOrModeratable` is the shared guard that keeps kept posts with moderation pending or approved out of retention deletion and any future moderation worker's deletes; held, rejected or removed kept posts stay sweepable.

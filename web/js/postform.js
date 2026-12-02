@@ -83,6 +83,9 @@ export function initPostForm(context) {
   $('token-dlg').addEventListener('close', () => { $('tk-link').value = ''; $('tk-msg').textContent = ''; });
   document.addEventListener('langchange', () => { clearErrors(); renderPin(); renderPhotos(); $('manage-dlg').close(); $('token-dlg').close(); });
   window.addEventListener('hashchange', handleHash);
+  $('manage-dlg').addEventListener('close', () => {
+    if (location.hash.startsWith('#manage=')) history.replaceState(null, '', location.pathname + location.search);
+  });
   handleHash();
 }
 
@@ -278,11 +281,13 @@ async function copyLink() {
 
 // ---- manage flows ----
 function handleHash() {
-  const m = /^#manage=([^.]+)\.(.+)$/.exec(location.hash);
+  const m = /^#manage=([^.]+)(?:\.(.+))?$/.exec(location.hash);
   if (!m) return;
   const id = decodeURIComponent(m[1]);
-  saveToken(id, decodeURIComponent(m[2]));
-  history.replaceState(null, '', location.pathname + location.search); // drop the token from the URL bar
+  if (m[2]) saveToken(id, decodeURIComponent(m[2]));
+  // Drop the token from the URL bar but keep the post id, so a reload reopens the manage view
+  // (token comes from localStorage; the fragment is never sent to the server).
+  history.replaceState(null, '', `${location.pathname}${location.search}#manage=${encodeURIComponent(id)}`);
   openManage(id);
 }
 

@@ -243,11 +243,13 @@ func galleryPredicate(alias string) string {
 
 // SweepableOrModeratable is the SQL condition (on the posts table, optionally
 // with an alias prefix such as "p.") that a retention sweep or any future
-// moderation worker must AND into its delete/hide selection. It excludes kept
-// reunited posts: they stay until their owner deletes them (ADR 0005). Only
-// a moderation verdict on a report may hide one, never deletion by age.
+// moderation worker must AND into its delete selection. It exempts only kept
+// reunited posts whose moderation is pending or approved: they stay until
+// their owner deletes them (ADR 0005). Held, rejected or removed kept posts
+// remain sweepable, so moderation can still get rid of them.
 func SweepableOrModeratable(alias string) string {
-	return `NOT (` + alias + `status = 'reunited' AND ` + alias + `keep_after_reunion)`
+	return `NOT (` + alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND ` +
+		alias + `moderation IN ('pending', 'approved'))`
 }
 
 func (h *Handler) reunite(w http.ResponseWriter, r *http.Request) {

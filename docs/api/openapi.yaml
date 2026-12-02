@@ -102,6 +102,9 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     get:
       summary: Get one post
+      description: With a valid X-Manage-Token header the owner view is returned (including a reunited post and `keep_after_reunion`). A missing or wrong token gives the public response.
+      parameters:
+        - { name: X-Manage-Token, in: header, required: false, schema: { type: string } }
       responses:
         "200":
           description: OK
