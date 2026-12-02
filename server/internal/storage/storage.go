@@ -38,6 +38,11 @@ type Store interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) error
 	// Get opens the object for streaming. The caller closes the reader.
 	Get(ctx context.Context, key string) (io.ReadCloser, Meta, error)
+	// Open is Get for serving: the reader seeks, so http.ServeContent can answer
+	// Range requests without reading the whole object. Disk returns the *os.File;
+	// S3 opens one ranged GET per read position, all under one deadline that ends
+	// at Close. The caller closes the reader.
+	Open(ctx context.Context, key string) (io.ReadSeekCloser, Meta, error)
 	// Delete removes the object. A missing key is not an error.
 	Delete(ctx context.Context, key string) error
 	// Exists reports whether the key is present.
