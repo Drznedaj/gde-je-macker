@@ -78,6 +78,7 @@ function scheduleLoad() {
 }
 
 async function load() {
+  if (postOpen) return; // the list stays as it was while a post page is open (back restores it)
   controller?.abort();
   controller = new AbortController();
   if (!map) return;
@@ -99,6 +100,7 @@ async function load() {
     return;
   }
   render();
+  if (pendingScroll != null) { $('list-panel').scrollTop = pendingScroll; pendingScroll = null; }
 }
 
 // Posts after the kind chips: the map and the list both draw exactly this set.
@@ -130,8 +132,8 @@ function render() {
     btn.dataset.id = p.id;
     btn.addEventListener('click', () => {
       sheet?.set('peek');
+      openPost(p.id); // saves list scroll and map view first
       map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
-      openPost(p.id);
     });
     list.append(el('li', {}, btn));
   }
@@ -172,6 +174,8 @@ let postPage = null;
 let postOpen = false;
 let listScroll = 0;
 let opener = null;
+let prevView = null;
+let pendingScroll = null;
 const openPost = (id) => { if (!isPicking()) { opener = id; openPostRoute(id); } };
 document.addEventListener('openpost', (e) => openPost(e.detail)); // chip-match links from the manage view
 
@@ -180,14 +184,23 @@ async function onRoute(r) {
     if (!postOpen) return;
     postOpen = false;
     postPage.hide();
+    document.body.classList.remove('post-open');
     selectedId = null;
     paintSelected();
     $('list-panel').scrollTop = listScroll;
+    pendingScroll = listScroll;
+    if (map && prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
+    prevView = null;
     document.querySelector(`button.item[data-id="${CSS.escape(opener ?? '')}"]`)?.focus({ preventScroll: true });
     return;
   }
-  if (!postOpen) listScroll = $('list-panel').scrollTop;
+  if (!postOpen) {
+    listScroll = $('list-panel').scrollTop;
+    prevView = map ? { center: map.getCenter(), zoom: map.getZoom() } : null;
+  }
   postOpen = true;
+  document.body.classList.add('post-open');
+  document.documentElement.style.setProperty('--chrome-h', `${document.querySelector('.chrome').offsetHeight}px`);
   select(r.id);
   if (map && !map.loaded()) await Promise.race([new Promise((ok) => map.once('load', ok)), new Promise((ok) => setTimeout(ok, 3000))]);
   const p = await postPage.open(r.id);

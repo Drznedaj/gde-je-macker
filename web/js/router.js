@@ -12,6 +12,8 @@ export function parseRoute(hash) {
   return hash === '' || hash === '#' ? null : undefined;
 }
 
+// history.state survives a reload, so mark our entries with a per-load id: after a reload "back" must not leave the site.
+const SESSION = Math.random().toString(36).slice(2);
 let handler = () => {};
 let last = '\0';
 
@@ -31,13 +33,13 @@ export function initRouter(onRoute) {
 
 /** Opens a post page as a new history entry (so the system back button returns to the list). */
 export function openPostRoute(id) {
-  history.pushState({ app: true }, '', postHref(id));
+  history.pushState({ app: SESSION }, '', postHref(id));
   fire();
 }
 
 /** Back to the list: one history step if we pushed the entry ourselves, else clear the fragment (deep link). */
 export function closeRoute() {
-  if (history.state?.app) { history.back(); return; }
+  if (history.state?.app === SESSION) { history.back(); return; }
   history.replaceState(null, '', location.pathname + location.search);
   fire();
 }

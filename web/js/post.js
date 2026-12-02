@@ -87,21 +87,24 @@ function miniMap(p, map) {
   if (p.kind === 'found') pin.append(el('span', { className: 'pin-check' }, icon('check')));
   const wrap = el('div', { className: 'pin-wrap' }, pin);
   let mini = null;
-  try {
-    if (!map || !globalThis.maplibregl) throw new Error('no map');
-    const st = map.getStyle(); // the list's own pin source/layers are left out
-    const style = { ...st, layers: st.layers.filter((l) => l.source !== 'posts'), sources: Object.fromEntries(Object.entries(st.sources).filter(([k]) => k !== 'posts')) };
-    mini = new maplibregl.Map({
-      container: box, style, center: [pt.lon, pt.lat], zoom: 14, interactive: false,
-      attributionControl: { compact: true, customAttribution: MAP.attribution },
-    });
-    new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat([pt.lon, pt.lat]).addTo(mini);
-  } catch {
-    mini = null;
-    box.classList.add('plain');
-    box.replaceChildren(wrap);
-  }
-  return { box, destroy: () => { try { mini?.remove(); } catch { /* already gone */ } } };
+  // start() must run after the box is in the page: a map created in a detached box has size 0 and centres the pin wrongly.
+  const start = () => {
+    try {
+      if (!map || !globalThis.maplibregl) throw new Error('no map');
+      const st = map.getStyle(); // the list's own pin source/layers are left out
+      const style = { ...st, layers: st.layers.filter((l) => l.source !== 'posts'), sources: Object.fromEntries(Object.entries(st.sources).filter(([k]) => k !== 'posts')) };
+      mini = new maplibregl.Map({
+        container: box, style, center: [pt.lon, pt.lat], zoom: 14, interactive: false,
+        attributionControl: { compact: true, customAttribution: MAP.attribution },
+      });
+      new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat([pt.lon, pt.lat]).addTo(mini);
+    } catch {
+      mini = null;
+      box.classList.add('plain');
+      box.replaceChildren(wrap);
+    }
+  };
+  return { box, start, destroy: () => { try { mini?.remove(); } catch { /* already gone */ } } };
 }
 
 function shareMenu(p, url) {
@@ -228,6 +231,8 @@ export function initPostPage(ctx) {
     page.append(el('div', { className: 'pp-scroll' }, top, hero(p),
       el('div', { className: 'pp-body' }, head, card, dl, desc, msg, more, form)), bar);
     page.hidden = false;
+    page.setAttribute('aria-label', t('post.page'));
+    mini.start();
     return heading;
   }
 

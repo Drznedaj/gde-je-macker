@@ -205,4 +205,5 @@ body:has(#pick-bar:not([hidden])) :is(.chrome,#sheet,.actions){display:none}
 .share-item:hover{background:var(--surface-2)}
 .share-status{margin:0;font-size:var(--fs-secondary);color:var(--text-2)}
 .share-status:empty{display:none}
-@media (min-width:768px){.post-page{right:auto;width:400px;border-right:1px solid var(--border)}}
+/* Desktop: the page sits under the search bar (language button stays reachable); chips are hidden while it is open. */
+@media (min-width:768px){.post-page{top:var(--chrome-h,0);right:auto;width:400px;border-right:1px solid var(--border)}body.post-open .chips{display:none}}
