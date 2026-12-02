@@ -211,6 +211,11 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 func (s *S3) Stat(ctx context.Context, key string) (Meta, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.otherTO)
 	defer cancel()
+	return s.stat(ctx, key)
+}
+
+// stat is Stat under the caller's deadline.
+func (s *S3) stat(ctx context.Context, key string) (Meta, error) {
 	req, err := s.newRequest(ctx, http.MethodHead, key, nil, nil)
 	if err != nil {
 		return Meta{}, ErrNotFound

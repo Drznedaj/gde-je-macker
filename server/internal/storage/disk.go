@@ -71,6 +71,15 @@ func (d *Disk) Get(ctx context.Context, key string) (io.ReadCloser, Meta, error)
 	return f, Meta{Size: fi.Size(), ContentType: "image/webp", ModTime: fi.ModTime()}, nil
 }
 
+// Open returns the file itself, which seeks.
+func (d *Disk) Open(ctx context.Context, key string) (io.ReadSeekCloser, Meta, error) {
+	f, meta, err := d.Get(ctx, key)
+	if err != nil {
+		return nil, Meta{}, err
+	}
+	return f.(*os.File), meta, nil
+}
+
 func (d *Disk) Delete(ctx context.Context, key string) error {
 	p, err := d.path(key)
 	if err != nil {

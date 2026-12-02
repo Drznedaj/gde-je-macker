@@ -59,6 +59,16 @@ stay visible for as long as the lifetime. Five minutes bounds that, and after it
 or a `200` for one). The server checks that the post is public on every request. `Range` requests are
 supported for both drivers (`206`, `416`, `Accept-Ranges: bytes`).
 
+## Streaming and the concurrency cap
+
+The media route never loads a photo into memory. `Store.Open` returns a seekable reader and
+`http.ServeContent` streams it (`206`, `416`, `304` and `HEAD` work the same for both drivers). Disk serves the
+`os.File`; S3 does one `HEAD` for the size and then a `GET` with a `Range` header from the requested offset, so a
+range request does not download the whole object. The `S3_TIMEOUT` deadline (default 10 s) covers the `HEAD` and
+every `GET` until the response ends, and the response has a 30 s write deadline, so a slow client cannot hold a
+connection or a slot for long. At most `MEDIA_MAX_CONCURRENT` (default 32, range 1 to 1024) media responses run at
+once; a request waits up to 2 s for a slot and then gets `503` with `Retry-After: 1`.
+
 ## Bucket setup (ops, once)
 
 Create the bucket as **private** in the Hetzner console, and create an S3 credential. Hetzner credentials are

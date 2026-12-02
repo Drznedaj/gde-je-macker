@@ -314,7 +314,9 @@ func TestOutcomeExactlyOnceAndSweep(t *testing.T) {
 	e.pool.Exec(ctx, `UPDATE posts SET expires_at = now() - interval '20 days', created_at = now() - interval '40 days' WHERE id = $1`, reunited.ID)
 	kept, kIDs := e.fullPost(1, "K")
 	e.reunite(kept, map[string]any{"keep": true})
-	e.pool.Exec(ctx, `UPDATE posts SET expires_at = now() - interval '200 days' WHERE id = $1`, kept.ID)
+	if _, err := e.pool.Exec(ctx, `UPDATE posts SET created_at = now() - interval '400 days', expires_at = now() - interval '200 days' WHERE id = $1`, kept.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	before := e.outcomes()
 	var beforeRows int
@@ -515,7 +517,11 @@ func TestOwnerGetKeepAfterReunion(t *testing.T) {
 	if code, ok, v := has(k.ManageToken); code != 200 || !ok || !v {
 		t.Errorf("valid token: code %d present %v value %v", code, ok, v)
 	}
-	if code, ok, _ := has("A" + k.ManageToken[1:]); code != 404 || ok {
+	first := "A"
+	if k.ManageToken[0] == 'A' {
+		first = "B"
+	}
+	if code, ok, _ := has(first + k.ManageToken[1:]); code != 404 || ok {
 		t.Errorf("wrong token: code %d present %v", code, ok)
 	}
 	if code, ok, _ := has(""); code != 404 || ok {
