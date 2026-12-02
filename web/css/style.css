@@ -141,3 +141,19 @@ body:has(#pick-bar:not([hidden])) :is(.chrome,#sheet,.actions){display:none}
   .maplibregl-ctrl-top-right{margin-top:0}
 }
 @media (max-width:400px){.searchbar{padding-left:12px}.actions{padding:10px 8px}.actions button{font-size:var(--fs-secondary)}}
+
+/* ---- Home location (story 036) ---- */
+.area-btn{display:block;max-width:100%;margin:0;padding:2px 0;border:0;background:none;box-shadow:none;font:inherit;color:inherit;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;min-height:0}
+.area-btn:hover{text-decoration:underline}
+.city-dlg{display:none}
+.city-dlg[open]{display:flex;flex-direction:column;gap:8px}
+.city-dlg input{width:100%;min-height:var(--tap)}
+.city-use{min-height:var(--tap)}
+.city-status{margin:0;font-size:var(--fs-meta);color:var(--text-2)}
+.city-err:empty{display:none}
+.city-list{list-style:none;margin:0;padding:0;overflow-y:auto;max-height:50vh;border:1px solid var(--border);border-radius:var(--radius-control)}
+.city-list li+li{border-top:1px solid var(--border)}
+.city-row{display:block;width:100%;min-height:var(--tap);padding:0 12px;text-align:left;border:0;border-radius:0;background:none;box-shadow:none;color:var(--text);font-size:var(--fs-body)}
+.city-row:hover,.city-row[aria-current=true]{background:var(--surface-2,var(--border))}
+/* Chips fit at 360 px: "7 dana" must not be cut off */
+@media (max-width:400px){.chips{gap:4px}.chip{padding:0 8px}}

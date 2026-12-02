@@ -1,4 +1,4 @@
-import { BRAND, MAP, DEBOUNCE_MS } from './config.js';
+import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS, DEFAULT_RADIUS_KM } from './config.js';
 import { listPosts, getPost, reportPost, listReunited, MOCK } from './api.js';
 import { initPostForm, isPicking, manageButton } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
@@ -6,6 +6,7 @@ import { contactBlock, messageForm } from './messages.js';
 import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, placeIndex, nearestPlace, roundedPoint, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
+import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel } from './location.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -20,7 +21,6 @@ let labels = null;
 let posts = [];
 let markers = null;
 let selectedId = null;
-let userPos = null; // in memory only, set when the user taps the locate button this session; never stored
 let timer;
 let controller;
 
@@ -46,7 +46,9 @@ async function initMap() {
   map = new maplibregl.Map({
     container: 'map',
     style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec }),
-    center: MAP.center, zoom: MAP.zoom, maxBounds: MAP.maxBounds,
+    // All of Serbia until a location is known (story 036).
+    bounds: [[SERBIA_BOX.west, SERBIA_BOX.south], [SERBIA_BOX.east, SERBIA_BOX.north]], fitBoundsOptions: { padding: 8 },
+    maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
     locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate.unavailable') },
   });
@@ -59,7 +61,7 @@ async function initMap() {
   }
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   const geo = new maplibregl.GeolocateControl({ fitBoundsOptions: { maxZoom: 14 } });
-  geo.on('geolocate', (e) => { userPos = { lat: e.coords.latitude, lon: e.coords.longitude }; render(); });
+  geo.on('geolocate', (e) => setDevice({ lat: e.coords.latitude, lon: e.coords.longitude }, true));
   map.addControl(geo, 'top-right');
   map.on('load', () => {
     markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
@@ -138,14 +140,15 @@ function render() {
 }
 
 // "Vračar · pre 2 sata · 1,2 km": area from the nearest basemap place label (else the rounded point),
-// distance only after the user shared location this session. Recomputed from loaded tiles, stored nowhere.
+// distance only once a location is known (device this session, or a picked city). Recomputed from loaded tiles, stored nowhere.
 function paintWhere() {
   const index = map ? placeIndex(map, getLang()) : [];
   for (const w of $('list').querySelectorAll('.where')) {
     const pt = { lat: +w.dataset.lat, lon: +w.dataset.lon };
     const p = posts.find((x) => x.id === w.closest('button').dataset.id);
     const parts = [nearestPlace(index, pt) || roundedPoint(pt), p ? relTime(p.last_seen_at, getLang()) : ''];
-    if (userPos) parts.push(fmtDistance(distanceKm(userPos, pt), getLang()));
+    const from = origin();
+    if (from) parts.push(fmtDistance(distanceKm(from, pt), getLang()));
     w.textContent = parts.filter(Boolean).join(' · ');
   }
 }
@@ -297,6 +300,21 @@ function paintLocate() {
   b.setAttribute('aria-label', t('locate'));
 }
 
+// Search bar line: "<City> · 5 km oko vas", or "Izaberite grad" until a location is known. Tapping it opens the city picker.
+function paintArea() {
+  const c = currentCity();
+  const btn = $('area-btn');
+  btn.textContent = c ? t('area.line', { city: cityLabel(c), n: DEFAULT_RADIUS_KM }) : t('area.pick');
+  btn.setAttribute('aria-label', `${btn.textContent}. ${t('area.change')}`);
+}
+
+function onLocation({ quiet }) {
+  const o = origin();
+  if (o && !quiet && map) map.jumpTo({ center: [o.lon, o.lat], zoom: 12 });
+  paintArea();
+  render();
+}
+
 function applyBrand() {
   const name = BRAND.appName[getLang()] ?? BRAND.appName.en;
   document.title = name;
@@ -307,9 +325,16 @@ function init() {
   applyBrand();
   $('mock-badge').hidden = !MOCK;
   paintLangBtn();
+  // The tagline slot becomes the location button.
+  const area = $('area');
+  delete area.dataset.i18n;
+  area.replaceChildren(el('button', { type: 'button', id: 'area-btn', className: 'area-btn' }));
+  $('area-btn').setAttribute('aria-haspopup', 'dialog');
+  $('area-btn').addEventListener('click', openPicker);
+  paintArea();
   $('lang-btn').addEventListener('click', () => setLang(LANG_ORDER[(LANG_ORDER.indexOf(getLang()) + 1) % LANG_ORDER.length]));
   document.addEventListener('langchange', () => {
-    apply(); applyBrand(); paintLangBtn(); render(); paintLocate();
+    apply(); applyBrand(); paintLangBtn(); paintArea(); render(); paintLocate();
     labels?.update();
     if ($('detail').open) $('detail').close();
   });
@@ -338,7 +363,7 @@ function init() {
     actions: document.querySelector('.actions'), chrome: document.querySelector('.chrome'),
     wide: matchMedia('(min-width:768px)'),
   });
-  initMap();
+  initMap().then(() => initLocation(onLocation));
   initReunited();
   initPostForm({ getMap: () => map, onChanged: () => load() });
 }
