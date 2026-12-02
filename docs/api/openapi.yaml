@@ -96,7 +96,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PostCreated" }
         "422": { description: Validation error (for example point outside Serbia) }
-        "429": { description: Rate limited }
+        "429": { description: "Rate limited, or more than 5 chip numbers set by this sender today" }
   /posts/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -127,6 +127,7 @@ paths:
         "200": { description: OK }
         "401": { description: Missing or wrong token }
         "422": { description: "Validation error, for example a chip number that is not 15 digits or a chip number on a post that is not chipped = yes" }
+        "429": { description: "More than 5 chip numbers set by this sender today, or more than 3 on this post" }
     delete:
       summary: Delete a post (requires manage token)
       security: [ { manageToken: [] } ]

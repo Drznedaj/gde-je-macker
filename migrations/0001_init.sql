@@ -106,6 +106,15 @@ CREATE TABLE push_subscriptions (
   last_seen  timestamptz NOT NULL DEFAULT now(),
   CHECK (transport <> 'webpush' OR (p256dh IS NOT NULL AND auth IS NOT NULL))
 );
+
+-- Remembers which lost/found chip pairs the lost owner was already pushed about, so a
+-- repeated edit does not push again (ADR 0006). Post ids only; gone with either post.
+CREATE TABLE chip_match_notified (
+  lost_id  uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  found_id uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  PRIMARY KEY (lost_id, found_id)
+);
+CREATE INDEX chip_match_notified_found_idx ON chip_match_notified (found_id);
 CREATE INDEX push_cells_gin ON push_subscriptions USING gin (cells);
 
 -- Calibration data: distance and class only, never the point and no link to a post.
@@ -176,5 +185,5 @@ CREATE TABLE post_owner_push (
 );
 
 -- +goose Down
-DROP TABLE IF EXISTS post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
+DROP TABLE IF EXISTS chip_match_notified, post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
 DROP TYPE IF EXISTS outcome_kind, density_class, alert_stage, moderation_stage, moderation_state, post_status, tri_state, pet_sex, species, post_kind;

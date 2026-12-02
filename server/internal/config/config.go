@@ -28,8 +28,8 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 
 	// ChipHMACKey keys the microchip number hash (CHIP_HMAC_KEY, at least 32
-	// bytes). Required in production; development and test get a fixed,
-	// public dev key. Never log it.
+	// bytes). Required unless ENV is explicitly development or test, which get a
+	// fixed public dev key (an unset ENV does not). Never log it.
 	ChipHMACKey []byte
 
 	ReadHeaderTimeout time.Duration
@@ -109,15 +109,21 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			c.TrustedProxies = append(c.TrustedProxies, pfx)
 		}
 	}
+	// Fail closed: only an explicit ENV=development or ENV=test may use the
+	// public dev key. An unset ENV (assumed development above) must not.
+	explicitDev := !envUnset && (env == "development" || env == "test")
 	if k := get("CHIP_HMAC_KEY", ""); k != "" {
 		if len(k) < MinChipKeyBytes {
 			return Config{}, fmt.Errorf("CHIP_HMAC_KEY must be at least %d bytes", MinChipKeyBytes)
 		}
+		if k == devChipKey && !explicitDev {
+			return Config{}, errors.New("CHIP_HMAC_KEY is the public dev key; set a real secret outside ENV=development or test")
+		}
 		c.ChipHMACKey = []byte(k)
-	} else if env == "production" {
-		return Config{}, errors.New("CHIP_HMAC_KEY is required when ENV=production")
-	} else {
+	} else if explicitDev {
 		c.ChipHMACKey = []byte(devChipKey)
+	} else {
+		return Config{}, errors.New("CHIP_HMAC_KEY is required unless ENV=development or test is set explicitly")
 	}
 	if p, err := strconv.Atoi(c.Port); err != nil || p < 1 || p > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT %q", c.Port)

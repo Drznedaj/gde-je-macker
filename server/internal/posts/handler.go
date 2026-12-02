@@ -50,6 +50,7 @@ type Handler struct {
 
 	limits      *msgLimits
 	chipLimits  *msgLimits // chip claim attempts per post and sender per day
+	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
 	photoSem    chan struct{}
 	photoWait   time.Duration
@@ -61,7 +62,7 @@ type Handler struct {
 // New creates a Handler that keeps photos in the given storage driver.
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
-		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(),
+		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
 }
@@ -309,6 +310,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, errs)
 		return
 	}
+	if v.chipDigits != "" && !h.chipSets.allow(r, h.trusted, "", h.now()) {
+		w.Header().Set("Retry-After", "86400")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	p, token, err := h.store.Create(r.Context(), v)
 	var ve validationError
 	switch {
@@ -483,6 +489,11 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(errs) > 0 {
 		writeValidation(w, errs)
+		return
+	}
+	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" && !h.chipSets.allow(r, h.trusted, id, h.now()) {
+		w.Header().Set("Retry-After", "86400")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	p, err := h.store.Update(r.Context(), id, in, contact, photoIDs)

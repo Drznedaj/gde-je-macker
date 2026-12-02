@@ -28,6 +28,24 @@ func chipPost(kind, chipNumber string) map[string]any {
 	return p
 }
 
+// createApproved creates a post and approves it, so it takes part in chip matching.
+func (e *env) createApproved(body map[string]any) (PostWithToken, int) {
+	e.t.Helper()
+	p, code := e.create(body)
+	if code == http.StatusCreated {
+		e.approve(p.ID)
+		e.h.notifyChipMatch(p.ID) // what a moderation-approve step will do
+	}
+	return p, code
+}
+
+func (e *env) approve(id string) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'approved' WHERE id = $1`, id); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *env) chipMsg(postID, chip string) (int, string) {
 	e.t.Helper()
 	c, b := e.do("POST", "/api/v1/posts/"+postID+"/messages", "", map[string]string{"body": "Mislim da je moj", "chip_number": chip})
@@ -70,7 +88,7 @@ func TestChipValidationAndHashOnly(t *testing.T) {
 		}
 	}
 
-	p, code := e.create(chipPost("found", "941 0000 1234 5678"))
+	p, code := e.createApproved(chipPost("found", "941 0000 1234 5678"))
 	if code != 201 {
 		t.Fatalf("create with spaced chip: %d", code)
 	}
@@ -102,6 +120,7 @@ func TestChipValidationAndHashOnly(t *testing.T) {
 func TestChipMatchBothDirections(t *testing.T) {
 	e := newEnv(t)
 	e.h.spawn = func(f func()) { f() }
+	e.h.chipSets = nil // this test sets more chips than the daily cap allows
 	fp := &fakePusher{}
 	e.h.SetPusher(fp)
 	reg := func(p PostWithToken) {
@@ -109,13 +128,13 @@ func TestChipMatchBothDirections(t *testing.T) {
 	}
 
 	// Lost first, found second: the lost owner is pushed.
-	lost, _ := e.create(chipPost("lost", chipA))
+	lost, _ := e.createApproved(chipPost("lost", chipA))
 	reg(lost)
-	other, _ := e.create(chipPost("found", chipB))
+	other, _ := e.createApproved(chipPost("found", chipB))
 	if len(e.manageGet(lost).ChipMatches) != 0 || len(e.manageGet(other).ChipMatches) != 0 {
 		t.Fatal("different chips must not match")
 	}
-	found, _ := e.create(chipPost("found", chipA))
+	found, _ := e.createApproved(chipPost("found", chipA))
 	if len(fp.payloads) != 1 || !strings.Contains(fp.payloads[0], `"chip_match"`) || !strings.Contains(fp.payloads[0], lost.ID) {
 		t.Fatalf("pushes: %v", fp.payloads)
 	}
@@ -139,8 +158,8 @@ func TestChipMatchBothDirections(t *testing.T) {
 
 	// Found first, lost second (set via PATCH): both directions.
 	fp.payloads = nil
-	found2, _ := e.create(chipPost("found", ""))
-	lost2, _ := e.create(chipPost("lost", ""))
+	found2, _ := e.createApproved(chipPost("found", ""))
+	lost2, _ := e.createApproved(chipPost("lost", ""))
 	reg(lost2)
 	if len(e.manageGet(lost2).ChipMatches) != 0 {
 		t.Fatal("no chip, no match")
@@ -162,7 +181,7 @@ func TestChipMatchBothDirections(t *testing.T) {
 	}
 
 	// Same kind never matches; a reunited post drops out and loses its hash.
-	dup, _ := e.create(chipPost("lost", chipA))
+	dup, _ := e.createApproved(chipPost("lost", chipA))
 	if m := e.manageGet(dup).ChipMatches; len(m) != 1 || m[0] != found.ID {
 		t.Errorf("a second lost post matches only the found one: %v", m)
 	}
@@ -181,7 +200,7 @@ func TestChipMatchBothDirections(t *testing.T) {
 
 func TestChipPatchRules(t *testing.T) {
 	e := newEnv(t)
-	p, _ := e.create(chipPost("found", chipA))
+	p, _ := e.createApproved(chipPost("found", chipA))
 	path := "/api/v1/posts/" + p.ID
 	if c, _ := e.do("PATCH", path, p.ManageToken, map[string]any{"chip_number": "123"}); c != 422 {
 		t.Errorf("bad chip: %d", c)
@@ -209,8 +228,8 @@ func TestChipPatchRules(t *testing.T) {
 
 func TestChipClaimCheck(t *testing.T) {
 	e := newEnv(t)
-	found, _ := e.create(chipPost("found", chipA))
-	lost, _ := e.create(chipPost("lost", chipA))
+	found, _ := e.createApproved(chipPost("found", chipA))
+	lost, _ := e.createApproved(chipPost("lost", chipA))
 
 	if c, _ := e.chipMsg(found.ID, "123"); c != 422 {
 		t.Errorf("malformed claim: %d", c)
@@ -271,8 +290,8 @@ func TestChipClaimCheck(t *testing.T) {
 
 func TestChipHashNeverInAnyResponse(t *testing.T) {
 	e := newEnv(t)
-	found, _ := e.create(chipPost("found", chipA))
-	lost, _ := e.create(chipPost("lost", chipA))
+	found, _ := e.createApproved(chipPost("found", chipA))
+	lost, _ := e.createApproved(chipPost("lost", chipA))
 	e.chipMsg(found.ID, chipA)
 
 	h := chipHash([]byte(testChipKey), chipA)
@@ -360,5 +379,82 @@ func TestChipKeyMissing(t *testing.T) {
 	c, _ := e.do("POST", "/api/v1/posts", "", chipPost("found", chipA))
 	if c != 500 {
 		t.Errorf("no key must fail closed, got %d", c)
+	}
+}
+
+func TestChipSetLimits(t *testing.T) {
+	// Per sender: 5 chip numbers per day across creates and edits.
+	e := newEnv(t)
+	for i := 0; i < chipAttemptsPerDay; i++ {
+		if _, c := e.create(chipPost("found", "94100000000000"+string(rune('0'+i)))); c != 201 {
+			t.Fatalf("create %d: %d", i, c)
+		}
+	}
+	if c, _ := e.do("POST", "/api/v1/posts", "", chipPost("found", chipA)); c != 429 {
+		t.Errorf("6th create with a chip: %d, want 429", c)
+	}
+	if c, _ := e.do("POST", "/api/v1/posts", "", validPost()); c != 201 {
+		t.Errorf("a create without a chip is not limited: %d", c)
+	}
+	p, _ := e.create(validPost())
+	e.do("PATCH", "/api/v1/posts/"+p.ID, p.ManageToken, map[string]any{"chipped": "yes"})
+	if c, _ := e.do("PATCH", "/api/v1/posts/"+p.ID, p.ManageToken, map[string]any{"chip_number": chipA}); c != 429 {
+		t.Errorf("edit over the sender cap: %d, want 429", c)
+	}
+
+	// Per post: 3 sets per day; empty numbers and other edits are free.
+	e2 := newEnv(t)
+	q, _ := e2.create(validPost())
+	path := "/api/v1/posts/" + q.ID
+	e2.do("PATCH", path, q.ManageToken, map[string]any{"chipped": "yes"})
+	for i := 0; i < chipSetsPerPostDay; i++ {
+		if c, _ := e2.do("PATCH", path, q.ManageToken, map[string]any{"chip_number": "94100000000000" + string(rune('0'+i))}); c != 200 {
+			t.Fatalf("set %d: %d", i, c)
+		}
+	}
+	if c, _ := e2.do("PATCH", path, q.ManageToken, map[string]any{"chip_number": chipB}); c != 429 {
+		t.Errorf("4th set on one post: %d, want 429", c)
+	}
+	if c, _ := e2.do("PATCH", path, q.ManageToken, map[string]any{"chip_number": ""}); c != 200 {
+		t.Errorf("removing the number is not limited: %d", c)
+	}
+	if c, _ := e2.do("PATCH", path, q.ManageToken, map[string]any{"description": "nova"}); c != 200 {
+		t.Errorf("other edits are not limited: %d", c)
+	}
+}
+
+func TestChipMatchNeedsApprovalAndPushesOncePerPair(t *testing.T) {
+	e := newEnv(t)
+	e.h.spawn = func(f func()) { f() }
+	fp := &fakePusher{}
+	e.h.SetPusher(fp)
+	lost, _ := e.create(chipPost("lost", chipA)) // pending
+	e.do("PUT", "/api/v1/posts/"+lost.ID+"/owner-push", lost.ManageToken, map[string]string{"transport": "fcm", "endpoint": "tok"})
+	found, _ := e.create(chipPost("found", chipA)) // pending
+	if len(fp.payloads) != 0 || len(e.manageGet(lost).ChipMatches) != 0 || len(e.manageGet(found).ChipMatches) != 0 {
+		t.Fatal("pending posts must not match or push")
+	}
+	e.approve(found.ID)
+	if len(e.manageGet(found).ChipMatches) != 0 {
+		t.Fatal("a match needs both sides approved")
+	}
+	e.approve(lost.ID)
+	if len(e.manageGet(found).ChipMatches) != 1 || len(e.manageGet(lost).ChipMatches) != 1 {
+		t.Fatal("both approved: expected a match")
+	}
+	// The same number set again (and again) pushes once for the pair.
+	for i := 0; i < 2; i++ {
+		if c, _ := e.do("PATCH", "/api/v1/posts/"+found.ID, found.ManageToken, map[string]any{"chip_number": chipA}); c != 200 {
+			t.Fatalf("patch: %d", c)
+		}
+	}
+	if len(fp.payloads) != 1 {
+		t.Fatalf("pushes: %d, want 1", len(fp.payloads))
+	}
+	// A different found post is a new pair.
+	f2, _ := e.createApproved(chipPost("found", chipA))
+	_ = f2
+	if len(fp.payloads) != 2 {
+		t.Errorf("new pair should push: %d", len(fp.payloads))
 	}
 }

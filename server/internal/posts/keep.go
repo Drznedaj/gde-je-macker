@@ -96,6 +96,7 @@ func (s *Store) Reunite(ctx context.Context, id string, in reuniteInput) (reunit
 		for _, q := range []string{
 			`DELETE FROM post_messages WHERE post_id = $1`,
 			`DELETE FROM post_owner_push WHERE post_id = $1`,
+			`DELETE FROM chip_match_notified WHERE lost_id = $1 OR found_id = $1`,
 			// Open abuse reports survive: moderation still has to decide on them.
 			// The reports table holds only post id, reason and times; no message
 			// text or contact is stored there, so there is nothing to clear.

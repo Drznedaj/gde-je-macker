@@ -6,8 +6,18 @@ import (
 	"time"
 )
 
-func env(m map[string]string) func(string) (string, bool) {
+func rawEnv(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
+}
+
+// env adds a valid CHIP_HMAC_KEY unless the test sets one, so tests about other
+// settings do not depend on the chip key rules (see TestChipKey for those).
+func env(m map[string]string) func(string) (string, bool) {
+	out := map[string]string{"CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes)}
+	for k, v := range m {
+		out[k] = v
+	}
+	return rawEnv(out)
 }
 
 func TestDefaults(t *testing.T) {
@@ -108,23 +118,41 @@ func TestTimeouts(t *testing.T) {
 }
 
 func TestChipKey(t *testing.T) {
-	c, err := Load(env(nil))
-	if err != nil || len(c.ChipHMACKey) < MinChipKeyBytes {
-		t.Fatalf("dev must get a dev key of >= 32 bytes: %v", err)
+	key := strings.Repeat("k", MinChipKeyBytes)
+	// Explicit development and test get the fixed dev key.
+	for _, e := range []string{"development", "test"} {
+		c, err := Load(rawEnv(map[string]string{"ENV": e}))
+		if err != nil || string(c.ChipHMACKey) != devChipKey || len(c.ChipHMACKey) < MinChipKeyBytes {
+			t.Fatalf("ENV=%s must get the dev key: %v", e, err)
+		}
+	}
+	// Fail closed: an unset ENV (assumed development) does not.
+	if _, err := Load(rawEnv(nil)); err == nil {
+		t.Fatal("unset ENV without CHIP_HMAC_KEY must fail")
+	}
+	if _, err := Load(rawEnv(map[string]string{"CHIP_HMAC_KEY": devChipKey})); err == nil {
+		t.Fatal("unset ENV must refuse the dev key")
+	}
+	if c, err := Load(rawEnv(map[string]string{"CHIP_HMAC_KEY": key})); err != nil || string(c.ChipHMACKey) != key {
+		t.Fatalf("unset ENV with a real key must work: %v", err)
 	}
 	prod := map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x"}
-	if _, err := Load(env(prod)); err == nil {
+	if _, err := Load(rawEnv(prod)); err == nil {
 		t.Fatal("production without CHIP_HMAC_KEY must fail")
 	}
-	prod["CHIP_HMAC_KEY"] = strings.Repeat("k", MinChipKeyBytes-1)
-	if _, err := Load(env(prod)); err == nil {
+	prod["CHIP_HMAC_KEY"] = devChipKey
+	if _, err := Load(rawEnv(prod)); err == nil {
+		t.Fatal("production must refuse the dev key")
+	}
+	prod["CHIP_HMAC_KEY"] = key[:MinChipKeyBytes-1]
+	if _, err := Load(rawEnv(prod)); err == nil {
 		t.Fatal("a short key must fail")
 	}
-	prod["CHIP_HMAC_KEY"] = strings.Repeat("k", MinChipKeyBytes)
-	if c, err := Load(env(prod)); err != nil || string(c.ChipHMACKey) != prod["CHIP_HMAC_KEY"] {
+	prod["CHIP_HMAC_KEY"] = key
+	if c, err := Load(rawEnv(prod)); err != nil || string(c.ChipHMACKey) != key {
 		t.Fatalf("valid key rejected: %v", err)
 	}
-	if _, err := Load(env(map[string]string{"CHIP_HMAC_KEY": "short"})); err == nil {
+	if _, err := Load(rawEnv(map[string]string{"ENV": "development", "CHIP_HMAC_KEY": "short"})); err == nil {
 		t.Fatal("a short key must fail in development too")
 	}
 }

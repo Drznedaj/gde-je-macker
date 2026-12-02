@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 
 const (
 	chipAttemptsPerDay = 5
+	chipSetsPerPostDay = 3
 	chipWindow         = 24 * time.Hour
 
 	chipMatchTitle = "Possible chip match for your post"
@@ -50,14 +53,15 @@ type chipMatch struct {
 	Kind string
 }
 
-// ChipMatches lists the active, publicly visible posts of the opposite kind
-// that carry the same chip hash as post id. Empty when the post is not active
-// or has no chip. The result is only ever shown in manage views.
+// ChipMatches lists the active, approved posts of the opposite kind
+// that carry the same chip hash as post id. Empty when the post itself is not
+// active and approved, or has no chip: both sides of a match must be visible
+// (a pending post is not matched until moderation approves it). The result is only ever shown in manage views.
 func (s *Store) ChipMatches(ctx context.Context, id string) (selfKind string, out []chipMatch, err error) {
 	rows, err := s.pool.Query(ctx, `SELECT s.kind::text, o.id::text, o.kind::text
 		FROM posts s JOIN posts o ON o.chip_hmac = s.chip_hmac AND o.kind <> s.kind AND o.id <> s.id
-		WHERE s.id = $1 AND s.status = 'active' AND s.chip_hmac IS NOT NULL
-			AND o.`+strings.ReplaceAll(publicPredicate, " AND ", " AND o.")+`
+		WHERE s.id = $1 AND s.status = 'active' AND s.moderation = 'approved' AND s.chip_hmac IS NOT NULL
+			AND o.moderation = 'approved' AND o.`+strings.ReplaceAll(publicPredicate, " AND ", " AND o.")+`
 		ORDER BY o.created_at DESC, o.id DESC LIMIT 20`, id)
 	if err != nil {
 		return "", nil, err
@@ -99,17 +103,17 @@ func (h *Handler) notifyChipMatch(id string) {
 		if err != nil || len(ms) == 0 {
 			return
 		}
-		var lost []string
-		if selfKind == "lost" {
-			lost = append(lost, id)
-		}
 		for _, m := range ms {
-			if m.Kind == "lost" {
-				lost = append(lost, m.ID)
+			lostID, foundID := id, m.ID
+			if selfKind != "lost" {
+				lostID, foundID = m.ID, id
 			}
-		}
-		for _, l := range lost {
-			h.pushTo(ctx, l, chipPayload(l))
+			// Push once per pair: only when the pair is new.
+			tag, err := h.store.pool.Exec(ctx, `INSERT INTO chip_match_notified (lost_id, found_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, lostID, foundID)
+			if err != nil || tag.RowsAffected() == 0 {
+				continue
+			}
+			h.pushTo(ctx, lostID, chipPayload(lostID))
 		}
 	})
 }
@@ -120,6 +124,30 @@ func newChipLimits() *msgLimits {
 	l := newMsgLimits()
 	l.perClient, l.perPost, l.window = chipAttemptsPerDay, 1<<30, chipWindow
 	return l
+}
+
+// chipSetLimits caps how often chip numbers may be set, because a manage view
+// that shows chip_matches would otherwise let an owner test guessed numbers:
+// 5 sets per sender per day (creates and edits together) and 3 per post per day.
+type chipSetLimits struct{ ip, post *msgLimits }
+
+func newChipSetLimits() *chipSetLimits {
+	ip := newMsgLimits()
+	ip.perClient, ip.perPost, ip.window = chipAttemptsPerDay, 1<<30, chipWindow
+	post := newMsgLimits()
+	post.perClient, post.perPost, post.window = 1<<30, chipSetsPerPostDay, chipWindow
+	return &chipSetLimits{ip, post}
+}
+
+// allow records one chip set. postID is empty for a create (no post yet).
+func (l *chipSetLimits) allow(r *http.Request, trusted []netip.Prefix, postID string, now time.Time) bool {
+	if l == nil {
+		return true
+	}
+	if postID != "" && !l.post.allow(postID, "-", now) {
+		return false
+	}
+	return l.ip.allow("-", l.ip.clientKey(r, trusted), now)
 }
 
 // chipAttemptKey limits claim checks: one counter per post and sender.
