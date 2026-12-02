@@ -22,7 +22,7 @@ const (
 	chipSetsPerPostDay = 3
 	chipWindow         = 24 * time.Hour
 
-	chipMatchTitle = "Possible chip match for your post"
+	chipMatchTitle = "Moguće poklapanje čipa za vaš oglas"
 )
 
 var chipRe = regexp.MustCompile(`^[0-9]{15}$`)

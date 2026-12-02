@@ -39,7 +39,7 @@ const (
 	messagesPerClient = 10
 	messageWindow     = time.Hour
 
-	pushTitle   = "New message about your post"
+	pushTitle   = "Nova poruka o vašem oglasu"
 	pushTimeout = 10 * time.Second
 )
 
@@ -229,7 +229,8 @@ type OwnerPush struct {
 // ErrPushGone means the endpoint is expired or unknown to the push service.
 var ErrPushGone = errors.New("push endpoint gone")
 
-// Pusher delivers one push. Any error makes the endpoint be deleted.
+// Pusher delivers one push. Only ErrPushGone makes the endpoint be deleted;
+// other errors keep it, so a push service outage does not drop registrations.
 type Pusher interface {
 	Send(ctx context.Context, to OwnerPush, payload []byte) error
 }
@@ -266,6 +267,10 @@ func (h *Handler) pushTo(ctx context.Context, postID string, payload []byte) {
 		return
 	}
 	if err := h.push.Send(ctx, to, payload); err != nil {
+		if !errors.Is(err, ErrPushGone) {
+			h.log.Warn("owner push delivery failed, endpoint kept")
+			return
+		}
 		if derr := h.store.DeleteOwnerPushIf(ctx, postID, to.Endpoint); derr != nil {
 			h.log.Warn("owner push cleanup failed", "reason", httpapi.SafeErr(derr))
 		}

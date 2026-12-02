@@ -32,6 +32,13 @@ type Config struct {
 	// fixed public dev key (an unset ENV does not). Never log it.
 	ChipHMACKey []byte
 
+	// VAPID keys and subject for Web Push (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY,
+	// VAPID_SUBJECT). Required unless ENV is explicitly development or test, where
+	// leaving all three empty turns the push sender off. Never log the private key.
+	VAPIDPublicKey  string
+	VAPIDPrivateKey string
+	VAPIDSubject    string
+
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
@@ -124,6 +131,18 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		c.ChipHMACKey = []byte(devChipKey)
 	} else {
 		return Config{}, errors.New("CHIP_HMAC_KEY is required unless ENV=development or test is set explicitly")
+	}
+	c.VAPIDPublicKey = get("VAPID_PUBLIC_KEY", "")
+	c.VAPIDPrivateKey = get("VAPID_PRIVATE_KEY", "")
+	c.VAPIDSubject = get("VAPID_SUBJECT", "")
+	nVapid := 0
+	for _, v := range []string{c.VAPIDPublicKey, c.VAPIDPrivateKey, c.VAPIDSubject} {
+		if v != "" {
+			nVapid++
+		}
+	}
+	if nVapid != 3 && (nVapid != 0 || !explicitDev) {
+		return Config{}, errors.New("VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT are required (all three) unless ENV=development or test is set explicitly")
 	}
 	if p, err := strconv.Atoi(c.Port); err != nil || p < 1 || p > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT %q", c.Port)
