@@ -3,6 +3,7 @@ import { listPosts, getPost, reportPost, listReunited, MOCK } from './api.js';
 import { initPostForm, isPicking, manageButton } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
 import { contactBlock, messageForm } from './messages.js';
+import { initSheet } from './sheet.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -60,7 +61,7 @@ async function initMap() {
     msg.textContent = t('map.no_tiles');
     map.getContainer().append(msg);
   }
-  map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   map.on('load', () => {
     map.addSource('posts', { type: 'geojson', data: geojson(), cluster: true, clusterRadius: 50, clusterMaxZoom: 14 });
     map.addLayer({ id: 'clusters', type: 'circle', source: 'posts', filter: ['has', 'point_count'],
@@ -99,9 +100,9 @@ async function load() {
   const b = map.getBounds();
   const q = {
     bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((n) => +n.toFixed(5)),
-    kind: $('f-kind').value || undefined,
-    species: $('f-species').value || undefined,
-    sinceDays: +$('f-days').value || undefined,
+    kind: apiKind(),
+    species: chipSpecies(),
+    sinceDays: chips.days7 ? 7 : undefined,
   };
   $('status').textContent = t('loading');
   try {
@@ -120,9 +121,11 @@ function render() {
   map?.getSource('posts')?.setData(geojson());
   const list = $('list');
   list.replaceChildren();
-  if (posts.length) $('status').textContent = t('count', { n: posts.length });
+  // The map shows what was fetched; the sheet applies the kind chips (default: lost only).
+  const shown = posts.filter((p) => listKinds().includes(p.kind));
+  if (shown.length) $('status').textContent = t('count', { n: shown.length });
   else if ($('status').textContent !== t('error')) $('status').textContent = t('empty');
-  for (const p of posts) {
+  for (const p of shown) {
     const photo = p.photos?.[0];
     const img = el('img', { src: photo?.url ?? '', alt: photo ? photoAlt(p) : t('no_photo'), loading: 'lazy' });
     const btn = el('button', { className: 'item', type: 'button' }, img,
@@ -130,6 +133,7 @@ function render() {
         el('small', {}, `${t('kind.' + p.kind)} · ${t('species.' + p.species)} · ${formatDate(p.last_seen_at)}`)));
     btn.dataset.kind = p.kind;
     btn.addEventListener('click', () => {
+      sheet?.set('peek');
       map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
       openDetail(p.id);
     });
@@ -239,28 +243,27 @@ function initReunited() {
   document.addEventListener('langchange', () => { if (dlg.open) show(); });
 }
 
-// Filters are kept per tab. List defaults: lost, any species, any time. Map: all.
-// If the URL carries ?kind=&species=&days=, those values start both tabs instead.
-const FILTER_IDS = { kind: 'f-kind', species: 'f-species', days: 'f-days' };
+// Filter chips. Kind chips default to lost-only for the sheet (story 027); the map shows every
+// kind until the user touches a kind chip. ?kind=&species=&days= in the URL seeds the chips.
 const urlParams = new URLSearchParams(location.search);
-const hasUrlFilters = Object.keys(FILTER_IDS).some((k) => urlParams.has(k));
-const fromUrl = () => Object.fromEntries(Object.keys(FILTER_IDS).map((k) => [k, urlParams.get(k) ?? '']));
-const filters = {
-  map: hasUrlFilters ? fromUrl() : { kind: '', species: '', days: '' },
-  list: hasUrlFilters ? fromUrl() : { kind: 'lost', species: '', days: '' },
-};
-let view = 'map';
-// >= 800 px list and map are side by side (no tabs): the one filter bar uses the list set.
-const wide = matchMedia('(min-width:800px)');
-const activeSet = () => (wide.matches ? 'list' : view);
-let shownSet = null; // set currently shown in the selects
-function saveFilters() {
-  if (!shownSet) return;
-  for (const [k, id] of Object.entries(FILTER_IDS)) filters[shownSet][k] = $(id).value;
-}
-function showFilters() {
-  shownSet = activeSet();
-  for (const [k, id] of Object.entries(FILTER_IDS)) $(id).value = filters[shownSet][k];
+const chips = { lost: true, found: false, dog: false, cat: false, days7: false };
+let kindTouched = false;
+if (urlParams.has('kind')) { kindTouched = true; chips.lost = urlParams.get('kind') !== 'found'; chips.found = urlParams.get('kind') !== 'lost'; }
+if (urlParams.has('species')) { chips.dog = urlParams.get('species') === 'dog'; chips.cat = urlParams.get('species') === 'cat'; }
+if (urlParams.get('days') === '7') chips.days7 = true;
+// None or both pressed means "all" within a group.
+const pick = (a, b) => (chips[a] === chips[b] ? undefined : chips[a] ? a : b);
+const chipSpecies = () => pick('dog', 'cat');
+const apiKind = () => (kindTouched ? pick('lost', 'found') : undefined);
+const listKinds = () => (kindTouched ? ['lost', 'found'].filter((k) => !pick('lost', 'found') || pick('lost', 'found') === k) : ['lost']);
+let sheet = null;
+
+const LANG_BTN = { 'sr-Latn': ['SR', 'Srpski (lat)'], 'sr-Cyrl': ['СР', 'Српски (ћир)'], en: ['EN', 'English'] };
+const LANG_ORDER = ['sr-Latn', 'sr-Cyrl', 'en'];
+function paintLangBtn() {
+  const [short, name] = LANG_BTN[getLang()];
+  $('lang-btn').textContent = short;
+  $('lang-btn').setAttribute('aria-label', t('lang.current', { name }));
 }
 
 function applyBrand() {
@@ -272,34 +275,37 @@ function applyBrand() {
 function init() {
   applyBrand();
   $('mock-badge').hidden = !MOCK;
-  $('lang').value = getLang();
-  $('lang').addEventListener('change', (e) => setLang(e.target.value));
+  paintLangBtn();
+  $('lang-btn').addEventListener('click', () => setLang(LANG_ORDER[(LANG_ORDER.indexOf(getLang()) + 1) % LANG_ORDER.length]));
   document.addEventListener('langchange', () => {
-    apply(); applyBrand(); render();
+    apply(); applyBrand(); paintLangBtn(); render();
     labels?.update();
     if ($('detail').open) $('detail').close();
   });
-  for (const id of ['f-kind', 'f-species', 'f-days']) {
-    $(id).addEventListener('change', () => { saveFilters(); load(); });
+  for (const b of document.querySelectorAll('.chip')) {
+    const key = b.dataset.chip;
+    b.setAttribute('aria-pressed', String(chips[key]));
+    b.addEventListener('click', () => {
+      chips[key] = !chips[key];
+      if (key === 'lost' || key === 'found') kindTouched = true;
+      b.setAttribute('aria-pressed', String(chips[key]));
+      load();
+    });
   }
-  const setView = (v) => {
-    if (v !== view) {
-      saveFilters(); view = v;
-      if (activeSet() !== shownSet) { showFilters(); if (map) load(); }
-    }
-    document.body.dataset.view = v;
-    $('tab-map').setAttribute('aria-pressed', v === 'map');
-    $('tab-list').setAttribute('aria-pressed', v === 'list');
-    if (v === 'map') map?.resize();
-  };
-  $('tab-map').addEventListener('click', () => setView('map'));
-  $('tab-list').addEventListener('click', () => setView('list'));
-  showFilters();
-  wide.addEventListener('change', () => {
-    if (activeSet() === shownSet) return;
-    saveFilters(); showFilters(); load();
+  // Bottom actions open the post form preset to lost or found.
+  for (const [id, kind] of [['act-lost', 'lost'], ['act-found', 'found']]) {
+    $(id).addEventListener('click', () => {
+      document.querySelector(`#post-form input[name=kind][value=${kind}]`).checked = true;
+      $('new-post').click();
+    });
+  }
+  // The pin picker "clicks" the old map tab: show the map by collapsing the sheet.
+  $('tab-map').addEventListener('click', () => sheet?.set('peek'));
+  sheet = initSheet({
+    sheet: $('sheet'), grab: $('sheet-grab'), closeBtn: $('sheet-close'),
+    actions: document.querySelector('.actions'), chrome: document.querySelector('.chrome'),
+    wide: matchMedia('(min-width:768px)'),
   });
-  setView('map');
   initMap();
   initReunited();
   initPostForm({ getMap: () => map, onChanged: () => load() });
