@@ -45,7 +45,7 @@ func TestProductionRequiresDatabaseURL(t *testing.T) {
 	if _, err := Load(env(map[string]string{"ENV": "production", "DATABASE_URL": ""})); err == nil {
 		t.Fatal("expected error when DATABASE_URL empty in production")
 	}
-	c, err := Load(env(map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x"}))
+	c, err := Load(env(map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x", "CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes)}))
 	if err != nil || c.DatabaseURL != "postgres://x" {
 		t.Fatalf("unexpected: %+v %v", c, err)
 	}
@@ -56,7 +56,7 @@ func TestProductionRequiresDatabaseURL(t *testing.T) {
 
 func TestEnvValidation(t *testing.T) {
 	for _, v := range []string{"development", "test", "Production", "TEST"} {
-		c, err := Load(env(map[string]string{"ENV": v, "DATABASE_URL": "postgres://x"}))
+		c, err := Load(env(map[string]string{"ENV": v, "DATABASE_URL": "postgres://x", "CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes)}))
 		if err != nil || c.EnvUnset || c.Env != strings.ToLower(v) {
 			t.Fatalf("ENV=%q: %+v %v", v, c, err)
 		}
@@ -104,5 +104,27 @@ func TestTimeouts(t *testing.T) {
 		if _, err := Load(env(map[string]string{"READ_TIMEOUT": v})); err == nil {
 			t.Fatalf("expected error for %q", v)
 		}
+	}
+}
+
+func TestChipKey(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || len(c.ChipHMACKey) < MinChipKeyBytes {
+		t.Fatalf("dev must get a dev key of >= 32 bytes: %v", err)
+	}
+	prod := map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x"}
+	if _, err := Load(env(prod)); err == nil {
+		t.Fatal("production without CHIP_HMAC_KEY must fail")
+	}
+	prod["CHIP_HMAC_KEY"] = strings.Repeat("k", MinChipKeyBytes-1)
+	if _, err := Load(env(prod)); err == nil {
+		t.Fatal("a short key must fail")
+	}
+	prod["CHIP_HMAC_KEY"] = strings.Repeat("k", MinChipKeyBytes)
+	if c, err := Load(env(prod)); err != nil || string(c.ChipHMACKey) != prod["CHIP_HMAC_KEY"] {
+		t.Fatalf("valid key rejected: %v", err)
+	}
+	if _, err := Load(env(map[string]string{"CHIP_HMAC_KEY": "short"})); err == nil {
+		t.Fatal("a short key must fail in development too")
 	}
 }

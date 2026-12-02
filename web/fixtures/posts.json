@@ -6,6 +6,7 @@
     "sex": "male",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "yes",
     "description": "Mock post 1. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.805,
@@ -68,6 +69,7 @@
     "sex": "female",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "no",
     "description": "Mock post 2. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.812,
@@ -112,6 +114,7 @@
     "sex": "unknown",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "unknown",
     "description": "Mock post 3. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.79,
@@ -136,6 +139,7 @@
     "sex": "male",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "yes",
     "description": "Mock post 4. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.82,
@@ -161,6 +165,7 @@
     "sex": "male",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "no",
     "description": "Mock post 5. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.8,
@@ -193,6 +198,7 @@
     "sex": "female",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "unknown",
     "description": "Mock post 6. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.7871,
@@ -224,6 +230,7 @@
     "sex": "female",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "yes",
     "description": "Mock post 7. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.8125,
@@ -256,6 +263,7 @@
     "sex": "female",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "no",
     "description": "Mock post 8. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.8,
@@ -287,6 +295,7 @@
     "sex": "male",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "unknown",
     "description": "Mock post 9. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 43.3209,
@@ -324,6 +333,7 @@
     "sex": "unknown",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "yes",
     "description": "Mock post 10. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 45.2671,
@@ -349,6 +359,7 @@
     "sex": "male",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "no",
     "description": "Mock post 11. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.0165,
@@ -387,6 +398,7 @@
     "sex": "male",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "unknown",
     "description": "Mock post 12. Siva/crna dlaka, nosi ogrlicu.",
     "last_seen_point": {
       "lat": 44.8061,
@@ -412,6 +424,7 @@
     "sex": "female",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "yes",
     "description": "Mock post 13. Reunited 20 days ago (keep window of 14 days has passed).",
     "last_seen_point": { "lat": 44.8062, "lon": 20.4652 },
     "radius_m": 1500,
@@ -428,6 +441,7 @@
     "sex": "male",
     "neutered": "unknown",
     "goes_outside": "unknown",
+    "chipped": "no",
     "description": "Mock post 14. Reunited 3 days ago and kept (server says keep_after_reunion true).",
     "last_seen_point": { "lat": 44.8063, "lon": 20.4653 },
     "radius_m": 1500,

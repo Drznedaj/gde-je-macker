@@ -47,13 +47,19 @@ export async function listPosts({ bbox, kind, species, sinceDays, limit = 200 },
   return res.json();
 }
 
-/** With a manage token the owner response also carries `keep_after_reunion` (missing = false). */
+/**
+ * With a manage token the owner response also carries `keep_after_reunion` (missing = false) and
+ * `chip_matches` (ids of active posts of the opposite kind with the same chip; missing = none).
+ * `status` is the real status ("reunited" for a reunited post). `chipped` is yes/no/unknown on every post.
+ */
 export async function getPost(id, token) {
   if (MOCK) {
     const p = (await fixtures()).find((x) => x.id === id);
     if (!p) return p;
     const { keep_after_reunion, ...pub } = p;
-    return token && mockTokens.get(id) === token ? p : pub;
+    if (!(token && mockTokens.get(id) === token)) return pub;
+    const matches = await mockChipMatches(p);
+    return matches.length ? { ...p, chip_matches: matches } : p;
   }
   const res = await fetch(`${API_BASE}/posts/${encodeURIComponent(id)}`, token ? { headers: { 'X-Manage-Token': token } } : undefined);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -103,6 +109,20 @@ const jsonReq = (token, body, method = 'POST') => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
+// Mock chip numbers live only in this map (runtime, never in fixtures): post id -> 15 digits.
+const mockChips = new Map();
+const mockChipAttempts = new Map(); // post id -> claim attempts (limit 5, then 429)
+const mockChipDigits = (raw) => {
+  const d = String(raw).replace(/ /g, '');
+  if (!/^[0-9]{15}$/.test(d)) throw new ApiError(422);
+  return d;
+};
+async function mockChipMatches(p) {
+  const mine = mockChips.get(p.id);
+  if (!mine || p.status !== 'active') return [];
+  return (await fixtures()).filter((o) => o.id !== p.id && o.status === 'active' && o.kind && o.kind !== p.kind && mockChips.get(o.id) === mine).map((o) => o.id);
+}
+
 async function mockManage(id, token) {
   const p = (await fixtures()).find((x) => x.id === id);
   if (!p) throw new ApiError(404);
@@ -129,14 +149,21 @@ export async function uploadPhoto(blob) {
 /** Returns the created post including manage_token (shown once). */
 export async function createPost(body) {
   if (MOCK) {
-    const { photo_ids, ...rest } = body;
+    const { photo_ids, chip_number, ...rest } = body;
     const now = Date.now();
-    const p = { ...rest, id: crypto.randomUUID(), radius_m: 1000, status: 'active',
+    const chipped = rest.chipped ?? 'unknown';
+    let digits;
+    if (chip_number) {
+      if (chipped !== 'yes') throw new ApiError(422);
+      digits = mockChipDigits(chip_number);
+    }
+    const p = { ...rest, chipped, id: crypto.randomUUID(), radius_m: 1000, status: 'active',
       photos: (photo_ids ?? []).map((id) => ({ id, url: mockPhotos.get(id) ?? '' })),
       created_at: new Date(now).toISOString(), expires_at: new Date(now + 30 * 864e5).toISOString() };
     (await fixtures()).push(p);
     const manage_token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
     mockTokens.set(p.id, manage_token);
+    if (digits) mockChips.set(p.id, digits);
     return { ...p, manage_token };
   }
   const res = await fetch(`${API_BASE}/posts`, jsonReq(null, body));
@@ -144,12 +171,20 @@ export async function createPost(body) {
   return res.json();
 }
 
-/** Only description, contact and photo_ids are editable. */
+/**
+ * Editable: description, contact, photo_ids, chipped and chip_number ("" removes the number; chipped
+ * other than yes removes it too). 422 = chip number not 15 digits or the post is not chipped = yes.
+ */
 export async function updatePost(id, token, patch) {
   if (MOCK) {
     const p = await mockManage(id, token);
-    const { photo_ids, ...rest } = patch;
+    const { photo_ids, chip_number, ...rest } = patch;
+    const chipped = rest.chipped ?? p.chipped;
+    if (chip_number && chipped !== 'yes') throw new ApiError(422);
+    const digits = chip_number ? mockChipDigits(chip_number) : undefined;
     Object.assign(p, rest);
+    if (chipped !== 'yes' || chip_number === '') mockChips.delete(p.id);
+    if (digits) mockChips.set(p.id, digits);
     if (photo_ids) p.photos = photo_ids.map((pid) => p.photos.find((x) => x.id === pid) ?? { id: pid, url: mockPhotos.get(pid) ?? '' });
     return;
   }
@@ -181,6 +216,7 @@ export async function reunitePost(id, token, keep = false) {
     if (keep && p.status === 'reunited' && p.reunited_at && Date.now() - new Date(p.reunited_at) > 14 * 864e5) throw new ApiError(409);
     if (p.status !== 'reunited') p.reunited_at = new Date().toISOString();
     p.status = 'reunited';
+    mockChips.delete(p.id);
     p.keep_after_reunion = keep;
     if (keep) (await keptFixtures()).unshift({ id: p.id, name: p.name, photo: p.photos?.[0]?.url ?? '' });
     return { status: 'reunited', keep };
@@ -199,16 +235,27 @@ export async function listReunited({ limit = 24, offset = 0 } = {}) {
 }
 
 // ---- Private messages (ADR 0003). Mock triggers: body containing "#422" -> 422, "#429" -> 429, "#404" -> 404. ----
-export async function sendMessage(id, body) {
+/** `chipNumber` (optional, found posts only): the sender claims the pet. The result is never returned; the owner sees `chip_verified` on the message. 422 = not 15 digits or a lost post, 429 = more than 5 attempts per post. */
+export async function sendMessage(id, body, chipNumber) {
   if (MOCK) {
     if (body.includes('#422')) throw new ApiError(422);
     if (body.includes('#429')) throw new ApiError(429);
     if (body.includes('#404')) throw new ApiError(404);
-    const m = { id: crypto.randomUUID(), body, created_at: new Date().toISOString(), read_at: null };
+    let chip_verified = false;
+    if (chipNumber) {
+      const target = (await fixtures()).find((x) => x.id === id);
+      if (target?.kind !== 'found') throw new ApiError(422);
+      const digits = mockChipDigits(chipNumber);
+      const n = (mockChipAttempts.get(id) ?? 0) + 1;
+      if (n > 5) throw new ApiError(429);
+      mockChipAttempts.set(id, n);
+      chip_verified = mockChips.get(id) === digits;
+    }
+    const m = { id: crypto.randomUUID(), body, created_at: new Date().toISOString(), read_at: null, chip_verified };
     mockMessages.set(id, [m, ...(mockMessages.get(id) ?? [])]);
     return { id: m.id, created_at: m.created_at };
   }
-  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages`, jsonReq(null, { body }));
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages`, jsonReq(null, chipNumber ? { body, chip_number: chipNumber } : { body }));
   if (res.status !== 201) throw new ApiError(res.status);
   return res.json();
 }
@@ -217,7 +264,7 @@ export async function sendMessage(id, body) {
 export async function listMessages(id, token) {
   if (MOCK) {
     await mockManage(id, token);
-    const list = (mockMessages.get(id) ?? []).map((m) => ({ ...m }));
+    const list = (mockMessages.get(id) ?? []).map((m) => ({ chip_verified: false, ...m }));
     for (const m of mockMessages.get(id) ?? []) m.read_at ??= new Date().toISOString();
     return list;
   }

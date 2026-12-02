@@ -55,6 +55,7 @@ func run(log *slog.Logger) error {
 	log.Info("photo storage", "driver", scfg.Driver) // never log endpoint credentials
 
 	api := posts.New(pool, files, log)
+	api.SetChipKey(cfg.ChipHMACKey)
 	api.SetTrustedProxies(cfg.TrustedProxies)
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
 	go api.RunExpiry(ctx, time.Minute)

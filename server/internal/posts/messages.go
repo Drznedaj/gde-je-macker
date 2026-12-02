@@ -251,20 +251,26 @@ func (h *Handler) notifyOwner(postID string) {
 	spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 		defer cancel()
-		to, err := h.store.GetOwnerPush(ctx, postID)
-		if err != nil {
-			if !errors.Is(err, errNotFound) {
-				h.log.Warn("owner push lookup failed", "reason", httpapi.SafeErr(err))
-			}
-			return
-		}
-		if err := h.push.Send(ctx, to, pushPayload(postID)); err != nil {
-			if derr := h.store.DeleteOwnerPushIf(ctx, postID, to.Endpoint); derr != nil {
-				h.log.Warn("owner push cleanup failed", "reason", httpapi.SafeErr(derr))
-			}
-			h.log.Info("owner push endpoint removed after failed delivery")
-		}
+		h.pushTo(ctx, postID, pushPayload(postID))
 	})
+}
+
+// pushTo sends one payload to the post's owner endpoint, if there is one. A
+// failed delivery removes the endpoint.
+func (h *Handler) pushTo(ctx context.Context, postID string, payload []byte) {
+	to, err := h.store.GetOwnerPush(ctx, postID)
+	if err != nil {
+		if !errors.Is(err, errNotFound) {
+			h.log.Warn("owner push lookup failed", "reason", httpapi.SafeErr(err))
+		}
+		return
+	}
+	if err := h.push.Send(ctx, to, payload); err != nil {
+		if derr := h.store.DeleteOwnerPushIf(ctx, postID, to.Endpoint); derr != nil {
+			h.log.Warn("owner push cleanup failed", "reason", httpapi.SafeErr(derr))
+		}
+		h.log.Info("owner push endpoint removed after failed delivery")
+	}
 }
 
 // ---- store ----
@@ -276,6 +282,9 @@ type Message struct {
 	Body      string     `json:"body"`
 	CreatedAt time.Time  `json:"created_at"`
 	ReadAt    *time.Time `json:"read_at"`
+	// ChipVerified is true when the sender gave the post's microchip number.
+	// Only this boolean is stored, never the number (ADR 0006).
+	ChipVerified bool `json:"chip_verified"`
 }
 
 // IsPublic reports whether the post is visible to the public.
@@ -285,13 +294,25 @@ func (s *Store) IsPublic(ctx context.Context, id string) (bool, error) {
 	return ok, err
 }
 
-// AddMessage stores a message in the given moderation state.
-func (s *Store) AddMessage(ctx context.Context, postID, body, state string) (id string, created time.Time, err error) {
+// PublicKind returns the kind of a publicly visible post; ok is false when the
+// post is missing or hidden.
+func (s *Store) PublicKind(ctx context.Context, id string) (kind string, ok bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT kind::text FROM posts WHERE id = $1 AND `+publicPredicate, id).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return kind, err == nil, err
+}
+
+// AddMessage stores a message in the given moderation state. claim is the HMAC
+// of a chip number the sender gave (nil = none); only whether it equals the
+// post's chip is stored.
+func (s *Store) AddMessage(ctx context.Context, postID, body, state string, claim []byte) (id string, created time.Time, err error) {
 	// FOR SHARE blocks on a concurrent reunite/delete (which locks the row) and then
 	// re-reads the post, so no message can be added once the post stopped being public.
-	err = s.pool.QueryRow(ctx, `INSERT INTO post_messages (post_id, body, moderation)
-		SELECT id, $2, $3::moderation_state FROM posts WHERE id = $1 AND `+publicPredicate+` FOR SHARE
-		RETURNING id::text, created_at`, postID, body, state).Scan(&id, &created)
+	err = s.pool.QueryRow(ctx, `INSERT INTO post_messages (post_id, body, moderation, chip_verified)
+		SELECT id, $2, $3::moderation_state, coalesce(chip_hmac = $4::bytea, false) FROM posts WHERE id = $1 AND `+publicPredicate+` FOR SHARE
+		RETURNING id::text, created_at`, postID, body, state, claim).Scan(&id, &created)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errNotFound
 	}
@@ -305,7 +326,7 @@ func (s *Store) ListMessages(ctx context.Context, postID string) ([]Message, err
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT id::text, body, created_at, read_at FROM post_messages
+	rows, err := tx.Query(ctx, `SELECT id::text, body, created_at, read_at, chip_verified FROM post_messages
 		WHERE post_id = $1 AND moderation IN ('pending', 'approved')
 		ORDER BY created_at DESC, id DESC LIMIT $2`, postID, maxMessagesList)
 	if err != nil {
@@ -313,7 +334,7 @@ func (s *Store) ListMessages(ctx context.Context, postID string) ([]Message, err
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Message, error) {
 		var m Message
-		return m, r.Scan(&m.ID, &m.Body, &m.CreatedAt, &m.ReadAt)
+		return m, r.Scan(&m.ID, &m.Body, &m.CreatedAt, &m.ReadAt, &m.ChipVerified)
 	})
 	if err != nil {
 		return nil, err
@@ -423,6 +444,8 @@ func isFKViolation(err error) bool {
 
 type messageInput struct {
 	Body *string `json:"body"`
+	// ChipNumber is an optional claim on a found pet (15 digits, spaces allowed).
+	ChipNumber *string `json:"chip_number"`
 }
 
 // postMessage is public: anyone may leave a message on a visible post.
@@ -432,7 +455,7 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	public, err := h.store.IsPublic(r.Context(), id)
+	kind, public, err := h.store.PublicKind(r.Context(), id)
 	if err != nil {
 		h.internal(w, "message post lookup failed", err)
 		return
@@ -453,6 +476,27 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, fieldErrors{"body": "must be 1-500 characters"})
 		return
 	}
+	var claim []byte
+	claimKey := ""
+	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" {
+		if kind != "found" {
+			writeValidation(w, fieldErrors{"chip_number": "only allowed on found posts"})
+			return
+		}
+		digits, problem := normalizeChip(*in.ChipNumber)
+		if problem != "" {
+			writeValidation(w, fieldErrors{"chip_number": problem})
+			return
+		}
+		if len(h.store.chipKey) == 0 {
+			h.internal(w, "message chip check failed", errNoChipKey)
+			return
+		}
+		claim = chipHash(h.store.chipKey, digits)
+		if h.chipLimits != nil {
+			claimKey = chipAttemptKey(id, h.chipLimits.clientKey(r, h.trusted))
+		}
+	}
 	// Only well-formed requests for a visible post use up rate-limit slots, so
 	// invalid requests cannot exhaust a post's message box.
 	if h.limits != nil && !h.limits.allow(id, h.limits.clientKey(r, h.trusted), h.now()) {
@@ -460,8 +504,13 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
+	if claim != nil && h.chipLimits != nil && !h.chipLimits.allow(id, claimKey, h.now()) {
+		w.Header().Set("Retry-After", "86400")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	state := checkMessage(body)
-	mid, created, err := h.store.AddMessage(r.Context(), id, body, state)
+	mid, created, err := h.store.AddMessage(r.Context(), id, body, state, claim)
 	if err != nil {
 		// A post deleted or reunited between the check and the insert is a plain 404.
 		if errors.Is(err, errNotFound) || isFKViolation(err) {

@@ -47,8 +47,8 @@ func TestValidation(t *testing.T) {
 		"contact 2":            func(in *createInput) { c := "ab"; in.Contact = &c },
 		"contact 201":          func(in *createInput) { c := long(201); in.Contact = &c },
 		"bad kind":             func(in *createInput) { in.Kind = "bird" },
-		"11 photos": func(in *createInput) { in.PhotoIDs = distinctIDs(11) },
-		"future last_seen": func(in *createInput) { at := now.Add(time.Hour); in.LastSeenAt = &at },
+		"11 photos":            func(in *createInput) { in.PhotoIDs = distinctIDs(11) },
+		"future last_seen":     func(in *createInput) { at := now.Add(time.Hour); in.LastSeenAt = &at },
 	}
 	for name, mut := range cases {
 		in := ok()
@@ -208,6 +208,7 @@ func newEnv(t *testing.T) *env {
 	}
 	dir := t.TempDir()
 	h := New(pool, storage.NewDisk(dir), quiet)
+	h.SetChipKey([]byte(testChipKey))
 	srv := httptest.NewServer(httpapi.NewRouter(pool, quiet, h.Mount))
 	t.Cleanup(srv.Close)
 	return &env{t: t, pool: pool, srv: srv, dir: dir, h: h}
