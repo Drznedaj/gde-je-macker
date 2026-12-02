@@ -485,3 +485,44 @@ func TestSweepableOrModeratableGuard(t *testing.T) {
 		t.Errorf("guard matched %d of 2 posts, want only the unkept one", n)
 	}
 }
+
+func TestSweepableGuardOnlyExemptsPendingOrApprovedKept(t *testing.T) {
+	e := newEnv(t)
+	for state, wantSweepable := range map[string]bool{"pending": false, "approved": false, "held": true, "rejected": true} {
+		k, _ := e.fullPost(1, "K")
+		e.reunite(k, map[string]any{"keep": true})
+		e.pool.Exec(context.Background(), `UPDATE posts SET moderation = $2 WHERE id = $1`, k.ID, state)
+		n := e.count(`SELECT count(*) FROM posts WHERE id = $1 AND `+SweepableOrModeratable(""), k.ID)
+		if (n == 1) != wantSweepable {
+			t.Errorf("kept post moderation=%s sweepable=%v, want %v", state, n == 1, wantSweepable)
+		}
+	}
+}
+
+func TestOwnerGetKeepAfterReunion(t *testing.T) {
+	e := newEnv(t)
+	k, _ := e.fullPost(1, "K")
+	if c := e.reunite(k, map[string]any{"keep": true}); c != 200 {
+		t.Fatalf("reunite: %d", c)
+	}
+	has := func(token string) (int, bool, bool) {
+		code, b := e.do("GET", "/api/v1/posts/"+k.ID, token, nil)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		v, ok := m["keep_after_reunion"]
+		return code, ok, v == true
+	}
+	if code, ok, v := has(k.ManageToken); code != 200 || !ok || !v {
+		t.Errorf("valid token: code %d present %v value %v", code, ok, v)
+	}
+	if code, ok, _ := has("A" + k.ManageToken[1:]); code != 404 || ok {
+		t.Errorf("wrong token: code %d present %v", code, ok)
+	}
+	if code, ok, _ := has(""); code != 404 || ok {
+		t.Errorf("no token: code %d present %v", code, ok)
+	}
+	a, _ := e.create(validPost())
+	if _, ok, _ := has(a.ManageToken); ok {
+		t.Errorf("another post's token leaked the field")
+	}
+}
