@@ -3,7 +3,8 @@ import { listPosts, getPost, listReunited, MOCK } from './api.js';
 import { initPostForm, isPicking } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
 import { initPostPage } from './post.js';
-import { initRouter, openPostRoute, closeRoute } from './router.js';
+import { initRouter, openPostRoute, closeRoute, closePosterRoute } from './router.js';
+import { initPoster } from './poster.js';
 import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, placeIndex, nearestPlace, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
@@ -172,6 +173,8 @@ function paintSelected() {
 const photoAlt = (p) => t('photo.alt', { kind: t('kind.' + p.kind), species: t('species.' + p.species), date: formatDate(p.last_seen_at) });
 // ---- Post page (story 031): #/p/{id} replaces the old modal ----
 let postPage = null;
+let poster = null;
+let postShownId = null; // id of the post page currently painted (the poster sits on top of it)
 let postOpen = false;
 let listScroll = 0;
 let opener = null;
@@ -187,6 +190,8 @@ async function onRoute(r) {
   if (!r) {
     if (!postOpen) return;
     postOpen = false;
+    poster.hide();
+    postShownId = null;
     postPage.hide();
     document.body.classList.remove('post-open');
     selectedId = null;
@@ -209,8 +214,16 @@ async function onRoute(r) {
   // Only a deep link before the first map load waits (a later 'load' never fires, so waiting then would stall 3 s and reopen a closed page).
   if (map && !mapLoadedOnce) await Promise.race([new Promise((ok) => map.once('load', ok)), new Promise((ok) => setTimeout(ok, 3000))]);
   if (mine !== routeSeq || !postOpen) return;
+  if (postShownId === r.id) { // poster <-> post page of the same post: keep the page, just toggle the poster
+    if (r.poster) await poster.open(r.id);
+    else { poster.hide(); document.querySelector('.pp-poster')?.focus({ preventScroll: true }); }
+    return;
+  }
+  poster.hide();
   const p = await postPage.open(r.id);
   if (mine !== routeSeq || !postOpen) return;
+  postShownId = p ? r.id : null;
+  if (r.poster && p) await poster.open(r.id);
   // Deep link to a post outside the current view: bring the map to it.
   if (p && map && !map.getBounds().contains([p.last_seen_point.lon, p.last_seen_point.lat])) map.jumpTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: 15 });
 }
@@ -349,6 +362,11 @@ function init() {
     getMap: () => map,
     find: async (id) => posts.find((x) => x.id === id) ?? (await getPost(id)),
     onClose: closeRoute,
+  });
+  poster = initPoster({
+    getMap: () => map,
+    find: async (id) => posts.find((x) => x.id === id) ?? (await getPost(id)),
+    onClose: (id) => closePosterRoute(id),
   });
   initMap().then(() => { initLocation(onLocation); initRouter(onRoute); });
   initReunited();

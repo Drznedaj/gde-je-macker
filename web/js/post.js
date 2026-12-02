@@ -7,7 +7,7 @@ import { messageForm } from './messages.js';
 import { photoNode, placeIndex, nearestPlace, relTime, distanceKm, fmtDistance } from './markers.js';
 import { t, getLang, formatDate } from './i18n.js';
 import { origin } from './location.js';
-import { shareUrl } from './router.js';
+import { shareUrl, posterHref, openPosterRoute } from './router.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {
@@ -224,8 +224,14 @@ export function initPostPage(ctx) {
       bar.append(out);
       buttons.append(cb);
     }
-    // Poster (story 033) hooks in here; stays hidden until that story ships.
-    buttons.append(el('a', { className: 'pp-poster', hidden: true, href: '#' }, t('post.poster')));
+    // Real link (works without JS handlers, e.g. open in new tab); a plain click adds one history entry so back returns here.
+    const posterLink = el('a', { className: 'pp-poster', href: posterHref(p.id) }, t('post.poster'));
+    posterLink.addEventListener('click', (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      openPosterRoute(p.id);
+    });
+    buttons.append(posterLink);
     bar.append(buttons);
 
     page.append(el('div', { className: 'pp-scroll' }, top, hero(p),
@@ -263,7 +269,7 @@ export function initPostPage(ctx) {
 
   document.addEventListener('langchange', () => { if (current && !page.hidden) paint(current); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !page.hidden && !document.querySelector('dialog[open]')) ctx.onClose();
+    if (e.key === 'Escape' && !page.hidden && !document.body.classList.contains('poster-open') && !document.querySelector('dialog[open]')) ctx.onClose();
   });
   return { open, hide };
 }
