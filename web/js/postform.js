@@ -287,7 +287,7 @@ function syncKind() {
   const found = f.kind.value === 'found';
   const lead = $('wz-2').querySelector('.wz-lead');
   const label = f.last_seen_at.closest('label').firstElementChild;
-  for (const [node, key] of [[lead, found ? 'post.where_found' : 'post.where'], [label, found ? 'found_where' : 'last_seen']]) {
+  for (const [node, key] of [[lead, found ? 'post.where_found' : 'post.where'], [label, found ? 'found_when' : 'last_seen']]) {
     node.dataset.i18n = key;
     node.textContent = t(key);
   }
@@ -300,8 +300,8 @@ function renderReview() {
   const rows = [
     ['kind', `${t('kind.' + v.kind)}, ${t('species.' + v.species)}`],
     ['post.photos', photos.length ? t('wiz.photos_count', { n: photos.length }) : dash],
-    ['post.where', point ? t('pick.set', { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) }) : dash],
-    [v.kind === 'found' ? 'found_where' : 'last_seen', when],
+    [v.kind === 'found' ? 'found_where' : 'post.where', point ? t('pick.set', { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) }) : dash],
+    [v.kind === 'found' ? 'found_when' : 'last_seen', when],
     ['name', v.name || dash],
     ['chipped', t('chipped.opt.' + v.chipped)],
     ['post.contact', v.contact || dash],

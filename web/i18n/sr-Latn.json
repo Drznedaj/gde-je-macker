@@ -245,6 +245,7 @@
  "poster.qr_label": "QR kod koji vodi na oglas",
  "poster.foot": "besplatna mapa izgubljenih ljubimaca",
  "found_where": "Gde je pronađen",
+ "found_when": "Kada je pronađen",
  "post.where_found": "Gde je ljubimac pronađen?",
  "chipped.opt.yes": "Da",
  "chipped.opt.no": "Ne",
