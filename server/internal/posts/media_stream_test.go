@@ -98,14 +98,14 @@ func TestMediaSemaphoreSecondRequestGets503(t *testing.T) {
 	}
 }
 
-func TestMediaMaxConcurrentEnv(t *testing.T) {
-	t.Setenv("MEDIA_MAX_CONCURRENT", "7")
-	if n := cap(New(nil, storage.NewDisk(t.TempDir()), quiet).mediaSem); n != 7 {
-		t.Errorf("cap %d, want 7", n)
-	}
-	t.Setenv("MEDIA_MAX_CONCURRENT", "zero")
-	if n := cap(New(nil, storage.NewDisk(t.TempDir()), quiet).mediaSem); n != defaultMediaConcurrency {
+func TestMediaConcurrencyDefaultAndSetter(t *testing.T) {
+	h := New(nil, storage.NewDisk(t.TempDir()), quiet)
+	if n := cap(h.mediaSem); n != defaultMediaConcurrency {
 		t.Errorf("cap %d, want default %d", n, defaultMediaConcurrency)
+	}
+	h.SetMediaConcurrency(7)
+	if n := cap(h.mediaSem); n != 7 {
+		t.Errorf("cap %d, want 7", n)
 	}
 }
 

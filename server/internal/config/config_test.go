@@ -99,6 +99,22 @@ func TestPhotoConcurrency(t *testing.T) {
 	}
 }
 
+func TestMediaMaxConcurrent(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.MediaMaxConcurrent != 32 {
+		t.Fatalf("default: %+v %v", c, err)
+	}
+	c, err = Load(env(map[string]string{"MEDIA_MAX_CONCURRENT": "7"}))
+	if err != nil || c.MediaMaxConcurrent != 7 {
+		t.Fatalf("override: %+v %v", c, err)
+	}
+	for _, v := range []string{"0", "x", "-1", "1025"} {
+		if _, err := Load(env(map[string]string{"MEDIA_MAX_CONCURRENT": v})); err == nil {
+			t.Fatalf("expected error for %q", v)
+		}
+	}
+}
+
 func TestTimeouts(t *testing.T) {
 	c, err := Load(env(nil))
 	if err != nil {

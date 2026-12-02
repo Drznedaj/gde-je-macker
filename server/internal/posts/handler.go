@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -79,17 +78,8 @@ func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
-		mediaSem: make(chan struct{}, mediaConcurrencyFromEnv()), mediaWait: mediaQueueWait,
+		mediaSem: make(chan struct{}, defaultMediaConcurrency), mediaWait: mediaQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
-}
-
-// mediaConcurrencyFromEnv reads MEDIA_MAX_CONCURRENT (1..1024); anything else
-// keeps the default.
-func mediaConcurrencyFromEnv() int {
-	if n, err := strconv.Atoi(os.Getenv("MEDIA_MAX_CONCURRENT")); err == nil && n >= 1 && n <= 1024 {
-		return n
-	}
-	return defaultMediaConcurrency
 }
 
 // SetMediaConcurrency caps simultaneous media responses. Call it before serving.

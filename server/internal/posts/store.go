@@ -59,23 +59,23 @@ type PhotoRef struct {
 // Post is the public view of a post. Coordinates are rounded (ADR 0002);
 // the exact point never leaves the database layer.
 type Post struct {
-	ID          string      `json:"id"`
-	Kind        string      `json:"kind,omitempty"` // empty only for a kept reunited post
-	Species     string      `json:"species,omitempty"`
-	Sex         string      `json:"sex,omitempty"`
-	Neutered    string      `json:"neutered,omitempty"`
-	GoesOutside string      `json:"goes_outside,omitempty"`
-	Name        string      `json:"name,omitempty"`
-	Description string      `json:"description"`
+	ID          string       `json:"id"`
+	Kind        string       `json:"kind,omitempty"` // empty only for a kept reunited post
+	Species     string       `json:"species,omitempty"`
+	Sex         string       `json:"sex,omitempty"`
+	Neutered    string       `json:"neutered,omitempty"`
+	GoesOutside string       `json:"goes_outside,omitempty"`
+	Name        string       `json:"name,omitempty"`
+	Description string       `json:"description"`
 	Point       *publicPoint `json:"last_seen_point,omitempty"`
-	LastSeenAt  *time.Time  `json:"last_seen_at,omitempty"`
-	Contact     string      `json:"contact,omitempty"` // omitted when the poster gave none (ADR 0003)
-	RadiusM     *int        `json:"radius_m,omitempty"`
-	Status      string      `json:"status"`
-	Photos      []PhotoRef  `json:"photos"`
-	CreatedAt   time.Time   `json:"created_at"`
-	ExpiresAt   time.Time   `json:"expires_at"`
-	Keep        bool        `json:"keep_after_reunion,omitempty"` // owner view of a reunited post
+	LastSeenAt  *time.Time   `json:"last_seen_at,omitempty"`
+	Contact     string       `json:"contact,omitempty"` // omitted when the poster gave none (ADR 0003)
+	RadiusM     *int         `json:"radius_m,omitempty"`
+	Status      string       `json:"status"`
+	Photos      []PhotoRef   `json:"photos"`
+	CreatedAt   time.Time    `json:"created_at"`
+	ExpiresAt   time.Time    `json:"expires_at"`
+	Keep        bool         `json:"keep_after_reunion,omitempty"` // owner view of a reunited post
 	// Chipped is yes, no or unknown. The chip number itself is never exposed.
 	Chipped string `json:"chipped,omitempty"`
 	// ChipMatches lists active posts of the opposite kind with the same chip.
@@ -526,8 +526,8 @@ func (s *Store) SweepRetention(ctx context.Context) (int64, error) {
 	var ids []string
 	var n int64
 	err := s.pool.QueryRow(ctx, `
-		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND ` + SweepableOrModeratable("") + ` AND expires_at < now() - $1::interval),
-			outc AS (` + outcomeInsert(closedOutcome, closedEnd, `posts p JOIN old ON old.id = p.id`, `p.status IN ('expired', 'removed')`) + ` RETURNING 1),
+		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND `+SweepableOrModeratable("")+` AND expires_at < now() - $1::interval),
+			outc AS (`+outcomeInsert(closedOutcome, closedEnd, `posts p JOIN old ON old.id = p.id`, `p.status IN ('expired', 'removed')`)+` RETURNING 1),
 		photos AS (SELECT pp.id::text AS id FROM post_photos pp JOIN old ON old.id = pp.post_id),
 		gone AS (DELETE FROM posts WHERE id IN (SELECT id FROM old) RETURNING id)
 		SELECT (SELECT coalesce(array_agg(id), '{}') FROM photos), (SELECT count(*) FROM gone)`,
