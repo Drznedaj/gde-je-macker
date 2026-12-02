@@ -58,8 +58,10 @@ function chipFields(uid, { chipped = 'unknown', found = false } = {}) {
   const input = el('input', { id: `${uid}-chip`, name: 'chip_number', inputMode: 'numeric', maxLength: 30, autocomplete: 'off' });
   input.setAttribute('aria-describedby', `${err.id} ${hint.id} ${uid}-p-chip`);
   const wrap = el('div', { id: `${uid}-chip-wrap`, hidden: chipped !== 'yes' },
-    el('label', {}, tr(el('span'), 'chip.number'), input), hint,
-    tr(el('small', { id: `${uid}-p-chip` }), 'chip.private'), err);
+    el('label', {}, tr(el('span'), 'chip.number'), input),
+    el('div', {}, hint),
+    el('div', {}, tr(el('small', { id: `${uid}-p-chip` }), 'chip.private')),
+    el('div', {}, err));
   const sync = (isFound = found) => { wrap.hidden = sel.value !== 'yes'; hint.hidden = !isFound; if (wrap.hidden) { input.value = ''; err.textContent = ''; } };
   sel.addEventListener('change', () => sync(!hint.hidden));
   const root = el('div', {}, el('label', {}, tr(el('span'), 'chipped'), sel), wrap);
