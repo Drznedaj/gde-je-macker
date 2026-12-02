@@ -69,8 +69,7 @@ func guardedClient() *http.Client {
 		if err != nil {
 			return errors.New("bad address")
 		}
-		ip := ap.Addr().Unmap()
-		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		if !publicAddr(ap.Addr()) {
 			return errors.New("non-public address refused")
 		}
 		return nil
@@ -82,6 +81,35 @@ func guardedClient() *http.Client {
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     60 * time.Second,
 	}}
+}
+
+// blocked lists global-looking ranges that are not public unicast hosts.
+// Zero network, CGNAT, IETF assignments, documentation, benchmarking, reserved,
+// NAT64, discard, Teredo, 6to4 and site-local ranges.
+var blocked = parsePrefixes("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
+	"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64",
+	"2001::/32", "2001:db8::/32", "2002::/16", "fec0::/10")
+
+func parsePrefixes(s ...string) []netip.Prefix {
+	out := make([]netip.Prefix, len(s))
+	for i, v := range s {
+		out[i] = netip.MustParsePrefix(v)
+	}
+	return out
+}
+
+// publicAddr reports whether ip is a public unicast address.
+func publicAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, p := range blocked {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

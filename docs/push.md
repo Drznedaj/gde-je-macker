@@ -11,7 +11,7 @@ Payloads are encrypted for the device (RFC 8291) and signed with a VAPID key (RF
 | `VAPID_PRIVATE_KEY` | base64url, 32-byte scalar. Secret: never commit, never log |
 | `VAPID_SUBJECT` | `https:` or `mailto:` URL the push services may contact. Pick one you control; it is not hard-coded |
 
-The server refuses to start unless all three are set and the pair matches. Only ENV=development or ENV=test
+The server refuses to start unless all three are set and the key pair is well formed and matches (a malformed or mismatched pair stops startup). Only ENV=development or ENV=test
 may leave all three empty; web push is then off and no vapid-key endpoint exists.
 
 ## Generate a key pair
@@ -42,6 +42,6 @@ therefore makes every existing subscription unusable: push services reject sends
 - 201: delivered to the push service. 404 or 410: the subscription is gone and gets deleted. 413: logged and
   dropped, subscription kept. 429 and 5xx: retried (1 s, 2 s, or the `Retry-After` value up to 30 s), 3 tries at most.
 - Each request times out after 10 s. `TTL` is 24 h and `Urgency` is `high` for owner push.
-- Only https endpoints on public addresses are contacted; redirects are not followed.
+- Only https endpoints on public addresses are contacted (loopback, private, link-local, CGNAT, benchmarking, documentation, reserved, NAT64, 6to4, Teredo and multicast ranges are refused); redirects are not followed.
 - Logs contain the push service host and status only, never the endpoint URL, keys or payload.
 - Payloads hold the notification type, post id and a short Serbian title; at most 3993 bytes.
