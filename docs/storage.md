@@ -36,6 +36,29 @@ The Hetzner pages we could read do not state the S3 region string; the location 
 If the first request fails with an authorization or region error, check the console or the Hetzner docs.
 R2 accepts `auto` (and `us-east-1`). The `eu` in R2 is the jurisdiction in the endpoint host.
 
+Optional deadlines (Go durations): `S3_PUT_TIMEOUT` (default `30s`, one Put) and `S3_TIMEOUT` (default `10s`,
+each Get, Stat, Delete and List page; for Get it also covers reading the body). They sit on top of the
+transport timeouts. A timed-out upload answers `503` with `Retry-After` and is not counted against the
+30-per-hour limit; a timed-out media read answers `503` too.
+
+## Ordering rule: no storage call inside a DB transaction
+
+Slow object storage must never hold a database connection. Photos are checked (read) before a transaction
+opens, and files are deleted only after the transaction committed (post delete, reunite, keep strip, edit that
+drops a photo, retention sweep). A failed delete leaves an orphan object, which the orphan sweep removes
+later; the reverse (a row pointing at a missing object) cannot happen. Uploads write the object first and
+attach it to a post later in a short transaction.
+
+## Caching
+
+`GET /api/v1/media/{uuid}.webp` sends `Cache-Control: public, max-age=300, must-revalidate` and an `ETag`.
+Ids are random and a photo never changes, so a long `immutable` lifetime would be safe for content, but we
+cannot purge browsers or proxies: a photo of a deleted post (owner delete, reunite, retention sweep) would
+stay visible for as long as the lifetime. Five minutes bounds that, and after it the revalidation
+(`If-None-Match`) reaches the server, which answers `404` for a photo that is no longer public (never a `304`
+or a `200` for one). The server checks that the post is public on every request. `Range` requests are
+supported for both drivers (`206`, `416`, `Accept-Ranges: bytes`).
+
 ## Bucket setup (ops, once)
 
 Create the bucket as **private** in the Hetzner console, and create an S3 credential. Hetzner credentials are
@@ -91,7 +114,7 @@ Read on 2026-11-30 from the Hetzner pages (no web access beyond that, so nothing
 - The FAQ at <https://docs.hetzner.com/storage/object-storage/faq/> returned 404 when fetched.
 
 Impact is small either way: the server downloads each photo from the bucket once per request, but browsers
-cache them for a year (`immutable`), and photos are about 100 KB.
+cache them for five minutes (see Caching), and photos are about 100 KB.
 
 ### Manual check, once a real bucket exists
 

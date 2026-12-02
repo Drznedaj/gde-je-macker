@@ -2,6 +2,7 @@
 package posts
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -38,6 +39,11 @@ const (
 	// OrphanPhotoAge is how long an upload may stay unattached to a post.
 	OrphanPhotoAge = time.Hour
 
+	// maxServedPhoto bounds what the media handler holds in memory per request.
+	maxServedPhoto = 8 << 20
+	// mediaCacheControl keeps a deleted photo from living long in caches (docs/storage.md, Caching).
+	mediaCacheControl = "public, max-age=300, must-revalidate"
+
 	defaultLimit = 100
 	maxLimit     = 500
 )
@@ -49,6 +55,8 @@ type Handler struct {
 	now   func() time.Time
 
 	limits      *msgLimits
+	chipLimits  *msgLimits // chip claim attempts per post and sender per day
+	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
 	photoSem    chan struct{}
 	photoWait   time.Duration
@@ -60,7 +68,7 @@ type Handler struct {
 // New creates a Handler that keeps photos in the given storage driver.
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
-		limits: newMsgLimits(), photoLimits: newPhotoLimits(),
+		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
 }
@@ -213,6 +221,16 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = h.store.SavePhoto(r.Context(), id, res.WebP)
 	}
+	if storage.IsTimeout(err) {
+		// Slow object storage is not the client's fault: same answer as a busy server.
+		if h.photoLimits != nil {
+			h.photoLimits.refund("photos", limitKey)
+		}
+		h.log.Warn("photo save timed out", "reason", httpapi.SafeErr(err))
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
 	if err != nil {
 		h.internal(w, "photo save failed", err)
 		return
@@ -280,22 +298,34 @@ func (h *Handler) servePhoto(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
+	var body []byte
+	if err == nil {
+		defer f.Close()
+		// Photos are small re-encoded WebP, so the body is read once and served
+		// from memory; http.ServeContent then does Range (206/416), If-None-Match
+		// and HEAD the same way for both drivers.
+		body, err = io.ReadAll(io.LimitReader(f, maxServedPhoto+1))
+		if err == nil && len(body) > maxServedPhoto {
+			err = errors.New("stored photo too large")
+		}
+	}
+	if storage.IsTimeout(err) {
+		h.log.Warn("photo read timed out", "reason", httpapi.SafeErr(err))
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
 	if err != nil {
 		h.internal(w, "photo read failed", err)
 		return
 	}
-	defer f.Close()
 	w.Header().Set("Content-Type", "image/webp") // never the stored type: only WebP is ever written
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// The id is random and a photo never changes, so it can be cached for good.
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	if meta.Size >= 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
-	}
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, f)
-	}
+	// Short on purpose: a deleted photo must not stay alive in caches for long,
+	// and we cannot purge browsers or proxies. The ETag makes revalidation cheap.
+	w.Header().Set("Cache-Control", mediaCacheControl)
+	w.Header().Set("ETag", `"`+strconv.FormatInt(int64(len(body)), 16)+"-"+strconv.FormatInt(meta.ModTime.UnixNano(), 16)+`"`)
+	http.ServeContent(w, r, "", meta.ModTime, bytes.NewReader(body))
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -308,6 +338,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, errs)
 		return
 	}
+	if v.chipDigits != "" && !h.chipSets.allow(r, h.trusted, "", h.now()) {
+		w.Header().Set("Retry-After", "86400")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	p, token, err := h.store.Create(r.Context(), v)
 	var ve validationError
 	switch {
@@ -317,6 +352,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internal(w, "create post failed", err)
 		return
+	}
+	if v.chipDigits != "" {
+		h.notifyChipMatch(p.ID)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, struct {
@@ -334,6 +372,8 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	// A valid X-Manage-Token selects the owner view (incl. keep_after_reunion);
 	// a missing or wrong token gives the public response, never an error.
 	owner := false
+	// The response differs by token, so caches must key on it.
+	w.Header().Add("Vary", "X-Manage-Token")
 	if tok := r.Header.Get("X-Manage-Token"); tok != "" {
 		var err error
 		if owner, err = h.store.Authorize(r.Context(), id, tok); err != nil {
@@ -345,7 +385,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if !owner {
 		p.Keep = false
 	} else {
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
 	switch {
 	case errors.Is(err, errNotFound):
@@ -353,6 +393,17 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internal(w, "get post failed", err)
 	default:
+		if owner {
+			// Possible chip matches are for the owner only (ADR 0006).
+			_, ms, err := h.store.ChipMatches(r.Context(), id, false)
+			if err != nil {
+				h.internal(w, "chip match lookup failed", err)
+				return
+			}
+			for _, m := range ms {
+				p.ChipMatches = append(p.ChipMatches, m.ID)
+			}
+		}
 		writeJSON(w, http.StatusOK, p)
 	}
 }
@@ -438,7 +489,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	errs := fieldErrors{}
-	if in.Description == nil && in.Contact == nil && in.PhotoIDs == nil {
+	if in.Description == nil && in.Contact == nil && in.PhotoIDs == nil && in.Chipped == nil && in.ChipNumber == nil {
 		errs["body"] = "nothing to update"
 	}
 	if in.Description != nil {
@@ -451,12 +502,26 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 			errs["contact"] = problem
 		}
 	}
+	if in.Chipped != nil {
+		validateEnum("chipped", *in.Chipped, tri, errs)
+	}
+	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" {
+		// Format is checked here; whether the post may carry a number (chipped = yes) in the store.
+		if _, problem := normalizeChip(*in.ChipNumber); problem != "" {
+			errs["chip_number"] = problem
+		}
+	}
 	var photoIDs []string
 	if in.PhotoIDs != nil {
 		photoIDs = validatePhotoIDs(*in.PhotoIDs, errs)
 	}
 	if len(errs) > 0 {
 		writeValidation(w, errs)
+		return
+	}
+	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" && !h.chipSets.allow(r, h.trusted, id, h.now()) {
+		w.Header().Set("Retry-After", "86400")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	p, err := h.store.Update(r.Context(), id, in, contact, photoIDs)
@@ -469,6 +534,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internal(w, "update post failed", err)
 	default:
+		if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" {
+			h.notifyChipMatch(id)
+		}
 		writeJSON(w, http.StatusOK, p)
 	}
 }

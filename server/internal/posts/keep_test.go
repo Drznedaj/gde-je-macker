@@ -101,7 +101,7 @@ func TestReuniteKeepStripsToNameAndCover(t *testing.T) {
 	want := map[string]any{ // everything except the values checked separately below
 		"kind": nil, "species": nil, "sex": "unknown", "neutered": "unknown", "goes_outside": "unknown",
 		"description": "", "last_seen_point": nil, "last_seen_at": nil, "contact": nil,
-		"density": nil, "radius_m": nil, "alert_stage": "none",
+		"density": nil, "radius_m": nil, "alert_stage": "none", "chipped": "unknown", "chip_hmac": nil,
 		"status": "reunited", "keep_after_reunion": true, "name": "Maca", "id": p.ID,
 	}
 	for k, v := range want {

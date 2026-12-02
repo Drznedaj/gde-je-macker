@@ -55,15 +55,44 @@ paths:
           schema:
             type: string
             pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$'
+        - name: Range
+          in: header
+          required: false
+          description: "Single byte range, for example bytes=0-1023 or bytes=1024-"
+          schema: { type: string }
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
       responses:
         "200":
           description: The photo
           headers:
-            Cache-Control: { schema: { type: string }, description: "public, max-age=31536000, immutable (ids are random and photos never change)" }
+            Cache-Control: { schema: { type: string }, description: "public, max-age=300, must-revalidate (short on purpose, so a deleted photo leaves caches quickly)" }
+            ETag: { schema: { type: string } }
+            Accept-Ranges: { schema: { type: string }, description: bytes }
           content:
             image/webp:
               schema: { type: string, format: binary }
-        "404": { description: "Unknown name, photo not found, or its post is not public" }
+        "206":
+          description: The requested byte range
+          headers:
+            Content-Range: { schema: { type: string }, description: "bytes first-last/size" }
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        "304": { description: "Not modified (If-None-Match matched the ETag)" }
+        "404": { description: "Unknown name, photo not found, or its post is not public (also for conditional requests)" }
+        "416":
+          description: Range not satisfiable
+          headers:
+            Content-Range: { schema: { type: string }, description: "bytes */size" }
+        "503":
+          description: Object storage did not answer in time
+          headers:
+            Retry-After: { schema: { type: string } }
   /posts:
     get:
       summary: List active posts in a bounding box (moderation pending or approved; held and rejected are hidden)
@@ -96,18 +125,21 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PostCreated" }
         "422": { description: Validation error (for example point outside Serbia) }
-        "429": { description: Rate limited }
+        "429": { description: "Rate limited, or more than 5 chip numbers set by this sender today" }
   /posts/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     get:
       summary: Get one post
-      description: With a valid X-Manage-Token header the owner view is returned (including a reunited post and `keep_after_reunion`). A missing or wrong token gives the public response.
+      description: With a valid X-Manage-Token header the owner view is returned (including a reunited post and `keep_after_reunion`). A missing or wrong token gives the public response. The owner view also carries `chip_matches` (other active posts with the same microchip, never public) and `status` is the real status (for example `reunited`).
       parameters:
         - { name: X-Manage-Token, in: header, required: false, schema: { type: string } }
       responses:
         "200":
           description: OK
+          headers:
+            Vary: { schema: { type: string }, description: "Always X-Manage-Token: the body depends on it." }
+            Cache-Control: { schema: { type: string }, description: "private, no-store when the manage token is valid." }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Post" }
@@ -123,6 +155,8 @@ paths:
       responses:
         "200": { description: OK }
         "401": { description: Missing or wrong token }
+        "422": { description: "Validation error, for example a chip number that is not 15 digits or a chip number on a post that is not chipped = yes" }
+        "429": { description: "More than 5 chip numbers set by this sender today, or more than 3 on this post" }
     delete:
       summary: Delete a post (requires manage token)
       security: [ { manageToken: [] } ]
@@ -137,7 +171,9 @@ paths:
       description: >
         Only the holder of the manage token can read it. The response is the same whether or not the
         automated text check holds the message for a human. Rate limited per post and per client in
-        memory; no IP or user agent is stored or logged.
+        memory; no IP or user agent is stored or logged. On a found post the sender may add `chip_number`;
+        the server only records whether it matches the post's chip (`chip_verified` in the owner's list) and
+        never tells the sender. At most 5 chip attempts per post and sender per day (ADR 0006).
       requestBody:
         required: true
         content:
@@ -154,8 +190,8 @@ paths:
                   id: { type: string, format: uuid }
                   created_at: { type: string, format: date-time }
         "404": { description: "Post not found, held, rejected or no longer active" }
-        "422": { description: "Body missing or not 1-500 characters" }
-        "429": { description: Rate limited }
+        "422": { description: "Body missing or not 1-500 characters, or chip_number not 15 digits or sent to a lost post" }
+        "429": { description: "Rate limited, or more than 5 chip attempts for this post today" }
     get:
       summary: List messages, newest first, and mark them read (requires manage token)
       description: Only pending and approved messages are listed; held ones wait for a human. `read_at` is the state before this request.
@@ -372,12 +408,16 @@ components:
         last_seen_at: { type: string, format: date-time }
         contact: { type: string, minLength: 3, maxLength: 200, description: "Optional and public if given (ADR 0003). Omit or send an empty string for none." }
         photo_ids: { type: array, maxItems: 10, items: { type: string, format: uuid } }
+        chipped: { $ref: "#/components/schemas/TriState" }
+        chip_number: { type: string, writeOnly: true, description: "Optional, only with chipped = yes. 15 digits, spaces ignored (ISO 11784/11785), else 422. Only a keyed hash is stored; it is never returned (ADR 0006)." }
     PostUpdate:
       type: object
       properties:
         description: { type: string, maxLength: 2000 }
         contact: { type: string, minLength: 3, maxLength: 200, description: "An empty string removes the contact." }
         photo_ids: { type: array, maxItems: 10, items: { type: string, format: uuid } }
+        chipped: { $ref: "#/components/schemas/TriState" }
+        chip_number: { type: string, writeOnly: true, description: "Same rules as on create. An empty string removes the number; setting chipped to no or unknown also removes it." }
     Post:
       type: object
       properties:
@@ -399,6 +439,8 @@ components:
         photos: { type: array, items: { $ref: "#/components/schemas/PhotoRef" } }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+        chipped: { $ref: "#/components/schemas/TriState", description: "Public. The chip number itself is never in any response. Omitted on a kept reunited post." }
+        chip_matches: { type: array, items: { type: string, format: uuid }, description: "Owner view only: ids of active posts of the opposite kind with the same chip number. Never public." }
         keep_after_reunion: { type: boolean, description: "Only in owner responses, true for a kept reunited post (then only id, status, name and photos are set)." }
     PostCreated:
       allOf:
@@ -411,6 +453,7 @@ components:
       required: [body]
       properties:
         body: { type: string, minLength: 1, maxLength: 500 }
+        chip_number: { type: string, writeOnly: true, description: "Found posts only. 15 digits, spaces ignored. Checked against the post's chip; the number is not stored." }
     Message:
       type: object
       required: [id, body, created_at, read_at]
@@ -419,6 +462,7 @@ components:
         body: { type: string }
         created_at: { type: string, format: date-time }
         read_at: { type: string, format: date-time, nullable: true }
+        chip_verified: { type: boolean, description: "True when the sender gave the post's correct chip number." }
     OwnerPush:
       type: object
       required: [transport, endpoint]

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"time"
 )
@@ -56,6 +57,40 @@ type Config struct {
 	Bucket    string
 	AccessKey string
 	SecretKey string
+	// Overall per-request deadlines of the s3 driver; zero means the default.
+	PutTimeout time.Duration // S3_PUT_TIMEOUT, default 30s
+	OpTimeout  time.Duration // S3_TIMEOUT (Get, Stat, Delete, each List page), default 10s
+}
+
+// Default S3 deadlines, on top of the transport timeouts.
+const (
+	DefaultPutTimeout = 30 * time.Second
+	DefaultOpTimeout  = 10 * time.Second
+)
+
+func orDefault(d, def time.Duration) time.Duration {
+	if d <= 0 {
+		return def
+	}
+	return d
+}
+
+// IsTimeout reports whether err came from a deadline or a network timeout, so
+// callers can answer 503 (try again later) instead of 500.
+func IsTimeout(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+}
+
+func parseTimeout(name, v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid %s %q (want a positive duration such as 30s)", name, v)
+	}
+	return d, nil
 }
 
 // LoadConfig reads PHOTO_STORAGE and the S3_* variables. photoDir is the disk
@@ -77,6 +112,13 @@ func LoadConfig(lookup func(string) (string, bool), photoDir string) (Config, er
 	}
 	c.Endpoint, c.Region, c.Bucket = get("S3_ENDPOINT"), get("S3_REGION"), get("S3_BUCKET")
 	c.AccessKey, c.SecretKey = get("S3_ACCESS_KEY"), get("S3_SECRET_KEY")
+	var err error
+	if c.PutTimeout, err = parseTimeout("S3_PUT_TIMEOUT", get("S3_PUT_TIMEOUT")); err != nil {
+		return Config{}, err
+	}
+	if c.OpTimeout, err = parseTimeout("S3_TIMEOUT", get("S3_TIMEOUT")); err != nil {
+		return Config{}, err
+	}
 	var missing []string
 	for _, f := range []struct{ name, val string }{
 		{"S3_ENDPOINT", c.Endpoint}, {"S3_REGION", c.Region}, {"S3_BUCKET", c.Bucket},

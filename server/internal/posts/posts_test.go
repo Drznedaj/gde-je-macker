@@ -208,6 +208,7 @@ func newEnv(t *testing.T) *env {
 	}
 	dir := t.TempDir()
 	h := New(pool, storage.NewDisk(dir), quiet)
+	h.SetChipKey([]byte(testChipKey))
 	srv := httptest.NewServer(httpapi.NewRouter(pool, quiet, h.Mount))
 	t.Cleanup(srv.Close)
 	return &env{t: t, pool: pool, srv: srv, dir: dir, h: h}
@@ -349,7 +350,7 @@ func TestLifecycle(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/webp" {
 		t.Fatalf("photo not served: %v %v", err, resp)
 	}
-	if cc := resp.Header.Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+	if cc := resp.Header.Get("Cache-Control"); cc != "public, max-age=300, must-revalidate" {
 		t.Errorf("Cache-Control %q", cc)
 	}
 	if pb, _ := io.ReadAll(resp.Body); int64(len(pb)) != resp.ContentLength || len(pb) == 0 {

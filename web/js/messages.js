@@ -45,27 +45,35 @@ export function messageForm(p) {
   area.addEventListener('input', upd);
   const status = el('p', { role: 'status', className: 'msg-status' });
   const send = el('button', { type: 'submit', className: 'primary' }, t('msg.send'));
+  // Chip claim check: found posts only. The reply never says whether the number matched.
+  const chip = p.kind === 'found' ? el('input', { id: `${id}-chip`, inputMode: 'numeric', autocomplete: 'off', maxLength: 30 }) : null;
+  if (chip) chip.setAttribute('aria-describedby', `${id}-chip-note`);
   const form = el('form', { className: 'msg-form' },
     el('h3', {}, t('msg.title')),
     el('label', { htmlFor: area.id }, t('msg.label')), area,
     count,
     el('small', { id: `${id}-note` }, t('msg.note')),
+    chip ? el('label', { htmlFor: chip.id }, t('msg.chip_label')) : null, chip,
+    chip ? el('small', { id: `${id}-chip-note` }, t('msg.chip_note')) : null,
     el('div', { className: 'row' }, send), status);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = area.value.trim();
     if (!body || body.length > MESSAGE_MAX) { status.className = 'msg-status err'; status.textContent = t('msg.err_422'); return; }
+    const num = chip ? chip.value.replace(/\s+/g, '') : '';
+    if (num && !/^\d{15}$/.test(num)) { status.className = 'msg-status err'; status.textContent = t('msg.err_chip_422'); return; }
     send.disabled = true;
     try {
-      await sendMessage(p.id, body);
+      await sendMessage(p.id, body, num || undefined);
       area.value = '';
+      if (chip) chip.value = '';
       upd();
       status.className = 'msg-status ok';
       status.textContent = t('msg.sent');
     } catch (err) {
       const s = err instanceof ApiError ? err.status : 0;
       status.className = 'msg-status err';
-      status.textContent = t(s === 422 ? 'msg.err_422' : s === 429 ? 'msg.err_429' : s === 404 ? 'msg.err_404' : 'msg.err_generic');
+      status.textContent = t(s === 422 ? (num ? 'msg.err_chip_422' : 'msg.err_422') : s === 429 ? (num ? 'msg.err_chip_429' : 'msg.err_429') : s === 404 ? 'msg.err_404' : 'msg.err_generic');
     } finally { send.disabled = false; }
   });
   return form;
@@ -136,6 +144,7 @@ export function ownerInbox(postId, token, onBadToken) {
       });
       return el('li', { className: m.read_at ? '' : 'unread' },
         el('small', {}, fmtTime(m.created_at), m.read_at ? '' : ` · ${t('msg.new')}`),
+        m.chip_verified ? el('p', { className: 'chip-verified' }, el('b', {}, t('chip.verified'))) : null,
         el('p', {}, m.body), el('div', { className: 'row' }, del, rep));
     }));
   };

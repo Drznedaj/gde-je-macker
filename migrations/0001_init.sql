@@ -36,11 +36,15 @@ CREATE TABLE posts (
   reunited_at     timestamptz,                      -- kept posts: first day of the reunited month only
   expires_at      timestamptz NOT NULL,
   keep_after_reunion boolean NOT NULL DEFAULT false, -- poster opt-in, ADR 0005
+  chipped         text NOT NULL DEFAULT 'unknown' CHECK (chipped IN ('yes', 'no', 'unknown')), -- public
+  chip_hmac       bytea,                            -- HMAC-SHA256(CHIP_HMAC_KEY, 15 digits); never public, never in a response, cleared on reunite (ADR 0006)
+  CHECK (chip_hmac IS NULL OR char_length(encode(chip_hmac, 'hex')) = 64),
   CHECK (expires_at > created_at),
   -- A kept reunited post is stripped to name + cover photo (ADR 0005); every other post is complete.
   CHECK (
     (status = 'reunited' AND keep_after_reunion AND kind IS NULL AND species IS NULL
-       AND last_seen_point IS NULL AND last_seen_at IS NULL AND contact IS NULL AND description = '')
+       AND last_seen_point IS NULL AND last_seen_at IS NULL AND contact IS NULL AND description = ''
+       AND chip_hmac IS NULL)
     OR (kind IS NOT NULL AND species IS NOT NULL AND last_seen_point IS NOT NULL AND last_seen_at IS NOT NULL)
   )
 );
@@ -53,6 +57,7 @@ CREATE INDEX posts_public_recent_idx ON posts (created_at DESC)
 CREATE INDEX posts_expiry_idx ON posts (expires_at) WHERE status = 'active';
 CREATE INDEX posts_cleanup_idx ON posts (expires_at) WHERE status <> 'active';  -- retention sweep
 CREATE INDEX posts_pending_idx ON posts (created_at) WHERE moderation = 'pending';
+CREATE INDEX posts_chip_idx ON posts (chip_hmac) WHERE chip_hmac IS NOT NULL AND status = 'active';  -- lost/found chip matching
 CREATE INDEX posts_kept_idx ON posts (reunited_at DESC, id DESC) WHERE status = 'reunited' AND keep_after_reunion;  -- gallery
 
 CREATE TABLE post_photos (
@@ -101,6 +106,15 @@ CREATE TABLE push_subscriptions (
   last_seen  timestamptz NOT NULL DEFAULT now(),
   CHECK (transport <> 'webpush' OR (p256dh IS NOT NULL AND auth IS NOT NULL))
 );
+
+-- Remembers which lost/found chip pairs the lost owner was already pushed about, so a
+-- repeated edit does not push again (ADR 0006). Post ids only; gone with either post.
+CREATE TABLE chip_match_notified (
+  lost_id  uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  found_id uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  PRIMARY KEY (lost_id, found_id)
+);
+CREATE INDEX chip_match_notified_found_idx ON chip_match_notified (found_id);
 CREATE INDEX push_cells_gin ON push_subscriptions USING gin (cells);
 
 -- Calibration data: distance and class only, never the point and no link to a post.
@@ -154,7 +168,8 @@ CREATE TABLE post_messages (
   body       text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 500),
   moderation moderation_state NOT NULL DEFAULT 'pending',
   created_at timestamptz NOT NULL DEFAULT now(),
-  read_at    timestamptz
+  read_at    timestamptz,
+  chip_verified boolean NOT NULL DEFAULT false      -- sender gave the post's chip number; the number itself is never stored (ADR 0006)
 );
 CREATE INDEX post_messages_post_idx ON post_messages (post_id, created_at DESC);
 
@@ -170,5 +185,5 @@ CREATE TABLE post_owner_push (
 );
 
 -- +goose Down
-DROP TABLE IF EXISTS post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
+DROP TABLE IF EXISTS chip_match_notified, post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
 DROP TYPE IF EXISTS outcome_kind, density_class, alert_stage, moderation_stage, moderation_state, post_status, tri_state, pet_sex, species, post_kind;

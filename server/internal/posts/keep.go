@@ -96,6 +96,7 @@ func (s *Store) Reunite(ctx context.Context, id string, in reuniteInput) (reunit
 		for _, q := range []string{
 			`DELETE FROM post_messages WHERE post_id = $1`,
 			`DELETE FROM post_owner_push WHERE post_id = $1`,
+			`DELETE FROM chip_match_notified WHERE lost_id = $1 OR found_id = $1`,
 			// Open abuse reports survive: moderation still has to decide on them.
 			// The reports table holds only post id, reason and times; no message
 			// text or contact is stored there, so there is nothing to clear.
@@ -106,7 +107,7 @@ func (s *Store) Reunite(ctx context.Context, id string, in reuniteInput) (reunit
 		}
 		// expires_at is the moment the post stopped being active: the 14-day grace and the sweep count from it.
 		if _, err := tx.Exec(ctx, `UPDATE posts SET status = 'reunited', reunited_at = now(), expires_at = now(),
-			contact = NULL, updated_at = now() WHERE id = $1`, id); err != nil {
+			contact = NULL, chip_hmac = NULL, updated_at = now() WHERE id = $1`, id); err != nil {
 			return reuniteResult{}, err
 		}
 		if wantKeep {
@@ -174,7 +175,7 @@ func stripKept(ctx context.Context, tx pgx.Tx, id string, at time.Time) ([]strin
 	u := at.UTC()
 	month := time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
 	_, err = tx.Exec(ctx, `UPDATE posts SET keep_after_reunion = true, kind = NULL, species = NULL,
-		sex = 'unknown', neutered = 'unknown', goes_outside = 'unknown', description = '',
+		sex = 'unknown', neutered = 'unknown', goes_outside = 'unknown', chipped = 'unknown', chip_hmac = NULL, description = '',
 		last_seen_point = NULL, last_seen_at = NULL, contact = NULL, density = NULL, radius_m = NULL,
 		alert_stage = 'none', created_at = $2, updated_at = $2, reunited_at = $2, expires_at = $3
 		WHERE id = $1`, id, month, month.AddDate(0, 1, 0))

@@ -25,7 +25,7 @@ func TestReunitedPostsAreClosedToPushAndEdits(t *testing.T) {
 		if c := e.msg(p.ID, "late"); c != 404 {
 			t.Errorf("%s: message accepted: %d", name, c)
 		}
-		if _, _, err := e.h.store.AddMessage(ctx, p.ID, "late", "approved"); !errors.Is(err, errNotFound) {
+		if _, _, err := e.h.store.AddMessage(ctx, p.ID, "late", "approved", nil); !errors.Is(err, errNotFound) {
 			t.Errorf("%s: AddMessage after reunite: %v", name, err)
 		}
 		if n := e.count(`SELECT count(*) FROM post_messages WHERE post_id = $1`, p.ID); n != 0 {

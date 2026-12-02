@@ -31,7 +31,7 @@ const publicPredicate = `status = 'active' AND moderation IN ('pending', 'approv
 
 const postColumns = `id, kind::text, species::text, sex::text, neutered::text, goes_outside::text,
 	name, description, ST_Y(last_seen_point::geometry), ST_X(last_seen_point::geometry),
-	last_seen_at, contact, radius_m, status::text, created_at, expires_at, keep_after_reunion`
+	last_seen_at, contact, radius_m, status::text, created_at, expires_at, keep_after_reunion, chipped`
 
 var errNotFound = errors.New("not found")
 var errNotActive = errors.New("post is not active")
@@ -43,8 +43,9 @@ func (e validationError) Error() string { return "validation failed" }
 
 // Store is the Postgres-backed posts repository.
 type Store struct {
-	pool   *pgxpool.Pool
-	photos storage.Store
+	pool    *pgxpool.Pool
+	photos  storage.Store
+	chipKey []byte // HMAC key for chip numbers (see chip.go)
 }
 
 // PhotoRef is the public view of a photo.
@@ -75,6 +76,11 @@ type Post struct {
 	CreatedAt   time.Time   `json:"created_at"`
 	ExpiresAt   time.Time   `json:"expires_at"`
 	Keep        bool        `json:"keep_after_reunion,omitempty"` // owner view of a reunited post
+	// Chipped is yes, no or unknown. The chip number itself is never exposed.
+	Chipped string `json:"chipped,omitempty"`
+	// ChipMatches lists active posts of the opposite kind with the same chip.
+	// Manage view only; never in a public response.
+	ChipMatches []string `json:"chip_matches,omitempty"`
 }
 
 type publicPoint struct {
@@ -128,6 +134,17 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 	if err != nil {
 		return Post{}, "", err
 	}
+	var chip []byte
+	if v.chipDigits != "" {
+		if len(s.chipKey) == 0 {
+			return Post{}, "", errNoChipKey
+		}
+		chip = chipHash(s.chipKey, v.chipDigits)
+	}
+	dims, err := s.checkPhotos(ctx, v.PhotoIDs) // storage reads happen before the transaction opens
+	if err != nil {
+		return Post{}, "", err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Post{}, "", err
@@ -137,17 +154,18 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 	var id string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO posts (kind, species, sex, neutered, goes_outside, name, description,
-			last_seen_point, last_seen_at, contact, manage_token_hash, expires_at)
+			last_seen_point, last_seen_at, contact, manage_token_hash, expires_at, chipped, chip_hmac)
 		VALUES ($1::post_kind, $2::species, $3::pet_sex, $4::tri_state, $5::tri_state, NULLIF($6, ''), $7,
-			ST_SetSRID(ST_MakePoint($9, $8), 4326)::geography, $10, $11, $12, now() + $13::interval)
+			ST_SetSRID(ST_MakePoint($9, $8), 4326)::geography, $10, $11, $12, now() + $13::interval, $14, $15)
 		RETURNING id`,
 		v.Kind, v.Species, v.Sex, v.Neutered, v.GoesOutside, v.Name, v.Description,
 		v.lat, v.lon, *v.LastSeenAt, nilIfEmpty(v.contact), hash, fmt.Sprintf("%d seconds", int(DefaultLifetime.Seconds())),
+		v.Chipped, chip,
 	).Scan(&id)
 	if err != nil {
 		return Post{}, "", err
 	}
-	if _, err := s.setPhotos(ctx, tx, id, v.PhotoIDs); err != nil {
+	if _, err := s.setPhotos(ctx, tx, id, dims); err != nil {
 		return Post{}, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -157,23 +175,17 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 	return p, token, err
 }
 
-// setPhotos replaces the photos of a post with ids (in order) and returns the
-// ids that were dropped, whose files the caller removes after commit.
-func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []string) (dropped []string, err error) {
-	rows, err := tx.Query(ctx, `SELECT id::text FROM post_photos WHERE post_id = $1`, postID)
-	if err != nil {
-		return nil, err
-	}
-	old, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM post_photos WHERE post_id = $1`, postID); err != nil {
-		return nil, err
-	}
-	keep := map[string]bool{}
-	for i, id := range ids {
-		keep[id] = true
+// photoDim is a stored photo that passed checkPhotos.
+type photoDim struct {
+	id            string
+	width, height int
+}
+
+// checkPhotos confirms every id is a readable stored photo and reads its size.
+// It talks to storage, so callers run it before they open a transaction.
+func (s *Store) checkPhotos(ctx context.Context, ids []string) ([]photoDim, error) {
+	out := make([]photoDim, 0, len(ids))
+	for _, id := range ids {
 		f, _, err := s.photos.Get(ctx, photoKey(id))
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, validationError{fieldErrors{"photo_ids": "unknown photo " + id}}
@@ -186,8 +198,32 @@ func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []s
 		if err != nil {
 			return nil, validationError{fieldErrors{"photo_ids": "unreadable photo " + id}}
 		}
+		out = append(out, photoDim{id, cfg.Width, cfg.Height})
+	}
+	return out, nil
+}
+
+// setPhotos replaces the photos of a post with dims (in order) and returns the
+// ids that were dropped, whose files the caller removes after commit. It only
+// touches the database: no storage call may run inside the transaction.
+func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, dims []photoDim) (dropped []string, err error) {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM post_photos WHERE post_id = $1`, postID)
+	if err != nil {
+		return nil, err
+	}
+	old, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM post_photos WHERE post_id = $1`, postID); err != nil {
+		return nil, err
+	}
+	keep := map[string]bool{}
+	for i, d := range dims {
+		id := d.id
+		keep[id] = true
 		_, err = tx.Exec(ctx, `INSERT INTO post_photos (id, post_id, path, width, height, position)
-			VALUES ($1, $2, $3, $4, $5, $6)`, id, postID, id+".webp", cfg.Width, cfg.Height, i)
+			VALUES ($1, $2, $3, $4, $5, $6)`, id, postID, id+".webp", d.width, d.height, i)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return nil, validationError{fieldErrors{"photo_ids": "photo already in use " + id}}
@@ -209,7 +245,7 @@ func scanPost(row pgx.Row) (Post, error) {
 	var name, contact, kind, species *string
 	var lat, lon *float64
 	err := row.Scan(&p.ID, &kind, &species, &p.Sex, &p.Neutered, &p.GoesOutside, &name, &p.Description,
-		&lat, &lon, &p.LastSeenAt, &contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt, &p.Keep)
+		&lat, &lon, &p.LastSeenAt, &contact, &p.RadiusM, &p.Status, &p.CreatedAt, &p.ExpiresAt, &p.Keep, &p.Chipped)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Post{}, errNotFound
 	}
@@ -224,7 +260,7 @@ func scanPost(row pgx.Row) (Post, error) {
 	}
 	if kind == nil || species == nil || lat == nil || lon == nil {
 		// Kept reunited post: only id, status, keep flag, name and photo mean anything.
-		p.Sex, p.Neutered, p.GoesOutside, p.RadiusM = "", "", "", nil
+		p.Sex, p.Neutered, p.GoesOutside, p.RadiusM, p.Chipped = "", "", "", nil, ""
 		p.Photos = []PhotoRef{}
 		return p, nil
 	}
@@ -350,24 +386,55 @@ func (s *Store) Authorize(ctx context.Context, id, token string) (bool, error) {
 
 // Update applies a partial edit and returns the post.
 func (s *Store) Update(ctx context.Context, id string, in updateInput, contact string, photoIDs []string) (Post, error) {
+	var dims []photoDim
+	if in.PhotoIDs != nil {
+		var err error
+		if dims, err = s.checkPhotos(ctx, photoIDs); err != nil {
+			return Post{}, err
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Post{}, err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
-		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END, updated_at = now()
-			WHERE id = $1 AND status = 'active'`,
-		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact))
+	var curChipped string
+	err = tx.QueryRow(ctx, `SELECT chipped FROM posts WHERE id = $1 AND status = 'active' FOR UPDATE`, id).Scan(&curChipped)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Post{}, errNotFound
+	}
 	if err != nil {
 		return Post{}, err
 	}
-	if tag.RowsAffected() == 0 {
-		return Post{}, errNotFound
+	chipped := curChipped
+	if in.Chipped != nil {
+		chipped = *in.Chipped
+	}
+	// A chip number needs chipped = yes; leaving "yes" drops the stored hash.
+	setChip := in.ChipNumber != nil || chipped != "yes"
+	var chip []byte
+	if in.ChipNumber != nil {
+		digits, problem := validateChipNumber(in.ChipNumber, chipped == "yes")
+		if problem != "" {
+			return Post{}, validationError{fieldErrors{"chip_number": problem}}
+		}
+		if digits != "" {
+			if len(s.chipKey) == 0 {
+				return Post{}, errNoChipKey
+			}
+			chip = chipHash(s.chipKey, digits)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
+		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END,
+		chipped = $5, chip_hmac = CASE WHEN $6::boolean THEN $7::bytea ELSE chip_hmac END, updated_at = now()
+			WHERE id = $1`,
+		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact), chipped, setChip, chip); err != nil {
+		return Post{}, err
 	}
 	var dropped []string
 	if in.PhotoIDs != nil {
-		if dropped, err = s.setPhotos(ctx, tx, id, photoIDs); err != nil {
+		if dropped, err = s.setPhotos(ctx, tx, id, dims); err != nil {
 			return Post{}, err
 		}
 	}
