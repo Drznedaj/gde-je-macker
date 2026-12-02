@@ -146,6 +146,8 @@ function openForm() {
   if (!f.last_seen_at.value) f.last_seen_at.value = nowLocalInput();
   f.last_seen_at.max = nowLocalInput();
   done = false;
+  chip.sync(f.kind.value === 'found');
+  syncKind();
   if (!$('post-dlg').open) $('post-dlg').showModal();
   go(1);
 }
@@ -196,6 +198,7 @@ function paint() {
 function go(n) {
   step = Math.max(1, Math.min(STEPS, n));
   clearErrors();
+  syncKind(); // the kind radio can be preset by script (no change event), so labels follow it on every step change
   for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = s !== step;
   $('wz-done').hidden = true;
   $('wz-back').hidden = step === 1;
