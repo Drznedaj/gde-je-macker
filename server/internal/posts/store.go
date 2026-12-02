@@ -141,6 +141,10 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 		}
 		chip = chipHash(s.chipKey, v.chipDigits)
 	}
+	dims, err := s.checkPhotos(ctx, v.PhotoIDs) // storage reads happen before the transaction opens
+	if err != nil {
+		return Post{}, "", err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Post{}, "", err
@@ -161,7 +165,7 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 	if err != nil {
 		return Post{}, "", err
 	}
-	if _, err := s.setPhotos(ctx, tx, id, v.PhotoIDs); err != nil {
+	if _, err := s.setPhotos(ctx, tx, id, dims); err != nil {
 		return Post{}, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -171,23 +175,17 @@ func (s *Store) Create(ctx context.Context, v validated) (Post, string, error) {
 	return p, token, err
 }
 
-// setPhotos replaces the photos of a post with ids (in order) and returns the
-// ids that were dropped, whose files the caller removes after commit.
-func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []string) (dropped []string, err error) {
-	rows, err := tx.Query(ctx, `SELECT id::text FROM post_photos WHERE post_id = $1`, postID)
-	if err != nil {
-		return nil, err
-	}
-	old, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM post_photos WHERE post_id = $1`, postID); err != nil {
-		return nil, err
-	}
-	keep := map[string]bool{}
-	for i, id := range ids {
-		keep[id] = true
+// photoDim is a stored photo that passed checkPhotos.
+type photoDim struct {
+	id            string
+	width, height int
+}
+
+// checkPhotos confirms every id is a readable stored photo and reads its size.
+// It talks to storage, so callers run it before they open a transaction.
+func (s *Store) checkPhotos(ctx context.Context, ids []string) ([]photoDim, error) {
+	out := make([]photoDim, 0, len(ids))
+	for _, id := range ids {
 		f, _, err := s.photos.Get(ctx, photoKey(id))
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, validationError{fieldErrors{"photo_ids": "unknown photo " + id}}
@@ -200,8 +198,32 @@ func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, ids []s
 		if err != nil {
 			return nil, validationError{fieldErrors{"photo_ids": "unreadable photo " + id}}
 		}
+		out = append(out, photoDim{id, cfg.Width, cfg.Height})
+	}
+	return out, nil
+}
+
+// setPhotos replaces the photos of a post with dims (in order) and returns the
+// ids that were dropped, whose files the caller removes after commit. It only
+// touches the database: no storage call may run inside the transaction.
+func (s *Store) setPhotos(ctx context.Context, tx pgx.Tx, postID string, dims []photoDim) (dropped []string, err error) {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM post_photos WHERE post_id = $1`, postID)
+	if err != nil {
+		return nil, err
+	}
+	old, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM post_photos WHERE post_id = $1`, postID); err != nil {
+		return nil, err
+	}
+	keep := map[string]bool{}
+	for i, d := range dims {
+		id := d.id
+		keep[id] = true
 		_, err = tx.Exec(ctx, `INSERT INTO post_photos (id, post_id, path, width, height, position)
-			VALUES ($1, $2, $3, $4, $5, $6)`, id, postID, id+".webp", cfg.Width, cfg.Height, i)
+			VALUES ($1, $2, $3, $4, $5, $6)`, id, postID, id+".webp", d.width, d.height, i)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return nil, validationError{fieldErrors{"photo_ids": "photo already in use " + id}}
@@ -364,6 +386,13 @@ func (s *Store) Authorize(ctx context.Context, id, token string) (bool, error) {
 
 // Update applies a partial edit and returns the post.
 func (s *Store) Update(ctx context.Context, id string, in updateInput, contact string, photoIDs []string) (Post, error) {
+	var dims []photoDim
+	if in.PhotoIDs != nil {
+		var err error
+		if dims, err = s.checkPhotos(ctx, photoIDs); err != nil {
+			return Post{}, err
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Post{}, err
@@ -405,7 +434,7 @@ func (s *Store) Update(ctx context.Context, id string, in updateInput, contact s
 	}
 	var dropped []string
 	if in.PhotoIDs != nil {
-		if dropped, err = s.setPhotos(ctx, tx, id, photoIDs); err != nil {
+		if dropped, err = s.setPhotos(ctx, tx, id, dims); err != nil {
 			return Post{}, err
 		}
 	}

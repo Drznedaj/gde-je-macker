@@ -2,6 +2,7 @@
 package posts
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -37,6 +38,11 @@ const (
 	photosPerClient = 30
 	// OrphanPhotoAge is how long an upload may stay unattached to a post.
 	OrphanPhotoAge = time.Hour
+
+	// maxServedPhoto bounds what the media handler holds in memory per request.
+	maxServedPhoto = 8 << 20
+	// mediaCacheControl keeps a deleted photo from living long in caches (docs/storage.md, Caching).
+	mediaCacheControl = "public, max-age=300, must-revalidate"
 
 	defaultLimit = 100
 	maxLimit     = 500
@@ -215,6 +221,16 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = h.store.SavePhoto(r.Context(), id, res.WebP)
 	}
+	if storage.IsTimeout(err) {
+		// Slow object storage is not the client's fault: same answer as a busy server.
+		if h.photoLimits != nil {
+			h.photoLimits.refund("photos", limitKey)
+		}
+		h.log.Warn("photo save timed out", "reason", httpapi.SafeErr(err))
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
 	if err != nil {
 		h.internal(w, "photo save failed", err)
 		return
@@ -282,22 +298,34 @@ func (h *Handler) servePhoto(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
+	var body []byte
+	if err == nil {
+		defer f.Close()
+		// Photos are small re-encoded WebP, so the body is read once and served
+		// from memory; http.ServeContent then does Range (206/416), If-None-Match
+		// and HEAD the same way for both drivers.
+		body, err = io.ReadAll(io.LimitReader(f, maxServedPhoto+1))
+		if err == nil && len(body) > maxServedPhoto {
+			err = errors.New("stored photo too large")
+		}
+	}
+	if storage.IsTimeout(err) {
+		h.log.Warn("photo read timed out", "reason", httpapi.SafeErr(err))
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
 	if err != nil {
 		h.internal(w, "photo read failed", err)
 		return
 	}
-	defer f.Close()
 	w.Header().Set("Content-Type", "image/webp") // never the stored type: only WebP is ever written
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// The id is random and a photo never changes, so it can be cached for good.
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	if meta.Size >= 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
-	}
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, f)
-	}
+	// Short on purpose: a deleted photo must not stay alive in caches for long,
+	// and we cannot purge browsers or proxies. The ETag makes revalidation cheap.
+	w.Header().Set("Cache-Control", mediaCacheControl)
+	w.Header().Set("ETag", `"`+strconv.FormatInt(int64(len(body)), 16)+"-"+strconv.FormatInt(meta.ModTime.UnixNano(), 16)+`"`)
+	http.ServeContent(w, r, "", meta.ModTime, bytes.NewReader(body))
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
