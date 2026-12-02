@@ -66,7 +66,8 @@ input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(-
 /* ---- Mobile shell (story 029): phones are map-first, >= 768 px is list column + map ---- */
 :root{--actions-h:76px}
 .badge{flex:none}
-.chrome{position:fixed;top:0;left:0;right:0;z-index:6;padding:8px 8px 0;display:grid;gap:8px;pointer-events:none}
+.chrome{position:fixed;top:0;left:0;right:0;z-index:6;padding:8px 8px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;pointer-events:none}
+.searchbar>*{min-width:0}.searchbar .langbtn{flex:none}
 .chrome>*{pointer-events:auto}
 .searchbar{display:flex;align-items:center;gap:8px;min-height:52px;padding:4px 8px 4px 16px;background:var(--surface);border-radius:var(--radius-bar);box-shadow:var(--shadow-bar)}
 .brandbox{flex:1;min-width:0}
