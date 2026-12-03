@@ -1,0 +1,13 @@
+# LOCAL DRY RUN ONLY, never on the VM. Layered over compose.yml:
+#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml up -d --build
+# - own project name (gdm-dry), so it cannot collide with a production-named stack or its volumes;
+# - published ports come from DEV_HTTP_PORT / DEV_HTTPS_PORT (defaults 8080 / 8443) for
+#   machines where 80/443 are busy, and are bound to localhost only. Set them to 80 and 443 in
+#   deploy/.env if those are free: Caddy's http->https redirect assumes the standard ports.
+name: gdm-dry
+
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:${DEV_HTTP_PORT:-8080}:80"
+      - "127.0.0.1:${DEV_HTTPS_PORT:-8443}:443"

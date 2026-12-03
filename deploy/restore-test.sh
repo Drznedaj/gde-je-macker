@@ -24,10 +24,11 @@ done
 export AWS_ACCESS_KEY_ID=$BACKUP_S3_ACCESS_KEY
 export AWS_SECRET_ACCESS_KEY=$BACKUP_S3_SECRET_KEY
 export AWS_DEFAULT_REGION=$BACKUP_S3_REGION
-s3() { aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 "$@"; }
+s3() { "${AWS_BIN:-aws}" --endpoint-url "$BACKUP_S3_ENDPOINT" s3 "$@"; }
 BUCKET="s3://$BACKUP_S3_BUCKET/backups"
 
 DC=(docker compose -f deploy/compose.yml)
+[ -z "${COMPOSE_OVERRIDE:-}" ] || DC+=(-f "$COMPOSE_OVERRIDE") # local dry run: deploy/compose.dev.yml
 dbname="restore_test_$$"
 tmp=$(mktemp -d)
 chmod 700 "$tmp"
@@ -50,14 +51,18 @@ s3 cp --only-show-errors "$BUCKET/$key" "$tmp/backup.age"
 psql_db() { "${DC[@]}" exec -T db psql -U macker -d "$dbname" -v ON_ERROR_STOP=1 -tA "$@"; }
 "${DC[@]}" exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \"$dbname\""
 # Decrypt straight into pg_restore: the plaintext dump never touches the disk.
-age -d -i "$AGE_IDENTITY" "$tmp/backup.age" | "${DC[@]}" exec -T db pg_restore -U macker -d "$dbname" --no-owner --exit-on-error
+"${AGE_BIN:-age}" -d -i "$AGE_IDENTITY" "$tmp/backup.age" | "${DC[@]}" exec -T db pg_restore -U macker -d "$dbname" --no-owner --exit-on-error
 
 echo "row counts (public schema):"
 counts=$(psql_db -F ' ' -c "SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'spatial_ref_sys' ORDER BY 1")
 echo "$counts"
 
 ntables=$(echo "$counts" | grep -c . || true)
-[ "$ntables" -ge 10 ] || { echo "FAIL: only $ntables tables restored (expected at least 10)" >&2; exit 1; }
+# Compare with the live database instead of a hard-coded number, so adding a table never
+# breaks this check. (A backup older than a schema change may differ: re-run after a new backup.)
+live=$("${DC[@]}" exec -T db psql -U macker -d macker -v ON_ERROR_STOP=1 -tA -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'spatial_ref_sys'")
+[ "$ntables" -ge 1 ] || { echo "FAIL: no tables restored" >&2; exit 1; }
+[ "$ntables" -eq "$live" ] || { echo "FAIL: restored $ntables tables, the live database has $live" >&2; exit 1; }
 posts=$(echo "$counts" | awk '$1 == "posts" {print $2}')
 [ -n "$posts" ] || { echo "FAIL: table posts missing from the restore" >&2; exit 1; }
 [ "$posts" -ge "${MIN_POSTS:-0}" ] || { echo "FAIL: posts has $posts rows, expected at least ${MIN_POSTS}" >&2; exit 1; }

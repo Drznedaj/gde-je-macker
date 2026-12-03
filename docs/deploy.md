@@ -8,7 +8,7 @@ All commands below run on the VM as the `deploy` user, in `/opt/gde-je-macker`.
 
 ## Pinned images
 
-Base images are pinned by digest. The repository ships all-zero placeholder digests (`@sha256:000...`) in `deploy/compose.yml` and `server/Dockerfile` because they must be resolved on a machine with Docker and network access. Do this once, then commit the result:
+Base images in `deploy/compose.yml` and `server/Dockerfile` are pinned to the multi-arch index digest (`image:tag@sha256:...`); the tag stays in a `# tag:` comment above each line. To bump one (security updates, deliberately, never by floating tags):
 
 ```
 docker buildx imagetools inspect caddy:2.8-alpine
@@ -17,7 +17,19 @@ docker buildx imagetools inspect golang:1.26-alpine
 docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot
 ```
 
-Copy each `Digest:` line over the matching placeholder. Refresh them deliberately (security updates), never by floating tags.
+Copy the top-level `Digest:` line (the one under `MediaType: ...index...`, not a per-platform manifest) over the old digest, run the dry run below, and commit. Note `postgis/postgis:16-3.4` is a single-arch (amd64) image upstream; on ARM hosts it runs emulated.
+
+## Local dry run
+
+Run this before renting a VM. Never run it against the shared dev database container.
+
+1. Create a throwaway `deploy/.env` (gitignored; delete it afterwards): `ENV=production`, `SITE_DOMAIN=localhost`, `POSTGRES_PASSWORD`, `CHIP_HMAC_KEY` (`openssl rand -hex 32`), a real VAPID pair (`cd server && go run ./cmd/vapid-keygen`; the server will not start without it), dummy `S3_*` values, and `COMPOSE_OVERRIDE=deploy/compose.dev.yml` (makes the scripts use the dev override too).
+2. `deploy/compose.dev.yml` is a dev-only override: it renames the project to `gdm-dry` (so volumes never collide) and publishes ports on 127.0.0.1 from `DEV_HTTP_PORT`/`DEV_HTTPS_PORT` (default 8080/8443; set 80/443 if free, because Caddy's http->https redirect assumes the standard ports). Start: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml up -d --build`, then `make deploy-migrate`. A second `make deploy-migrate` must fail with "schema already exists" and change nothing.
+3. Copy Caddy's local root: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt`, then `make deploy-verify URL=https://localhost CACERT=./root.crt SKIP_PORT_CHECKS=1`.
+4. Backup and restore: create an age pair (`age-keygen -o key.txt`), put the public key in `BACKUP_AGE_RECIPIENT`, point `BACKUP_S3_*` at a local S3 (MinIO, or any stand-in; set `AWS_BIN`/`AGE_BIN` if `aws`/`age` are not on PATH), then `make deploy-backup` and `make deploy-restore-test AGE_IDENTITY=./key.txt`.
+5. Check the logs hold no client IPs (command under "Logs" below), then clean up: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml down -v`, and delete `deploy/.env`.
+
+Only the real VM (from another machine) can check: a certificate from a public CA, the closed-port checks (5432 and 8080 are skipped locally because a dev Postgres may listen on the host), the firewall, and the pmtiles Range check (skipped until `web/tiles/serbia.pmtiles` is copied there).
 
 ## Secrets (`deploy/.env`)
 
@@ -115,7 +127,7 @@ Real disaster restore: stop `server`, create an empty database, `pg_restore --no
 
 ## Logs
 
-- Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs caddy | grep -c remote_ip` must print 0. The query string is kept (map viewport and paging only).
+- Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs --no-log-prefix caddy | grep -cE '([0-9]{1,3}\.){3}[0-9]{1,3}|remote_ip|client_ip|[0-9a-f]{1,4}(:[0-9a-f]{0,4}){3,7}'` must print 0 (it catches raw IPv4/IPv6 addresses, not only the `remote_ip` field). The query string is kept (map viewport and paging only).
 - The Go server logs without bodies, query strings, paths or client addresses.
 - Docker rotates container logs: `json-file`, 10 MB x 3 files per container. Read them with `docker compose -f deploy/compose.yml logs --tail 100 server`.
 
@@ -132,11 +144,3 @@ The web app has no inline scripts or styles and no external origins, so no `unsa
 - `POSTGRES_PASSWORD`: change it with `ALTER USER macker PASSWORD '...'` inside the `db` container, then update `deploy/.env` and `docker compose -f deploy/compose.yml up -d`. Changing only the env var does not change an existing database.
 - S3 and backup keys: create new keys at the provider, update `deploy/.env`, `up -d` (and nothing to do for the timer, it reads the file on each run), then revoke the old keys.
 - Age backup key: generate a new pair, put the new public key in `BACKUP_AGE_RECIPIENT`; keep the old private key until the old backups age out (8 weeks).
-
-## Local dry run
-
-```
-export SITE_DOMAIN=localhost POSTGRES_PASSWORD=dryrun CHIP_HMAC_KEY=$(openssl rand -hex 32)
-```
-
-plus dummy `S3_*` and `VAPID_*` values in `deploy/.env` (the server will not pass its readiness without valid VAPID keys; generate a real pair with `vapid-keygen`). Then `docker compose -p gdm-deploy-test -f deploy/compose.yml up -d --build`, and `CACERT=<root.crt> SKIP_PORT_CHECKS=1 bash deploy/verify.sh https://localhost`. Copy the Caddy root with `docker compose -p gdm-deploy-test -f deploy/compose.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt`. Clean up with `docker compose -p gdm-deploy-test -f deploy/compose.yml down -v`. Checks that only make sense on the internet: a certificate from a public CA, and the closed-port checks (use another machine). Do not run the dry run against the shared dev database container.

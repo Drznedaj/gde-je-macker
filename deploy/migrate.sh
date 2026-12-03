@@ -8,7 +8,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Only for COMPOSE_OVERRIDE (local dry run); compose reads deploy/.env by itself.
+if [ -f "${ENV_FILE:-deploy/.env}" ]; then
+  COMPOSE_OVERRIDE=$(sed -n 's/^COMPOSE_OVERRIDE=//p' "${ENV_FILE:-deploy/.env}" | tail -n 1)
+fi
 DC=(docker compose -f deploy/compose.yml)
+[ -z "${COMPOSE_OVERRIDE:-}" ] || DC+=(-f "$COMPOSE_OVERRIDE") # local dry run: deploy/compose.dev.yml
 FILE=migrations/0001_init.sql
 PSQL=("${DC[@]}" exec -T db psql -U macker -d macker -v ON_ERROR_STOP=1)
 

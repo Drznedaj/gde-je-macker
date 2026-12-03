@@ -2,8 +2,8 @@
 # Run from the repo root on the VM:   docker compose -f deploy/compose.yml up -d
 # Variables come from deploy/.env (mode 0600, never committed); see .env.example.
 #
-# Images are pinned by digest. TODO(owner): the all-zero digests are placeholders; resolve
-# them once (docs/deploy.md, "Pinned images") before the first deploy.
+# Images are pinned by digest (tag kept in the image line; how to bump: docs/deploy.md,
+# "Pinned images").
 
 name: gdm
 
@@ -15,7 +15,8 @@ x-logging: &logging
 
 services:
   caddy:
-    image: caddy:2.8-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000003
+    # tag: caddy:2.8-alpine
+    image: caddy:2.8-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
     restart: unless-stopped
     ports:
       - "80:80"
@@ -79,7 +80,8 @@ services:
     logging: *logging
 
   db:
-    image: postgis/postgis:16-3.4@sha256:0000000000000000000000000000000000000000000000000000000000000004
+    # tag: postgis/postgis:16-3.4 (amd64 only upstream; runs emulated on ARM hosts)
+    image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
     restart: unless-stopped
     environment:
       POSTGRES_USER: macker
@@ -98,7 +100,10 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U macker -d macker"]
+      # Over TCP on purpose: during the very first start the image runs a temporary server that
+      # listens only on the unix socket, so a socket check reports "ready" too early and the
+      # server/migrate step hits a restarting database (seen in the story 045 dry run).
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U macker -d macker"]
       interval: 5s
       timeout: 3s
       retries: 20
