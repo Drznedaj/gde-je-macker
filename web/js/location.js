@@ -156,7 +156,18 @@ export async function initLocation(cb) {
   try { saved = localStorage.getItem(KEY); } catch { /* ignore */ }
   const c = cities.find((x) => x.id === saved);
   if (c) { setCity(c); return; }
-  if (await denied()) { openPicker(); return; }
+  if (await denied()) { openWhenHome(); return; }
   const pt = await askDevice();
-  if (pt) setDevice(pt); else openPicker();
+  if (pt) setDevice(pt); else openWhenHome();
+}
+
+// The picker opens only over the home (map/list). On a cold deep link (#/p/...) it waits until the user reaches the home.
+const atHome = () => /^#?$/.test(location.hash);
+function openWhenHome() {
+  if (atHome()) { openPicker(); return; }
+  const onHash = () => {
+    if (city || device) { window.removeEventListener('hashchange', onHash); return; }
+    if (atHome()) { window.removeEventListener('hashchange', onHash); openPicker(); }
+  };
+  window.addEventListener('hashchange', onHash);
 }

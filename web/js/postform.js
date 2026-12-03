@@ -52,7 +52,7 @@ export const chipValid = (s) => /^\d{15}$/.test(chipDigits(s));
 function chipFields(uid, { chipped = 'unknown', found = false } = {}) {
   const tr = (node, key) => { node.dataset.i18n = key; node.textContent = t(key); return node; };
   const sel = el('select', { id: `${uid}-chipped`, name: 'chipped' },
-    ...['unknown', 'yes', 'no'].map((v) => tr(el('option', { value: v, selected: v === chipped }), `chipped.${v}`)));
+    ...['unknown', 'yes', 'no'].map((v) => tr(el('option', { value: v, selected: v === chipped }), `chipped.opt.${v}`)));
   const err = el('span', { id: `${uid}-e-chip`, className: 'err' });
   const hint = tr(el('small', { id: `${uid}-h-chip`, hidden: !found }), 'chip.hint_found');
   const input = el('input', { id: `${uid}-chip`, name: 'chip_number', inputMode: 'numeric', maxLength: 30, autocomplete: 'off' });
@@ -118,8 +118,17 @@ export function initPostForm(context) {
   $('photo-input').addEventListener('change', onFiles);
   $('tk-copy').addEventListener('click', copyLink);
   form.addEventListener('submit', onSubmit);
-  form.addEventListener('change', (e) => { if (e.target.name === 'kind') chip.sync(e.target.value === 'found'); saveDraft(); });
-  form.addEventListener('input', saveDraft);
+  form.addEventListener('change', (e) => {
+    if (e.target.name === 'kind') { chip.sync(e.target.value === 'found'); syncKind(); }
+    saveDraft();
+    liveReview();
+  });
+  form.addEventListener('input', () => { saveDraft(); liveReview(); });
+  syncKind();
+  // Esc on the "published" screen must not close the dialog: the manage link is shown only once (use the Done button).
+  const keepDone = (e) => { if (done) e.preventDefault(); };
+  $('post-dlg').addEventListener('cancel', keepDone);
+  $('post-dlg').addEventListener('keydown', (e) => { if (e.key === 'Escape') keepDone(e); });
   $('post-dlg').addEventListener('close', onClosed);
   document.addEventListener('langchange', () => {
     clearErrors(); renderPin(); renderPhotos(); paint(); if (step === 3 && !done) renderReview();
@@ -137,6 +146,8 @@ function openForm() {
   if (!f.last_seen_at.value) f.last_seen_at.value = nowLocalInput();
   f.last_seen_at.max = nowLocalInput();
   done = false;
+  chip.sync(f.kind.value === 'found');
+  syncKind();
   if (!$('post-dlg').open) $('post-dlg').showModal();
   go(1);
 }
@@ -187,6 +198,7 @@ function paint() {
 function go(n) {
   step = Math.max(1, Math.min(STEPS, n));
   clearErrors();
+  syncKind(); // the kind radio can be preset by script (no change event), so labels follow it on every step change
   for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = s !== step;
   $('wz-done').hidden = true;
   $('wz-back').hidden = step === 1;
@@ -270,6 +282,20 @@ function renderPin() {
 }
 
 // ---- review summary (step 3) ----
+const liveReview = () => { if (step === 3 && !done) renderReview(); };
+
+// The found flow asks "Where it was found", the lost flow "Where was the pet last seen" / "Last seen".
+function syncKind() {
+  const f = $('post-form');
+  const found = f.kind.value === 'found';
+  const lead = $('wz-2').querySelector('.wz-lead');
+  const label = f.last_seen_at.closest('label').firstElementChild;
+  for (const [node, key] of [[lead, found ? 'post.where_found' : 'post.where'], [label, found ? 'found_when' : 'last_seen']]) {
+    node.dataset.i18n = key;
+    node.textContent = t(key);
+  }
+}
+
 function renderReview() {
   const v = values();
   const dash = '—';
@@ -277,10 +303,10 @@ function renderReview() {
   const rows = [
     ['kind', `${t('kind.' + v.kind)}, ${t('species.' + v.species)}`],
     ['post.photos', photos.length ? t('wiz.photos_count', { n: photos.length }) : dash],
-    ['post.where', point ? t('pick.set', { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) }) : dash],
-    ['last_seen', when],
+    [v.kind === 'found' ? 'found_where' : 'post.where', point ? t('pick.set', { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) }) : dash],
+    [v.kind === 'found' ? 'found_when' : 'last_seen', when],
     ['name', v.name || dash],
-    ['chipped', t('chipped.' + v.chipped)],
+    ['chipped', t('chipped.opt.' + v.chipped)],
     ['post.contact', v.contact || dash],
   ];
   $('wz-review').replaceChildren(...rows.flatMap(([k, val]) => [el('dt', {}, t(k).replace(/ \(.*\)$/, '')), el('dd', {}, val)]));
@@ -413,6 +439,7 @@ async function onSubmit(e) {
 function resetForm() {
   $('post-form').reset();
   chip.sync(false);
+  syncKind();
   photos.forEach((p) => URL.revokeObjectURL(p.url));
   photos = [];
   point = null;

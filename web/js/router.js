@@ -1,13 +1,15 @@
 // Tiny hash router: only `#/p/{id}` is a page. Other fragments (#manage=...) are left to their owners.
 // Route values: { id } for a post page, null when the hash is empty (list/map), undefined for "not ours".
-const POST = /^#\/p\/([^/?#]+)$/;
+// `#/p/{id}/plakat` (story 033) is the printable poster of the same post: { id, poster: true }.
+const POST = /^#\/p\/([^/?#]+)(\/plakat)?$/;
 
 export const postHref = (id) => `#/p/${encodeURIComponent(id)}`;
+export const posterHref = (id) => `${postHref(id)}/plakat`;
 
 export function parseRoute(hash) {
   const m = POST.exec(hash);
   if (m) {
-    try { return { id: decodeURIComponent(m[1]) }; } catch { return undefined; }
+    try { return m[2] ? { id: decodeURIComponent(m[1]), poster: true } : { id: decodeURIComponent(m[1]) }; } catch { return undefined; }
   }
   return hash === '' || hash === '#' ? null : undefined;
 }
@@ -34,6 +36,19 @@ export function initRouter(onRoute) {
 /** Opens a post page as a new history entry (so the system back button returns to the list). */
 export function openPostRoute(id) {
   history.pushState({ app: SESSION }, '', postHref(id));
+  fire();
+}
+
+/** Opens the poster of a post as a new history entry. */
+export function openPosterRoute(id) {
+  history.pushState({ app: SESSION }, '', posterHref(id));
+  fire();
+}
+
+/** Poster -> post page: one history step back if we pushed the poster entry ourselves, else replace it (deep link). */
+export function closePosterRoute(id) {
+  if (history.state?.app === SESSION) { history.back(); return; }
+  history.replaceState(null, '', postHref(id));
   fire();
 }
 

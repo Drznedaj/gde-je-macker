@@ -4,6 +4,11 @@ The web map loads only from our own origin: Protomaps vector tiles (`web/tiles/s
 glyphs (`web/assets/fonts/`), the style (`web/assets/style/light.json`) and vendored MapLibre GL JS 4.7.1 +
 pmtiles JS 3.2.0 (`web/vendor/`). No unpkg, demotiles or tile.openstreetmap.org requests at runtime.
 
+Poster QR (story 033): `web/vendor/qrcode/qrcode.mjs` is `qrcode-generator` 2.0.4 (Kazuhiko Arase, MIT, licence in the file
+header), `dist/qrcode.mjs` from the npm tarball (`npm install qrcode-generator@2.0.4`), SHA-256
+`ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0` (also in `web/vendor/SHA256SUMS`). Used only by
+`web/js/poster.js`; the QR is drawn locally, no QR web service is called.
+
 ## Build steps
 1. `make vendor` downloads pinned JS/CSS/glyphs (`ASSETS_REF` is a commit SHA of protomaps/basemaps-assets) and
    checks `web/vendor/SHA256SUMS`. Vendored files are committed.
