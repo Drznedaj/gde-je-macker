@@ -98,14 +98,17 @@ func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) error {
 // stale-subscription sweep, or returns nil when the opt-in is off (flag unset
 // or no VAPID keys; a subscription could never be pushed to without them).
 func setupAlerts(ctx context.Context, cfg config.Config, store push.SubStore, log *slog.Logger) *push.Alerts {
+	if cfg.VAPIDPrivateKey == "" {
+		if cfg.AlertsOptIn {
+			log.Warn("ALERTS_OPT_IN is on but VAPID keys are not set: alerts opt-in stays off")
+		}
+		return nil
+	}
+	// Sweep whenever push is configured, so rows do not linger if the flag is turned off.
+	go (&push.Sweeper{Store: store, Log: log}).Run(ctx, 24*time.Hour)
 	if !cfg.AlertsOptIn {
 		return nil
 	}
-	if cfg.VAPIDPrivateKey == "" {
-		log.Warn("ALERTS_OPT_IN is on but VAPID keys are not set: alerts opt-in stays off")
-		return nil
-	}
-	go (&push.Sweeper{Store: store, Log: log}).Run(ctx, 24*time.Hour)
 	return push.NewAlerts(store, cfg.TrustedProxies, log)
 }
 

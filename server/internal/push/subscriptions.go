@@ -135,16 +135,43 @@ func ValidEndpoint(ep string) bool {
 	return true
 }
 
+// Rough bounding box of Serbia (same box the posts API uses).
+const (
+	serbiaMinLat, serbiaMaxLat = 42.2, 46.2
+	serbiaMinLon, serbiaMaxLon = 18.8, 23.1
+)
+
+// validCell accepts a lowercase precision-6 geohash whose box intersects Serbia.
 func validCell(c string) bool {
 	if len(c) != cellLen {
 		return false
 	}
+	lat0, lat1, lon0, lon1 := -90.0, 90.0, -180.0, 180.0
+	even := true // bits alternate lon, lat
 	for i := 0; i < len(c); i++ {
-		if !strings.ContainsRune(geohashBase32, rune(c[i])) {
+		idx := strings.IndexByte(geohashBase32, c[i])
+		if idx < 0 {
 			return false
 		}
+		for b := 4; b >= 0; b-- {
+			bit := (idx>>b)&1 == 1
+			if even {
+				if mid := (lon0 + lon1) / 2; bit {
+					lon0 = mid
+				} else {
+					lon1 = mid
+				}
+			} else {
+				if mid := (lat0 + lat1) / 2; bit {
+					lat0 = mid
+				} else {
+					lat1 = mid
+				}
+			}
+			even = !even
+		}
 	}
-	return true
+	return lat1 >= serbiaMinLat && lat0 <= serbiaMaxLat && lon1 >= serbiaMinLon && lon0 <= serbiaMaxLon
 }
 
 // validate returns the clean subscription, or false. It never reports which
@@ -231,6 +258,23 @@ func (l *regLimiter) prune(cutoff time.Time) {
 	}
 }
 
+// evictOldest drops the key whose latest hit is oldest, so a full table never
+// locks out new clients.
+func (l *regLimiter) evictOldest() {
+	var oldest string
+	var at time.Time
+	first := true
+	for k, ts := range l.hits {
+		last := ts[len(ts)-1]
+		if first || last.Before(at) {
+			oldest, at, first = k, last, false
+		}
+	}
+	if !first {
+		delete(l.hits, oldest)
+	}
+}
+
 func recentHits(ts []time.Time, cutoff time.Time) []time.Time {
 	i := 0
 	for i < len(ts) && !ts[i].After(cutoff) {
@@ -246,7 +290,7 @@ func (l *regLimiter) allow(key string, now time.Time) bool {
 	if _, ok := l.hits[key]; !ok && len(l.hits) >= maxLimiterKeys {
 		l.prune(cutoff)
 		if len(l.hits) >= maxLimiterKeys {
-			return false
+			l.evictOldest()
 		}
 	}
 	ts := recentHits(l.hits[key], cutoff)

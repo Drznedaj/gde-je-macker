@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func goodBody(t *testing.T) map[string]any {
 		"endpoint":  "https://push.example.com/send/abc123secret",
 		"p256dh":    base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes()),
 		"auth":      base64.RawURLEncoding.EncodeToString(auth),
-		"cells":     []string{"u2ednz"},
+		"cells":     []string{"srywce"},
 		"lang":      "en",
 	}
 }
@@ -146,12 +147,16 @@ func TestSubscribeValidationTable(t *testing.T) {
 		{"auth 17 bytes", func(m map[string]any) { m["auth"] = base64.RawURLEncoding.EncodeToString(make([]byte, 17)) }, false},
 		{"auth missing", func(m map[string]any) { delete(m, "auth") }, false},
 		{"no cells", func(m map[string]any) { m["cells"] = []string{} }, false},
-		{"two cells", func(m map[string]any) { m["cells"] = []string{"u2ednz", "u2edny"} }, false},
-		{"precision 5", func(m map[string]any) { m["cells"] = []string{"u2edn"} }, false},
-		{"precision 7", func(m map[string]any) { m["cells"] = []string{"u2ednzk"} }, false},
-		{"bad cell char a", func(m map[string]any) { m["cells"] = []string{"u2ednа"} }, false},
-		{"bad cell char i", func(m map[string]any) { m["cells"] = []string{"u2edni"} }, false},
-		{"upper cell", func(m map[string]any) { m["cells"] = []string{"U2EDNZ"} }, false},
+		{"two cells", func(m map[string]any) { m["cells"] = []string{"srywce", "srywcd"} }, false},
+		{"precision 5", func(m map[string]any) { m["cells"] = []string{"srywc"} }, false},
+		{"precision 7", func(m map[string]any) { m["cells"] = []string{"srywcek"} }, false},
+		{"bad cell char a", func(m map[string]any) { m["cells"] = []string{"srywcа"} }, false},
+		{"bad cell char i", func(m map[string]any) { m["cells"] = []string{"srywci"} }, false},
+		{"upper cell", func(m map[string]any) { m["cells"] = []string{"SRYWCE"} }, false},
+		{"Nis cell", func(m map[string]any) { m["cells"] = []string{"srxw6q"} }, true},
+		{"Vienna cell", func(m map[string]any) { m["cells"] = []string{"u2edhw"} }, false},
+		{"Paris cell", func(m map[string]any) { m["cells"] = []string{"u09tvk"} }, false},
+		{"Tokyo cell", func(m map[string]any) { m["cells"] = []string{"xn76fx"} }, false},
 		{"bad lang", func(m map[string]any) { m["lang"] = "de" }, false},
 		{"bad species", func(m map[string]any) { m["species_filter"] = []string{"bird"} }, false},
 	}
@@ -198,10 +203,10 @@ func TestSubscribeUpsertAndDelete(t *testing.T) {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
 	ep := m["endpoint"].(string)
-	if got := e.store.rows[ep]; got.Cell != "u2ednz" || got.Lang != "en" || got.SpeciesFilter != nil {
+	if got := e.store.rows[ep]; got.Cell != "srywce" || got.Lang != "en" || got.SpeciesFilter != nil {
 		t.Errorf("stored %+v", got)
 	}
-	m["cells"] = []string{"u2edp0"}
+	m["cells"] = []string{"srywcg"}
 	m["lang"] = "sr-Cyrl"
 	m["species_filter"] = []string{"cat", "cat"}
 	e.now = e.now.Add(time.Hour)
@@ -209,7 +214,7 @@ func TestSubscribeUpsertAndDelete(t *testing.T) {
 		t.Fatalf("update: %d", rec.Code)
 	}
 	got := e.store.rows[ep]
-	if len(e.store.rows) != 1 || got.Cell != "u2edp0" || got.Lang != "sr-Cyrl" || len(got.SpeciesFilter) != 1 || got.SpeciesFilter[0] != "cat" {
+	if len(e.store.rows) != 1 || got.Cell != "srywcg" || got.Lang != "sr-Cyrl" || len(got.SpeciesFilter) != 1 || got.SpeciesFilter[0] != "cat" {
 		t.Errorf("after update %+v (%d rows)", got, len(e.store.rows))
 	}
 	if !e.store.lastSeen[ep].Equal(e.now) {
@@ -252,6 +257,23 @@ func TestSubscribeRateLimit(t *testing.T) {
 		if strings.Contains(k, "192.0.2") {
 			t.Error("limiter key contains the IP")
 		}
+	}
+}
+
+func TestLimiterFullTableDoesNotLockOut(t *testing.T) {
+	l := newRegLimiter()
+	now := time.Now()
+	for i := 0; i < maxLimiterKeys; i++ {
+		l.hits["k"+strconv.Itoa(i)] = []time.Time{now.Add(time.Duration(i) * time.Millisecond)}
+	}
+	if !l.allow("new", now.Add(time.Minute)) {
+		t.Fatal("new client refused while table is full of live entries")
+	}
+	if _, ok := l.hits["k0"]; ok {
+		t.Error("oldest entry was not evicted")
+	}
+	if len(l.hits) > maxLimiterKeys {
+		t.Errorf("table grew to %d", len(l.hits))
 	}
 }
 
@@ -314,7 +336,7 @@ func TestSubscribeStoreErrorAndLogs(t *testing.T) {
 	if rec := e.do("POST", m, ""); rec.Code != 500 {
 		t.Fatalf("store error: %d", rec.Code)
 	}
-	for _, s := range []string{m["endpoint"].(string), "abc123secret", m["p256dh"].(string), m["auth"].(string), "u2ednz"} {
+	for _, s := range []string{m["endpoint"].(string), "abc123secret", m["p256dh"].(string), m["auth"].(string), "srywce"} {
 		if strings.Contains(e.logs.String(), s) {
 			t.Errorf("log contains %q", s)
 		}
