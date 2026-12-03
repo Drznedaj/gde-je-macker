@@ -3,6 +3,9 @@
 .env.*
 *.pem
 *.key
+# local deploy dry-run artifacts (docs/deploy.md; prefer a temp dir)
+/key.txt
+/root.crt
 node_modules/
 dist/
 build/

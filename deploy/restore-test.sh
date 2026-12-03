@@ -15,6 +15,16 @@ set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+envval() {
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r' |
+    sed -E "s/[[:space:]]+#.*\$//; s/^[[:space:]]+//; s/[[:space:]]+\$//; s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/"
+}
+if grep -q '^ENV=' "$ENV_FILE"; then ENV=$(envval ENV); fi
+# Allow-list: COMPOSE_OVERRIDE is accepted only when ENV is explicitly dryrun.
+if [ -n "${COMPOSE_OVERRIDE:-}" ] && [ "${ENV:-}" != "dryrun" ]; then
+  echo "FAIL: COMPOSE_OVERRIDE is a local dry-run setting and is refused unless ENV=dryrun is set" >&2
+  exit 1
+fi
 : "${AGE_IDENTITY:?set AGE_IDENTITY to the path of the age private key}"
 [ -f "$AGE_IDENTITY" ] || { echo "FAIL: $AGE_IDENTITY not found" >&2; exit 1; }
 for v in BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
