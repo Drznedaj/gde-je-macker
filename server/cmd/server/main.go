@@ -64,10 +64,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	go api.RunExpiry(ctx, time.Minute)
+	alerts := setupAlerts(ctx, cfg, push.NewSubStore(pool), log)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api)),
+		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api, alerts)),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
@@ -93,12 +94,28 @@ func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) error {
 	return nil
 }
 
-// mountV1 registers the API routes, plus the VAPID key route when configured.
-func mountV1(cfg config.Config, api *posts.Handler) func(*http.ServeMux) {
+// setupAlerts returns the alerts subscription handler and starts the daily
+// stale-subscription sweep, or returns nil when the opt-in is off (flag unset
+// or no VAPID keys; a subscription could never be pushed to without them).
+func setupAlerts(ctx context.Context, cfg config.Config, store push.SubStore, log *slog.Logger) *push.Alerts {
+	if !cfg.AlertsOptIn {
+		return nil
+	}
+	if cfg.VAPIDPrivateKey == "" {
+		log.Warn("ALERTS_OPT_IN is on but VAPID keys are not set: alerts opt-in stays off")
+		return nil
+	}
+	go (&push.Sweeper{Store: store, Log: log}).Run(ctx, 24*time.Hour)
+	return push.NewAlerts(store, cfg.TrustedProxies, log)
+}
+
+// mountV1 registers the API routes, plus the VAPID key route (and the alerts
+// subscription routes when alerts is non-nil) when push is configured.
+func mountV1(cfg config.Config, api *posts.Handler, alerts *push.Alerts) func(*http.ServeMux) {
 	return func(v1 *http.ServeMux) {
 		api.Mount(v1)
 		if cfg.VAPIDPrivateKey != "" {
-			push.MountKey(v1, cfg.VAPIDPublicKey)
+			push.MountAlerts(v1, cfg.VAPIDPublicKey, alerts)
 		}
 	}
 }

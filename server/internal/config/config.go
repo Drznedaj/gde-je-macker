@@ -41,6 +41,11 @@ type Config struct {
 	VAPIDPrivateKey string
 	VAPIDSubject    string
 
+	// AlertsOptIn turns on the alerts subscription endpoints and the web entry
+	// point (ALERTS_OPT_IN, true/false). Default: on only with an explicit
+	// ENV=development or test, off everywhere else. Needs VAPID keys to take effect.
+	AlertsOptIn bool
+
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
@@ -154,6 +159,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if nVapid != 3 && (nVapid != 0 || !explicitDev) {
 		return Config{}, errors.New("VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT are required (all three) unless ENV=development or test is set explicitly")
+	}
+	c.AlertsOptIn = explicitDev
+	if v := get("ALERTS_OPT_IN", ""); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid ALERTS_OPT_IN %q (want true or false)", v)
+		}
+		c.AlertsOptIn = b
 	}
 	if p, err := strconv.Atoi(c.Port); err != nil || p < 1 || p > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT %q", c.Port)
