@@ -1,0 +1,117 @@
+# Caddy for one VM. The domain comes from the environment (SITE_DOMAIN in deploy/.env);
+# nothing here is tied to a provider or a hard-coded domain. With SITE_DOMAIN=localhost
+# Caddy issues a certificate from its own internal CA (used by the local dry run).
+#
+# Routes: /api/* and /healthz go to the Go server; everything else is the static web/ folder
+# (mounted read-only at /srv/web). The server has no /media route of its own: photos live at
+# /api/v1/media/{file}, so /api/* covers them.
+
+{
+	# The admin API is not needed and stays off the network.
+	admin off
+
+	# The default logger carries everything that is not an access-log line, notably the
+	# http.log.error entries (failed proxy requests, bad requests), which include the client
+	# address and headers. Same deletions as the access log below, so NO log line Caddy writes
+	# carries a client IP, port or request header.
+	log default {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>headers delete
+				request>tls delete
+			}
+		}
+	}
+}
+
+{$SITE_DOMAIN} {
+	# Access logs: JSON on stdout, never the client address. Source IP, port and all request
+	# headers (cookies, User-Agent, X-Forwarded-For) are deleted before the line is written,
+	# so there is nothing to expire: no IPs are kept at all. The query string is kept; the
+	# API only has bbox/kind/species/since/limit/offset (a map viewport, not a device position).
+	# Docker rotates the files (see compose.yml).
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>headers delete
+				request>tls delete
+			}
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		# Geolocation only for our own origin ("near me" button); everything else off.
+		Permissions-Policy "geolocation=(self), microphone=(), payment=(), usb=()"
+		# Why this CSP works for the current web app (checked against web/index.html and web/js):
+		#  - script-src 'self': only external <script src> and ES modules, no inline scripts, no eval.
+		#  - style-src 'self': only <link rel=stylesheet>; JS sets styles through element.style
+		#    (CSSOM), which CSP allows. No <style> tags, no style="" attributes in the markup.
+		#  - worker-src/child-src blob:: MapLibre GL starts its tile worker from a blob: URL.
+		#  - img-src data: blob:: the data: favicon, and photo previews made with URL.createObjectURL.
+		#  - connect-src 'self': the API, the pmtiles file, style JSON and glyphs are all same origin.
+		#  - font-src 'self': Inter is self-hosted; no external fonts or CDNs.
+		#  - Outbound share/attribution links are plain <a> navigation, which CSP does not restrict.
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+		-Server
+	}
+
+	# Health check for uptime monitors and verify.sh (the server serves it unversioned).
+	handle /healthz {
+		reverse_proxy server:8080
+	}
+
+	# Photo upload: the server accepts 10 MiB of image plus 1 MiB of multipart overhead.
+	handle /api/v1/photos {
+		request_body {
+			max_size 11MiB
+		}
+		reverse_proxy server:8080
+	}
+
+	# Everything else in the API is small JSON (the server caps it at 64 KiB; push
+	# subscriptions at 8 KiB, which the server enforces itself).
+	handle /api/* {
+		request_body {
+			max_size 64KiB
+		}
+		reverse_proxy server:8080
+	}
+
+	# Basemap: served with Range support (file_server answers 206), never compressed,
+	# long cache. Rebuilt with `make tiles`, so 30 days rather than "immutable".
+	handle /tiles/* {
+		root * /srv/web
+		header Cache-Control "public, max-age=2592000"
+		file_server
+	}
+
+	# Everything else is the static web app.
+	handle {
+		root * /srv/web
+		encode zstd gzip
+
+		# Pinned vendor libraries, fonts, glyphs and the style: long cache.
+		@longcache path /vendor/* /fonts/* /assets/* /img/*
+		header @longcache Cache-Control "public, max-age=2592000"
+
+		# HTML, the service worker, our own JS/CSS and i18n files: always revalidate (ETag makes
+		# an unchanged file a cheap 304). The service worker must never be served stale.
+		@shortcache not path /vendor/* /fonts/* /assets/* /img/*
+		header @shortcache Cache-Control "no-cache"
+
+		file_server
+	}
+}
