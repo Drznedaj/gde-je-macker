@@ -13,7 +13,8 @@ func rawEnv(m map[string]string) func(string) (string, bool) {
 // env adds a valid CHIP_HMAC_KEY unless the test sets one, so tests about other
 // settings do not depend on the chip key rules (see TestChipKey for those).
 func env(m map[string]string) func(string) (string, bool) {
-	out := map[string]string{"CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes)}
+	out := map[string]string{"CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes),
+		"VAPID_PUBLIC_KEY": "pub", "VAPID_PRIVATE_KEY": "priv", "VAPID_SUBJECT": "https://example.org"}
 	for k, v := range m {
 		out[k] = v
 	}
@@ -98,6 +99,22 @@ func TestPhotoConcurrency(t *testing.T) {
 	}
 }
 
+func TestMediaMaxConcurrent(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.MediaMaxConcurrent != 32 {
+		t.Fatalf("default: %+v %v", c, err)
+	}
+	c, err = Load(env(map[string]string{"MEDIA_MAX_CONCURRENT": "7"}))
+	if err != nil || c.MediaMaxConcurrent != 7 {
+		t.Fatalf("override: %+v %v", c, err)
+	}
+	for _, v := range []string{"0", "x", "-1", "1025"} {
+		if _, err := Load(env(map[string]string{"MEDIA_MAX_CONCURRENT": v})); err == nil {
+			t.Fatalf("expected error for %q", v)
+		}
+	}
+}
+
 func TestTimeouts(t *testing.T) {
 	c, err := Load(env(nil))
 	if err != nil {
@@ -133,7 +150,7 @@ func TestChipKey(t *testing.T) {
 	if _, err := Load(rawEnv(map[string]string{"CHIP_HMAC_KEY": devChipKey})); err == nil {
 		t.Fatal("unset ENV must refuse the dev key")
 	}
-	if c, err := Load(rawEnv(map[string]string{"CHIP_HMAC_KEY": key})); err != nil || string(c.ChipHMACKey) != key {
+	if c, err := Load(rawEnv(map[string]string{"CHIP_HMAC_KEY": key, "VAPID_PUBLIC_KEY": "p", "VAPID_PRIVATE_KEY": "k", "VAPID_SUBJECT": "https://x.rs"})); err != nil || string(c.ChipHMACKey) != key {
 		t.Fatalf("unset ENV with a real key must work: %v", err)
 	}
 	prod := map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x"}
@@ -149,10 +166,47 @@ func TestChipKey(t *testing.T) {
 		t.Fatal("a short key must fail")
 	}
 	prod["CHIP_HMAC_KEY"] = key
+	prod["VAPID_PUBLIC_KEY"], prod["VAPID_PRIVATE_KEY"], prod["VAPID_SUBJECT"] = "p", "k", "https://x.rs"
 	if c, err := Load(rawEnv(prod)); err != nil || string(c.ChipHMACKey) != key {
 		t.Fatalf("valid key rejected: %v", err)
 	}
 	if _, err := Load(rawEnv(map[string]string{"ENV": "development", "CHIP_HMAC_KEY": "short"})); err == nil {
 		t.Fatal("a short key must fail in development too")
+	}
+}
+
+func TestVAPIDKeys(t *testing.T) {
+	chip := map[string]string{"CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes)}
+	with := func(extra map[string]string) func(string) (string, bool) {
+		m := map[string]string{}
+		for k, v := range chip {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return rawEnv(m)
+	}
+	// Explicit dev and test may leave all three empty (sender off).
+	for _, e := range []string{"development", "test"} {
+		c, err := Load(with(map[string]string{"ENV": e}))
+		if err != nil || c.VAPIDPublicKey != "" {
+			t.Fatalf("ENV=%s without VAPID: %+v %v", e, c, err)
+		}
+	}
+	// Production, an unset ENV and a partial set must fail.
+	if _, err := Load(with(map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x"})); err == nil {
+		t.Fatal("production without VAPID must fail")
+	}
+	if _, err := Load(with(nil)); err == nil {
+		t.Fatal("unset ENV without VAPID must fail")
+	}
+	if _, err := Load(with(map[string]string{"ENV": "test", "VAPID_PUBLIC_KEY": "p"})); err == nil {
+		t.Fatal("partial VAPID config must fail")
+	}
+	c, err := Load(with(map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x",
+		"VAPID_PUBLIC_KEY": "p", "VAPID_PRIVATE_KEY": "k", "VAPID_SUBJECT": "mailto:a@b.rs"}))
+	if err != nil || c.VAPIDSubject != "mailto:a@b.rs" {
+		t.Fatalf("full VAPID config: %+v %v", c, err)
 	}
 }

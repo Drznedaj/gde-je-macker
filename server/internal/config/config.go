@@ -22,6 +22,8 @@ type Config struct {
 	EnvUnset bool
 	// PhotoConcurrency caps simultaneous photo decodes (PHOTO_CONCURRENCY).
 	PhotoConcurrency int
+	// MediaMaxConcurrent caps simultaneous media responses (MEDIA_MAX_CONCURRENT).
+	MediaMaxConcurrent int
 
 	// TrustedProxies lists the proxies whose X-Forwarded-For header is believed
 	// (TRUSTED_PROXIES, comma-separated CIDRs or IPs). Default: loopback only.
@@ -31,6 +33,13 @@ type Config struct {
 	// bytes). Required unless ENV is explicitly development or test, which get a
 	// fixed public dev key (an unset ENV does not). Never log it.
 	ChipHMACKey []byte
+
+	// VAPID keys and subject for Web Push (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY,
+	// VAPID_SUBJECT). Required unless ENV is explicitly development or test, where
+	// leaving all three empty turns the push sender off. Never log the private key.
+	VAPIDPublicKey  string
+	VAPIDPrivateKey string
+	VAPIDSubject    string
 
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
@@ -44,7 +53,8 @@ const (
 	defaultPort        = "8080"
 	defaultPhotoDir    = "./photos"
 
-	defaultPhotoConcurrency = 2
+	defaultPhotoConcurrency   = 2
+	defaultMediaMaxConcurrent = 32
 
 	// MinChipKeyBytes is the shortest accepted CHIP_HMAC_KEY.
 	MinChipKeyBytes = 32
@@ -93,6 +103,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 		c.PhotoConcurrency = n
 	}
+	c.MediaMaxConcurrent = defaultMediaMaxConcurrent
+	if v := get("MEDIA_MAX_CONCURRENT", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1024 {
+			return Config{}, fmt.Errorf("invalid MEDIA_MAX_CONCURRENT %q", v)
+		}
+		c.MediaMaxConcurrent = n
+	}
 	c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 	if v := get("TRUSTED_PROXIES", ""); v != "" {
 		c.TrustedProxies = nil
@@ -124,6 +142,18 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		c.ChipHMACKey = []byte(devChipKey)
 	} else {
 		return Config{}, errors.New("CHIP_HMAC_KEY is required unless ENV=development or test is set explicitly")
+	}
+	c.VAPIDPublicKey = get("VAPID_PUBLIC_KEY", "")
+	c.VAPIDPrivateKey = get("VAPID_PRIVATE_KEY", "")
+	c.VAPIDSubject = get("VAPID_SUBJECT", "")
+	nVapid := 0
+	for _, v := range []string{c.VAPIDPublicKey, c.VAPIDPrivateKey, c.VAPIDSubject} {
+		if v != "" {
+			nVapid++
+		}
+	}
+	if nVapid != 3 && (nVapid != 0 || !explicitDev) {
+		return Config{}, errors.New("VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT are required (all three) unless ENV=development or test is set explicitly")
 	}
 	if p, err := strconv.Atoi(c.Port); err != nil || p < 1 || p > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT %q", c.Port)

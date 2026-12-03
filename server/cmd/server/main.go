@@ -16,6 +16,7 @@ import (
 	"github.com/Drznedaj/gde-je-macker/server/internal/db"
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
 	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
+	"github.com/Drznedaj/gde-je-macker/server/internal/push"
 	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
@@ -58,11 +59,15 @@ func run(log *slog.Logger) error {
 	api.SetChipKey(cfg.ChipHMACKey)
 	api.SetTrustedProxies(cfg.TrustedProxies)
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
+	api.SetMediaConcurrency(cfg.MediaMaxConcurrent)
+	if err := setupPush(cfg, api, log); err != nil {
+		return err
+	}
 	go api.RunExpiry(ctx, time.Minute)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewRouter(pool, log, api.Mount),
+		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api)),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
@@ -70,6 +75,32 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("listening", "port", cfg.Port)
 	return serve(ctx, srv, nil, cfg.ShutdownTimeout, log)
+}
+
+// setupPush builds the Web Push sender and gives it to owner push. A malformed
+// or mismatched key pair is an error (startup stops). With no VAPID settings
+// (allowed only in development and test, see config) push stays off.
+func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) error {
+	if cfg.VAPIDPrivateKey == "" {
+		log.Warn("VAPID keys not set: web push is off")
+		return nil
+	}
+	sender, err := push.New(push.Keys{Public: cfg.VAPIDPublicKey, Private: cfg.VAPIDPrivateKey}, cfg.VAPIDSubject, log)
+	if err != nil {
+		return err // the message never contains key material
+	}
+	api.SetPusher(sender)
+	return nil
+}
+
+// mountV1 registers the API routes, plus the VAPID key route when configured.
+func mountV1(cfg config.Config, api *posts.Handler) func(*http.ServeMux) {
+	return func(v1 *http.ServeMux) {
+		api.Mount(v1)
+		if cfg.VAPIDPrivateKey != "" {
+			push.MountKey(v1, cfg.VAPIDPublicKey)
+		}
+	}
 }
 
 // serve runs srv (on ln if given) until it fails or ctx is done, then shuts
