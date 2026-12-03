@@ -326,11 +326,19 @@ export async function getPushConfig() {
   return res.json();
 }
 
+// Mock only (204 answer): log the request body with the endpoint cut to its host, so ui-qa can see a cell and no coordinates leave.
+function mockLogAlert(method, body) {
+  let host = '';
+  try { host = new URL(body.endpoint).host; } catch { /* keep empty */ }
+  console.log(`[mock] ${method} /api/v1/alerts/subscriptions 204`, JSON.stringify({ ...body, endpoint: host }));
+}
+
 /** Upsert by endpoint. Exactly one precision-6 cell; never coordinates. */
 export async function putAlertSub(body) {
   if (MOCK) {
     if (body.cells?.length !== 1 || !CELL_RE.test(body.cells[0])) throw new ApiError(400);
     mockAlertSubs.set(body.endpoint, body);
+    mockLogAlert('POST', body);
     return;
   }
   const res = await fetch(`${API_BASE}/alerts/subscriptions`, jsonReq(null, body));
@@ -338,7 +346,7 @@ export async function putAlertSub(body) {
 }
 
 export async function deleteAlertSub(endpoint) {
-  if (MOCK) { mockAlertSubs.delete(endpoint); return; }
+  if (MOCK) { mockAlertSubs.delete(endpoint); mockLogAlert('DELETE', { endpoint }); return; }
   const res = await fetch(`${API_BASE}/alerts/subscriptions`, jsonReq(null, { endpoint }, 'DELETE'));
   if (res.status !== 204) throw new ApiError(res.status);
 }

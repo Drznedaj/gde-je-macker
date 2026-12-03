@@ -12,7 +12,7 @@ PSQL = $(COMPOSE) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
 PSQL_ADMIN = $(COMPOSE) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
 
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 	$(COMPOSE) up -d
@@ -73,6 +73,7 @@ test:         ## go vet + go test against $(DB_NAME)
 # --- Self-hosted basemap (story 010, see docs/map.md) ---
 MAPLIBRE_VERSION ?= 4.7.1
 PMTILES_JS_VERSION ?= 3.2.0
+QRCODE_VERSION ?= 2.0.4
 # Commit of protomaps/basemaps-assets (from git ls-remote, 30 Nov 2026).
 ASSETS_REF ?= 028c18f713baecad011301ff7a69acc39bcc2ae7
 ASSETS_URL = https://raw.githubusercontent.com/protomaps/basemaps-assets/$(ASSETS_REF)
@@ -96,6 +97,8 @@ vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/ven
 	curl -fsSL -o web/vendor/maplibre-gl.js  https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.js
 	curl -fsSL -o web/vendor/maplibre-gl.css https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.css
 	curl -fsSL -o web/vendor/pmtiles.js      https://unpkg.com/pmtiles@$(PMTILES_JS_VERSION)/dist/pmtiles.js
+	@mkdir -p web/vendor/qrcode
+	curl -fsSL -o web/vendor/qrcode/qrcode.mjs https://unpkg.com/qrcode-generator@$(QRCODE_VERSION)/dist/qrcode.mjs
 	@for f in $(GLYPH_FONTS); do n=$$(echo $$f | tr _ ' '); u=$$(echo $$f | sed 's/_/%20/g'); mkdir -p "web/assets/fonts/$$n"; \
 	  for r in $(GLYPH_RANGES); do \
 	    curl -fsSL -o "web/assets/fonts/$$n/$$r.pbf" "$(ASSETS_URL)/fonts/$$u/$$r.pbf" || exit 1; \
@@ -104,3 +107,6 @@ vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/ven
 	@cd web && if [ -s vendor/SHA256SUMS ]; then shasum -a 256 -c vendor/SHA256SUMS; \
 	else { ls vendor/*.js vendor/*.css; find assets -name '*.pbf' | sort; } | tr '\n' '\0' | xargs -0 shasum -a 256 > vendor/SHA256SUMS; \
 	echo "recorded vendor/SHA256SUMS (first run): review and commit it"; fi
+
+test-web:     ## JS unit tests (node:test, no npm packages)
+	node web/tools/run-tests.mjs
