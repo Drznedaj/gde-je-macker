@@ -3,7 +3,7 @@
 # The live database is never touched; the throwaway one is dropped at the end.
 #
 # The age PRIVATE key is not on the VM, so supply it for this run only:
-#   AGE_IDENTITY=/path/to/age-key.txt deploy/restore-test.sh
+#   AGE_IDENTITY=/path/to/age-key.txt bash deploy/restore-test.sh
 # Optional: BACKUP_KEY=daily/gdm-YYYYMMDD.dump.age to test a specific backup,
 #           MIN_POSTS=N to require at least N rows in posts (default 0).
 set -euo pipefail

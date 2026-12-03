@@ -48,7 +48,7 @@ What the server enforces when `ENV=production` (read from `server/internal/confi
    ```
 4. Create the schema (once):
    ```
-   deploy/migrate.sh
+   bash deploy/migrate.sh
    ```
    (`make deploy-migrate` does the same.) It applies `migrations/0001_init.sql` in one transaction. It is safe to re-run: if the table `posts` already exists it stops with an error and changes nothing. It never drops anything. Until the first production deploy there is one migration file; after it, every schema change is a new `000N_*.sql` file and applying it needs its own command (add it to this script when the first one exists).
 5. Start everything: `docker compose -f deploy/compose.yml up -d`
@@ -67,7 +67,7 @@ docker compose -f deploy/compose.yml up -d
 make deploy-verify URL=https://<domain>
 ```
 
-Take a backup first when the update changes the schema (`deploy/backup.sh`). Migrations: the schema is created by `deploy/migrate.sh` only on an empty database. After the first deploy, new migration files must be applied by hand with `psql` inside the `db` container before `up -d`, and the story that adds one updates this page. Static files in `web/` are served straight from the checkout, so `git pull` is the web deploy (the `no-cache` headers make browsers revalidate).
+Take a backup first when the update changes the schema (`bash deploy/backup.sh`). Migrations: the schema is created by `bash deploy/migrate.sh` only on an empty database. After the first deploy, new migration files must be applied by hand with `psql` inside the `db` container before `up -d`, and the story that adds one updates this page. Static files in `web/` are served straight from the checkout, so `git pull` is the web deploy (the `no-cache` headers make browsers revalidate).
 
 ## Rollback
 
@@ -85,7 +85,7 @@ A rollback never reverses a schema change. If a bad migration ran, restore the l
 
 ## Backups
 
-`deploy/backup.sh` runs nightly (02:30 UTC) from a systemd timer: `pg_dump -Fc`, encrypted with `age` to the public key in `BACKUP_AGE_RECIPIENT`, uploaded to `backups/daily/` (and `backups/weekly/` on Sundays). It keeps 14 daily and 8 weekly copies. No plaintext dump is written to disk. Use a separate bucket and credentials from the photo bucket.
+`bash deploy/backup.sh` runs nightly (02:30 UTC) from a systemd timer: `pg_dump -Fc`, encrypted with `age` to the public key in `BACKUP_AGE_RECIPIENT`, uploaded to `backups/daily/` (and `backups/weekly/` on Sundays). It keeps 14 daily and 8 weekly copies. No plaintext dump is written to disk. Use a separate bucket and credentials from the photo bucket.
 
 Set up (once):
 
@@ -106,7 +106,7 @@ The unit files assume user `deploy` and path `/opt/gde-je-macker`; edit them if 
 Restore test (do it monthly, and once before launch). The private key is not on the VM, so provide it only for this run:
 
 ```
-AGE_IDENTITY=/path/to/gdm-backup-key.txt deploy/restore-test.sh
+AGE_IDENTITY=/path/to/gdm-backup-key.txt bash deploy/restore-test.sh
 ```
 
 It downloads the latest daily backup, decrypts it, restores it into a throwaway database (`restore_test_<pid>`, dropped at the end), prints row counts, and fails if tables are missing. The live database is untouched.
@@ -139,4 +139,4 @@ The web app has no inline scripts or styles and no external origins, so no `unsa
 export SITE_DOMAIN=localhost POSTGRES_PASSWORD=dryrun CHIP_HMAC_KEY=$(openssl rand -hex 32)
 ```
 
-plus dummy `S3_*` and `VAPID_*` values in `deploy/.env` (the server will not pass its readiness without valid VAPID keys; generate a real pair with `vapid-keygen`). Then `docker compose -p gdm-deploy-test -f deploy/compose.yml up -d --build`, and `CACERT=<root.crt> SKIP_PORT_CHECKS=1 deploy/verify.sh https://localhost`. Copy the Caddy root with `docker compose -p gdm-deploy-test -f deploy/compose.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt`. Clean up with `docker compose -p gdm-deploy-test -f deploy/compose.yml down -v`. Checks that only make sense on the internet: a certificate from a public CA, and the closed-port checks (use another machine). Do not run the dry run against the shared dev database container.
+plus dummy `S3_*` and `VAPID_*` values in `deploy/.env` (the server will not pass its readiness without valid VAPID keys; generate a real pair with `vapid-keygen`). Then `docker compose -p gdm-deploy-test -f deploy/compose.yml up -d --build`, and `CACERT=<root.crt> SKIP_PORT_CHECKS=1 bash deploy/verify.sh https://localhost`. Copy the Caddy root with `docker compose -p gdm-deploy-test -f deploy/compose.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt`. Clean up with `docker compose -p gdm-deploy-test -f deploy/compose.yml down -v`. Checks that only make sense on the internet: a certificate from a public CA, and the closed-port checks (use another machine). Do not run the dry run against the shared dev database container.

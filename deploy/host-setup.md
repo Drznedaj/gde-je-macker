@@ -41,7 +41,7 @@ ufw allow 443/udp     # HTTP/3
 ufw enable
 ```
 
-Docker publishes ports by editing iptables directly and can bypass ufw. That is fine here because only Caddy publishes ports (80, 443) and the compose file publishes nothing else. Still run `deploy/verify.sh` from another machine: it checks that 5432 and 8080 are closed. If your provider has a cloud firewall, mirror the same three rules there.
+Docker publishes ports by editing iptables directly and can bypass ufw. That is fine here because only Caddy publishes ports (80, 443) and the compose file publishes nothing else. Still run `bash deploy/verify.sh <https-url>` from another machine: it checks that 5432 and 8080 are closed. If your provider has a cloud firewall, mirror the same three rules there.
 
 ## 3. Unattended security upgrades
 

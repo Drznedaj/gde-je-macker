@@ -2,7 +2,7 @@
 # Post-deploy checks against a running site. Prints PASS/FAIL (or SKIP) per check and exits
 # non-zero if any check FAILS.
 #
-# Usage: deploy/verify.sh https://example.org
+# Usage: bash deploy/verify.sh https://example.org
 # Env:   CACERT=/path/root.crt  trust an extra CA (Caddy's internal CA in the local dry run)
 #        SKIP_PORT_CHECKS=1     skip the closed-port checks (local runs, where a dev
 #                               Postgres may legitimately listen on 5432)
@@ -45,10 +45,13 @@ hdrs=$(curl "${curl_opts[@]}" -D - -o /dev/null "$URL/" | tr -d '\r')
 hdr() { printf '%s\n' "$hdrs" | grep -i "^$1:" | head -n 1; }
 has() { hdr "$1" | grep -qi -- "$2"; }
 
-has strict-transport-security 'max-age=' && pass "header: Strict-Transport-Security" || fail "header: Strict-Transport-Security"
-has x-content-type-options 'nosniff' && pass "header: X-Content-Type-Options nosniff" || fail "header: X-Content-Type-Options nosniff"
-has referrer-policy 'no-referrer' && pass "header: Referrer-Policy no-referrer" || fail "header: Referrer-Policy no-referrer"
-has permissions-policy 'geolocation=(self)' && pass "header: Permissions-Policy geolocation=(self)" || fail "header: Permissions-Policy geolocation=(self)"
+check_header() { # check_header <header> <substring> <label>
+  if has "$1" "$2"; then pass "header: $3"; else fail "header: $3"; fi
+}
+check_header strict-transport-security 'max-age=' "Strict-Transport-Security"
+check_header x-content-type-options 'nosniff' "X-Content-Type-Options nosniff"
+check_header referrer-policy 'no-referrer' "Referrer-Policy no-referrer"
+check_header permissions-policy 'geolocation=(self)' "Permissions-Policy geolocation=(self)"
 if [ -n "$(hdr content-security-policy)" ]; then
   pass "header: Content-Security-Policy present"
   if hdr content-security-policy | grep -q "unsafe-inline\|unsafe-eval"; then fail "CSP has no unsafe-inline/unsafe-eval"; else pass "CSP has no unsafe-inline/unsafe-eval"; fi

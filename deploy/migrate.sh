@@ -4,7 +4,7 @@
 # and changes nothing. It never drops or alters anything. The whole file runs in one
 # transaction, so a failure leaves the database empty.
 #
-# Usage (from anywhere):  deploy/migrate.sh
+# Usage (from anywhere):  bash deploy/migrate.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

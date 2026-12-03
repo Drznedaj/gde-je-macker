@@ -110,8 +110,8 @@ deploy-config: ## validate deploy/compose.yml (needs deploy/.env or the variable
 	docker compose -f deploy/compose.yml config --quiet
 
 deploy-migrate: ## first deploy only: apply migrations/0001_init.sql to the empty production DB
-	deploy/migrate.sh
+	bash deploy/migrate.sh
 
 deploy-verify: ## post-deploy checks: make deploy-verify URL=https://example.org
 	@test -n "$(URL)" || { echo "usage: make deploy-verify URL=https://<domain>" >&2; exit 1; }
-	deploy/verify.sh "$(URL)"
+	bash deploy/verify.sh "$(URL)"
