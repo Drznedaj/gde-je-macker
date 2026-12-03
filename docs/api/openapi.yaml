@@ -358,22 +358,37 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [public_key]
+                required: [public_key, alerts_opt_in]
                 properties:
                   public_key: { type: string, description: "base64url, 65-byte uncompressed P-256 point" }
+                  alerts_opt_in:
+                    type: boolean
+                    description: "True when the alerts opt-in is switched on (ALERTS_OPT_IN); the web hides its entry point otherwise."
         "404": { description: Web push is not configured }
   /alerts/subscriptions:
     post:
-      summary: Register or update a device with coarse geohash cells. The exact home point never leaves the device.
+      summary: Register or refresh a device (upsert by endpoint) with one coarse geohash cell. The exact home point never leaves the device.
+      description: >
+        Web Push only for now (`transport` must be `webpush`), exactly one cell of precision 6. Call again to
+        change the cell or refresh `last_seen`; subscriptions not refreshed for 60 days are deleted.
+        404 when the alerts opt-in is off. 400 (`invalid_subscription`) never echoes the endpoint.
+        At most 20 registrations per client address per hour (429); the address is not stored.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/Subscription" }
       responses:
-        "204": { description: OK }
+        "204": { description: Registered or refreshed }
+        "400": { description: Invalid subscription }
+        "404": { description: Alerts opt-in is off }
+        "413": { description: Body too large }
+        "429": { description: Too many registrations from this address }
     delete:
-      summary: Remove a device subscription
+      summary: Remove a device subscription by endpoint
+      description: >
+        Idempotent; 204 even when the endpoint is unknown. 404 when the alerts opt-in is off.
+        At most 20 removals per client address per hour (429); the address is not stored.
       requestBody:
         required: true
         content:
@@ -382,9 +397,12 @@ paths:
               type: object
               required: [endpoint]
               properties:
-                endpoint: { type: string }
+                endpoint: { type: string, maxLength: 2048 }
       responses:
         "204": { description: Removed }
+        "400": { description: Missing endpoint }
+        "404": { description: Alerts opt-in is off }
+        "429": { description: Too many removals from this address }
 components:
   securitySchemes:
     manageToken:
@@ -492,15 +510,15 @@ components:
       type: object
       required: [transport, endpoint, cells]
       properties:
-        transport: { type: string, enum: [fcm, webpush] }
-        endpoint: { type: string }
-        p256dh: { type: string }
-        auth: { type: string }
+        transport: { type: string, enum: [webpush], description: "fcm is rejected with 400 until native apps exist" }
+        endpoint: { type: string, maxLength: 2048, description: "https push service URL; non-public hosts are rejected" }
+        p256dh: { type: string, description: "base64url, 65-byte uncompressed P-256 point (required for webpush)" }
+        auth: { type: string, description: "base64url, 16 bytes (required for webpush)" }
         cells:
           type: array
           minItems: 1
-          maxItems: 200
-          items: { type: string, description: "geohash, precision 5 or 6" }
+          maxItems: 1
+          items: { type: string, minLength: 6, maxLength: 6, pattern: "^[0-9b-hjkmnp-z]{6}$", description: "geohash, precision 6" }
         lang: { type: string, enum: [sr-Latn, sr-Cyrl, en], default: sr-Latn }
         species_filter:
           type: array

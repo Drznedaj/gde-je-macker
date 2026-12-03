@@ -45,3 +45,13 @@ therefore makes every existing subscription unusable: push services reject sends
 - Only https endpoints on public addresses are contacted (loopback, private, link-local, CGNAT, benchmarking, documentation, reserved, NAT64, 6to4, Teredo and multicast ranges are refused); redirects are not followed.
 - Logs contain the push service host and status only, never the endpoint URL, keys or payload.
 - Payloads hold the notification type, post id and a short Serbian title; at most 3993 bytes.
+
+## Alerts opt-in (story 042)
+
+- Flag `ALERTS_OPT_IN` (true/false). Default: on only with an explicit `ENV=development` or `test`, off otherwise. It also needs the VAPID keys; without them it stays off. Switch it on with the fan-out story so nobody subscribes to silence.
+- With the flag off, `POST`/`DELETE /api/v1/alerts/subscriptions` answer 404. The web reads the flag from `alerts_opt_in` in `GET /api/v1/push/vapid-key`.
+- `POST` upserts by endpoint (cell, lang, species filter, keys, `last_seen`); `DELETE` removes by endpoint (204 either way). Web Push only, exactly one precision-6 geohash cell; the exact home point never leaves the device.
+- Registration checks: https endpoint on port 443, at most 2048 chars, no credentials, no localhost or single-label or internal host, IP literals must be public (the sender also refuses non-public addresses at connect time); `p256dh` a valid 65-byte P-256 point, `auth` 16 bytes. A 400 never echoes the endpoint.
+- Rate limit: 20 registrations per client address per hour (429). Only a salted hash of the address (IPv6 by /64) is kept, in memory, reset on restart. Behind a proxy set `TRUSTED_PROXIES`.
+- A daily sweep deletes subscriptions whose `last_seen` is older than 60 days; devices refresh by re-posting at most once a day.
+- Logs never contain endpoints, keys or cells.

@@ -1,4 +1,5 @@
-// Minimal service worker: shows a generic notification for owner message pushes (the push carries no text).
+// Minimal service worker: shows a generic notification for owner message pushes (the push carries no text),
+// and keeps the alerts registration alive when the browser rotates the push subscription.
 const TEXT = {
   en: ['Gde je Mačker', 'New message about your post'],
   'sr-Latn': ['Gde je Mačker', 'Nova poruka o vašem oglasu'],
@@ -13,3 +14,36 @@ self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil(self.clients.openWindow(self.registration.scope));
 });
+
+// Story 042. The page mirrors {cell, species, lang, key} (no coordinates) to IndexedDB 'gjm'/'kv'/'alerts'.
+const API = '/api/v1';
+const readAlerts = () => new Promise((ok) => {
+  const r = indexedDB.open('gjm', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onerror = () => ok(null);
+  r.onsuccess = () => {
+    const g = r.result.transaction('kv').objectStore('kv').get('alerts');
+    g.onsuccess = () => ok(g.result ?? null);
+    g.onerror = () => ok(null);
+  };
+});
+const keyBytes = (s) => {
+  const raw = atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '='));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+};
+const post = (method, body) => fetch(`${API}/alerts/subscriptions`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+async function resubscribe(e) {
+  const s = await readAlerts();
+  if (!s?.cell || !s.key) return; // alerts are off
+  const sub = await self.registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: e.oldSubscription?.options?.applicationServerKey ?? keyBytes(s.key),
+  });
+  const j = sub.toJSON();
+  const body = { transport: 'webpush', endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, cells: [s.cell], lang: s.lang };
+  if (s.species === 'dog' || s.species === 'cat') body.species_filter = [s.species];
+  await post('POST', body);
+  if (e.oldSubscription?.endpoint && e.oldSubscription.endpoint !== j.endpoint) await post('DELETE', { endpoint: e.oldSubscription.endpoint }).catch(() => {});
+}
+self.addEventListener('pushsubscriptionchange', (e) => e.waitUntil(resubscribe(e).catch(() => {})));

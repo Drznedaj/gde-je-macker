@@ -311,3 +311,34 @@ export async function clearOwnerPush(id, token) {
   const res = await fetch(`${API_BASE}/posts/${post(id)}/owner-push`, jsonReq(token, undefined, 'DELETE'));
   if (res.status !== 204) throw new ApiError(res.status);
 }
+
+// ---- Push config and alerts opt-in (story 042) ----
+const mockPushOn = MOCK && params.get('push') === '1';
+const mockAlertSubs = new Map(); // mock only: endpoint -> body
+const CELL_RE = /^[0-9b-hjkmnp-z]{6}$/;
+
+/** {public_key, alerts_opt_in}, or null when the server has no VAPID key (404). Mock: only with &push=1. */
+export async function getPushConfig() {
+  if (MOCK) return mockPushOn ? { public_key: 'mock', alerts_opt_in: true } : null;
+  const res = await fetch(`${API_BASE}/push/vapid-key`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json();
+}
+
+/** Upsert by endpoint. Exactly one precision-6 cell; never coordinates. */
+export async function putAlertSub(body) {
+  if (MOCK) {
+    if (body.cells?.length !== 1 || !CELL_RE.test(body.cells[0])) throw new ApiError(400);
+    mockAlertSubs.set(body.endpoint, body);
+    return;
+  }
+  const res = await fetch(`${API_BASE}/alerts/subscriptions`, jsonReq(null, body));
+  if (res.status !== 204) throw new ApiError(res.status);
+}
+
+export async function deleteAlertSub(endpoint) {
+  if (MOCK) { mockAlertSubs.delete(endpoint); return; }
+  const res = await fetch(`${API_BASE}/alerts/subscriptions`, jsonReq(null, { endpoint }, 'DELETE'));
+  if (res.status !== 204) throw new ApiError(res.status);
+}

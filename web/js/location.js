@@ -23,6 +23,34 @@ export const origin = () => device ?? (city ? { lat: city.lat, lon: city.lon } :
 export const currentCity = () => city;
 export const isPicked = () => picked;
 
+// Geohash of the home point, encoded here on the device. Only this cell may leave it (alerts, story 042), never coordinates.
+const B32 = '0123456789bcdefghjkmnpqrstuvwxyz';
+export function geohash(lat, lon, len = 6) {
+  let latR = [-90, 90];
+  let lonR = [-180, 180];
+  let out = '';
+  let bits = 0;
+  let ch = 0;
+  let even = true;
+  while (out.length < len) {
+    const r = even ? lonR : latR;
+    const v = even ? lon : lat;
+    const mid = (r[0] + r[1]) / 2;
+    ch <<= 1;
+    if (v >= mid) { ch |= 1; r[0] = mid; } else r[1] = mid;
+    even = !even;
+    if (++bits === 5) { out += B32[ch]; bits = 0; ch = 0; }
+  }
+  return out;
+}
+export function homeCell(len = 6) {
+  const o = origin();
+  return o ? geohash(o.lat, o.lon, len) : null;
+}
+const homeListeners = [];
+export const onHomeChange = (fn) => { homeListeners.push(fn); };
+const homeChanged = () => { for (const fn of homeListeners) { try { fn(); } catch { /* ignore */ } } };
+
 function nearest(pt) {
   let best = null;
   let bd = Infinity;
@@ -40,6 +68,7 @@ export function setDevice(pt, quiet = false) {
   picked = false;
   try { localStorage.removeItem(KEY); } catch { /* ignore */ }
   onChange({ source: 'device', quiet });
+  homeChanged();
 }
 
 function setCity(c) {
@@ -48,6 +77,7 @@ function setCity(c) {
   picked = true;
   try { localStorage.setItem(KEY, c.id); } catch { /* ignore */ }
   onChange({ source: 'city' });
+  homeChanged();
 }
 
 export function askDevice() {
