@@ -46,11 +46,11 @@ fi
 echo "restoring $key into throwaway database $dbname"
 
 s3 cp --only-show-errors "$BUCKET/$key" "$tmp/backup.age"
-age -d -i "$AGE_IDENTITY" -o "$tmp/backup.dump" "$tmp/backup.age"
 
 psql_db() { "${DC[@]}" exec -T db psql -U macker -d "$dbname" -v ON_ERROR_STOP=1 -tA "$@"; }
 "${DC[@]}" exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \"$dbname\""
-"${DC[@]}" exec -T db pg_restore -U macker -d "$dbname" --no-owner --exit-on-error < "$tmp/backup.dump"
+# Decrypt straight into pg_restore: the plaintext dump never touches the disk.
+age -d -i "$AGE_IDENTITY" "$tmp/backup.age" | "${DC[@]}" exec -T db pg_restore -U macker -d "$dbname" --no-owner --exit-on-error
 
 echo "row counts (public schema):"
 counts=$(psql_db -F ' ' -c "SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'spatial_ref_sys' ORDER BY 1")

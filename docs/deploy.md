@@ -85,7 +85,7 @@ A rollback never reverses a schema change. If a bad migration ran, restore the l
 
 ## Backups
 
-`bash deploy/backup.sh` runs nightly (02:30 UTC) from a systemd timer: `pg_dump -Fc`, encrypted with `age` to the public key in `BACKUP_AGE_RECIPIENT`, uploaded to `backups/daily/` (and `backups/weekly/` on Sundays). It keeps 14 daily and 8 weekly copies. No plaintext dump is written to disk. Use a separate bucket and credentials from the photo bucket.
+`bash deploy/backup.sh` runs nightly (02:30 UTC) from a systemd timer: `pg_dump -Fc`, encrypted with `age` to the public key in `BACKUP_AGE_RECIPIENT`, uploaded to `backups/daily/` (and `backups/weekly/`, the first successful backup of each week, so a missed night does not lose the week). It keeps 14 daily and 8 weekly copies. No plaintext dump is written to disk. Use a separate bucket and credentials from the photo bucket. Also turn on object lock (or the provider's lifecycle/versioning rules) for the `backups/` prefix, so a leaked backup key or a bug in the prune step cannot destroy every copy; keep the lock period at least as long as the 8-week retention.
 
 Set up (once):
 
@@ -103,19 +103,19 @@ journalctl -u gdm-backup.service -n 20
 
 The unit files assume user `deploy` and path `/opt/gde-je-macker`; edit them if yours differ.
 
-Restore test (do it monthly, and once before launch). The private key is not on the VM, so provide it only for this run:
+Restore test (do it monthly, and once before launch). The private key is not on the VM. Best: run the test from your own machine (it needs a checkout, Docker and SSH access to the VM's Docker, or a local copy of the stack). Otherwise copy the key to the VM only for this run and delete it right after (`shred -u`); never leave it there:
 
 ```
 AGE_IDENTITY=/path/to/gdm-backup-key.txt bash deploy/restore-test.sh
 ```
 
-It downloads the latest daily backup, decrypts it, restores it into a throwaway database (`restore_test_<pid>`, dropped at the end), prints row counts, and fails if tables are missing. The live database is untouched.
+It downloads the latest daily backup, decrypts it straight into `pg_restore` (no plaintext on disk), restores it into a throwaway database (`restore_test_<pid>`, dropped at the end), prints row counts, and fails if tables are missing. The live database is untouched.
 
 Real disaster restore: stop `server`, create an empty database, `pg_restore --no-owner -d macker` into it from the decrypted dump, start `server`, run `make deploy-verify`.
 
 ## Logs
 
-- Caddy access logs go to stdout as JSON with the client IP, port and all request headers deleted. We keep no IPs at all, so there is nothing to expire. The query string is kept (map viewport and paging only).
+- Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs caddy | grep -c remote_ip` must print 0. The query string is kept (map viewport and paging only).
 - The Go server logs without bodies, query strings, paths or client addresses.
 - Docker rotates container logs: `json-file`, 10 MB x 3 files per container. Read them with `docker compose -f deploy/compose.yml logs --tail 100 server`.
 

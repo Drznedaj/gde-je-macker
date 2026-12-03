@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Nightly database backup: pg_dump -Fc, encrypted with age to a PUBLIC key, uploaded to the
-# object store under backups/. Keeps 14 daily and 8 weekly (Sunday) copies.
+# object store under backups/. Keeps 14 daily and 8 weekly (first of each week) copies.
 # The age PRIVATE key is never on this machine; keep it offline (see docs/deploy.md).
 # Needs on the host: docker compose, age, aws (AWS CLI v2).
 #
@@ -45,7 +45,13 @@ out="$tmp/$name"
 [ -s "$out" ] || { echo "FAIL: empty backup" >&2; exit 1; }
 
 s3 cp --only-show-errors "$out" "$BUCKET/daily/$name"
-if [ "$(date -u +%u)" = "7" ]; then # Sunday
+# Weekly copy: the first backup of each ISO week (Monday start) that has no weekly copy yet.
+# Normally that is Monday's run; a missed day just moves it to the next successful run.
+monday=$(date -u -d "-$(( $(date -u +%u) - 1 )) days" +%Y%m%d)
+latest_weekly=$(s3 ls "$BUCKET/weekly/" | awk '{print $4}' | grep '^gdm-.*\.dump\.age$' | sort | tail -n 1 || true)
+latest_weekly=${latest_weekly#gdm-}
+latest_weekly=${latest_weekly%.dump.age}
+if [ -z "$latest_weekly" ] || [ "$latest_weekly" -lt "$monday" ]; then
   s3 cp --only-show-errors "$out" "$BUCKET/weekly/$name"
 fi
 echo "uploaded $name ($(wc -c < "$out") bytes)"

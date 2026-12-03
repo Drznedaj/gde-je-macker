@@ -9,6 +9,24 @@
 {
 	# The admin API is not needed and stays off the network.
 	admin off
+
+	# The default logger carries everything that is not an access-log line, notably the
+	# http.log.error entries (failed proxy requests, bad requests), which include the client
+	# address and headers. Same deletions as the access log below, so NO log line Caddy writes
+	# carries a client IP, port or request header.
+	log default {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>headers delete
+				request>tls delete
+			}
+		}
+	}
 }
 
 {$SITE_DOMAIN} {
