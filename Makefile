@@ -12,7 +12,7 @@ PSQL = $(COMPOSE) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
 PSQL_ADMIN = $(COMPOSE) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
 
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web deploy-config deploy-migrate deploy-verify
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 	$(COMPOSE) up -d
@@ -110,3 +110,14 @@ vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/ven
 
 test-web:     ## JS unit tests (node:test, no npm packages)
 	node web/tools/run-tests.mjs
+
+# --- Production deploy on one VM (story 044, see docs/deploy.md) ---
+deploy-config: ## validate deploy/compose.yml (needs deploy/.env or the variables in the environment)
+	docker compose -f deploy/compose.yml config --quiet
+
+deploy-migrate: ## first deploy only: apply migrations/0001_init.sql to the empty production DB
+	bash deploy/migrate.sh
+
+deploy-verify: ## post-deploy checks: make deploy-verify URL=https://example.org
+	@test -n "$(URL)" || { echo "usage: make deploy-verify URL=https://<domain>" >&2; exit 1; }
+	bash deploy/verify.sh "$(URL)"
