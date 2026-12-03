@@ -51,15 +51,17 @@ const homeListeners = [];
 export const onHomeChange = (fn) => { homeListeners.push(fn); };
 const homeChanged = () => { for (const fn of homeListeners) { try { fn(); } catch { /* ignore */ } } };
 
-function nearest(pt) {
+/** Pure: the city of `list` nearest to `pt` ({lat, lon}), or null for an empty list. */
+export function nearestCity(pt, list) {
   let best = null;
   let bd = Infinity;
-  for (const c of cities) {
+  for (const c of list) {
     const d = distanceKm(pt, c);
     if (d < bd) { bd = d; best = c; }
   }
   return best;
 }
+const nearest = (pt) => nearestCity(pt, cities);
 
 // quiet: the caller already moved the map (the map's own locate button).
 export function setDevice(pt, quiet = false) {

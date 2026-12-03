@@ -1,4 +1,4 @@
-// Command server runs the Gde je Macker API.
+// Command server runs the Gde je Mačker API.
 package main
 
 import (
