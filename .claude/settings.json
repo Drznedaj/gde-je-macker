@@ -56,7 +56,11 @@
       "WebSearch",
       "WebFetch",
       "Bash(uv *)",
-      "Bash(.venv/bin/*)"
+      "Bash(.venv/bin/*)",
+      "Bash(docker compose -f deploy/compose.yml *)",
+      "Bash(docker buildx imagetools inspect *)",
+      "Bash(docker image inspect *)",
+      "Bash(git update-index --chmod=+x deploy/*)"
     ],
     "deny": [
       "Bash(git push origin main*)",
