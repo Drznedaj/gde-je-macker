@@ -386,7 +386,9 @@ paths:
         "429": { description: Too many registrations from this address }
     delete:
       summary: Remove a device subscription by endpoint
-      description: Idempotent; 204 even when the endpoint is unknown. 404 when the alerts opt-in is off.
+      description: >
+        Idempotent; 204 even when the endpoint is unknown. 404 when the alerts opt-in is off.
+        At most 20 removals per client address per hour (429); the address is not stored.
       requestBody:
         required: true
         content:
@@ -400,6 +402,7 @@ paths:
         "204": { description: Removed }
         "400": { description: Missing endpoint }
         "404": { description: Alerts opt-in is off }
+        "429": { description: Too many removals from this address }
 components:
   securitySchemes:
     manageToken:

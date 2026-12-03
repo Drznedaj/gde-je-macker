@@ -350,8 +350,10 @@ type Alerts struct {
 	store   SubStore
 	log     *slog.Logger
 	limiter *regLimiter
-	trusted []netip.Prefix
-	now     func() time.Time
+	// delLimiter is a separate per-address bucket for DELETE.
+	delLimiter *regLimiter
+	trusted    []netip.Prefix
+	now        func() time.Time
 }
 
 // NewAlerts builds the handler. trusted may be nil (loopback only).
@@ -359,7 +361,7 @@ func NewAlerts(store SubStore, trusted []netip.Prefix, log *slog.Logger) *Alerts
 	if trusted == nil {
 		trusted = loopback
 	}
-	return &Alerts{store: store, log: log, limiter: newRegLimiter(), trusted: trusted, now: time.Now}
+	return &Alerts{store: store, log: log, limiter: newRegLimiter(), delLimiter: newRegLimiter(), trusted: trusted, now: time.Now}
 }
 
 // Mount registers the routes. Without it (flag off) the paths answer 404.
@@ -419,6 +421,10 @@ func (a *Alerts) register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Alerts) unregister(w http.ResponseWriter, r *http.Request) {
+	if !a.delLimiter.allow(a.delLimiter.key(clientAddr(r, a.trusted)), a.now()) {
+		writeCode(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	var in struct {
 		Endpoint string `json:"endpoint"`
 	}

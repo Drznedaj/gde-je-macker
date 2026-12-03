@@ -260,6 +260,27 @@ func TestSubscribeRateLimit(t *testing.T) {
 	}
 }
 
+func TestUnsubscribeRateLimit(t *testing.T) {
+	e := newAlertsEnv(t)
+	body := map[string]string{"endpoint": "https://push.example.com/x"}
+	for i := 0; i < 20; i++ {
+		if rec := e.do("DELETE", body, "192.0.2.60:1"); rec.Code != 204 {
+			t.Fatalf("request %d: %d", i, rec.Code)
+		}
+	}
+	if rec := e.do("DELETE", body, "192.0.2.60:2"); rec.Code != 429 {
+		t.Errorf("21st: %d", rec.Code)
+	}
+	if rec := e.do("DELETE", body, "192.0.2.61:2"); rec.Code != 204 {
+		t.Errorf("other ip: %d", rec.Code)
+	}
+	for k := range e.a.delLimiter.hits {
+		if strings.Contains(k, "192.0.2") {
+			t.Error("limiter key contains the IP")
+		}
+	}
+}
+
 func TestLimiterFullTableDoesNotLockOut(t *testing.T) {
 	l := newRegLimiter()
 	now := time.Now()
