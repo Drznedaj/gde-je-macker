@@ -9,7 +9,7 @@ import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, placeIndex, nearestPlace, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 import { initAlerts } from './alerts.js';
-import { initLocation,setDevice, openPicker, origin, currentCity, cityLabel } from './location.js';
+import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel } from './location.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {

@@ -114,7 +114,14 @@ async function refresh(s) {
   try {
     const sub = await existingSub() ?? await browserSubscribe();
     await register(s, sub);
-  } catch { /* retried on the next open */ }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 400) { // server refused the cell (outside Serbia): back to off, no stuck "on"
+      saveState(null);
+      status = t('alerts.err');
+      await releaseBrowserSub().catch(() => {});
+      paint();
+    } // otherwise retried on the next open
+  }
 }
 
 const speciesOf = () => loadState()?.species ?? 'both';
@@ -150,6 +157,8 @@ async function turnOn() {
     wantOn = true;
     dlg.close();
     openPicker();
+    // A choice sets the home synchronously after closing; the close event comes later, so this only resets on cancel.
+    document.getElementById('city-dlg')?.addEventListener('close', () => { wantOn = false; }, { once: true });
     return;
   }
   busy = true; status = ''; paint();
