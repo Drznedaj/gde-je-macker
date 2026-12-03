@@ -232,6 +232,8 @@
  "poster.h.lost.cat": "Lost cat",
  "poster.h.found.dog": "Found dog",
  "poster.h.found.cat": "Found cat",
+ "poster.sex.male": "male",
+ "poster.sex.female": "female",
  "poster.h.lost": "Lost pet",
  "poster.h.found": "Found pet",
  "poster.where_lost": "Last seen:",

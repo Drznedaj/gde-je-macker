@@ -14,10 +14,10 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 
-// Headline by status, species and sex. A sex-specific key wins; else the generic one (English has no gender).
+// Headline by status and species only (dogs "pas", cats "mačka" whatever the sex; the sex goes in the details line).
 export function headline(p) {
   const base = `poster.h.${p.kind}.${p.species}`;
-  for (const k of [`${base}.${p.sex}`, base, `poster.h.${p.kind}`]) {
+  for (const k of [base, `poster.h.${p.kind}`]) {
     const s = t(k);
     if (s !== k) return s;
   }
@@ -66,6 +66,7 @@ export function initPoster(ctx) {
   const ensureCss = () => {
     if (css) return;
     css = el('link', { rel: 'stylesheet', href: new URL('../css/print.css', import.meta.url).href });
+    css.addEventListener('load', () => fit());
     document.head.append(css);
   };
   const page = el('section', { className: 'poster-page', hidden: true, tabIndex: -1 });
@@ -80,6 +81,8 @@ export function initPoster(ctx) {
     sheet.style.zoom = String(Math.min(1, (page.clientWidth - 24) / 794));
   };
   window.addEventListener('resize', fit);
+  // Also re-fit when the container itself changes size (stylesheet applying late, rotation); disconnected in hide().
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit()) : null;
 
   function paint(p) {
     const lost = p.kind === 'lost';
@@ -94,7 +97,8 @@ export function initPoster(ctx) {
     const bar = el('div', { className: 'poster-bar' }, back, print);
 
     const h = el('h2', { className: `poster-h ${p.kind}`, tabIndex: -1 }, headline(p));
-    const sub = [t('species.' + p.species), p.breed].filter(Boolean).join(' · ');
+    const sexWord = p.sex === 'male' || p.sex === 'female' ? t('poster.sex.' + p.sex) : null;
+    const sub = [t('species.' + p.species), p.breed, sexWord].filter(Boolean).join(' · ');
     const body = el('div', { className: 'poster-info' },
       p.name ? el('p', { className: 'poster-name' }, p.name) : null,
       sub ? el('p', { className: 'poster-sub' }, sub) : null,
@@ -117,6 +121,8 @@ export function initPoster(ctx) {
     document.body.classList.add('poster-open');
     document.title = `${headline(p)}${p.name ? ' ' + p.name : ''}`;
     fit();
+    ro?.disconnect();
+    ro?.observe(page);
     return h;
   }
 
@@ -136,6 +142,7 @@ export function initPoster(ctx) {
     if (page.hidden) return;
     current = null;
     sheet = null;
+    ro?.disconnect();
     page.hidden = true;
     page.replaceChildren();
     document.body.classList.remove('poster-open');
