@@ -16,8 +16,14 @@ set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
-if [ "${ENV:-}" = "production" ] && [ -n "${COMPOSE_OVERRIDE:-}" ]; then
-  echo "FAIL: COMPOSE_OVERRIDE is a local dry-run setting and is refused when ENV=production" >&2
+envval() {
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r' |
+    sed -E "s/[[:space:]]+#.*\$//; s/^[[:space:]]+//; s/[[:space:]]+\$//; s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/"
+}
+if grep -q '^ENV=' "$ENV_FILE"; then ENV=$(envval ENV); fi
+# Allow-list: COMPOSE_OVERRIDE is accepted only when ENV is explicitly dryrun.
+if [ -n "${COMPOSE_OVERRIDE:-}" ] && [ "${ENV:-}" != "dryrun" ]; then
+  echo "FAIL: COMPOSE_OVERRIDE is a local dry-run setting and is refused unless ENV=dryrun is set" >&2
   exit 1
 fi
 
