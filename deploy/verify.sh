@@ -54,7 +54,7 @@ check_header referrer-policy 'no-referrer' "Referrer-Policy no-referrer"
 check_header permissions-policy 'geolocation=(self)' "Permissions-Policy geolocation=(self)"
 if [ -n "$(hdr content-security-policy)" ]; then
   pass "header: Content-Security-Policy present"
-  if hdr content-security-policy | grep -q "unsafe-inline\|unsafe-eval"; then fail "CSP has no unsafe-inline/unsafe-eval"; else pass "CSP has no unsafe-inline/unsafe-eval"; fi
+  if hdr content-security-policy | grep -qE "unsafe-inline|unsafe-eval"; then fail "CSP has no unsafe-inline/unsafe-eval"; else pass "CSP has no unsafe-inline/unsafe-eval"; fi
 else
   fail "header: Content-Security-Policy present"
 fi

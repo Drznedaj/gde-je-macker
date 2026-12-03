@@ -6,6 +6,7 @@
 #
 # Reads deploy/.env: BACKUP_AGE_RECIPIENT, BACKUP_S3_ENDPOINT (https URL), BACKUP_S3_REGION,
 # BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY.
+# Optional: AGE_BIN / AWS_BIN = paths to age / aws when they are not on PATH (local dry run).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,10 +28,11 @@ esac
 export AWS_ACCESS_KEY_ID=$BACKUP_S3_ACCESS_KEY
 export AWS_SECRET_ACCESS_KEY=$BACKUP_S3_SECRET_KEY
 export AWS_DEFAULT_REGION=$BACKUP_S3_REGION
-s3() { aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 "$@"; }
+s3() { "${AWS_BIN:-aws}" --endpoint-url "$BACKUP_S3_ENDPOINT" s3 "$@"; }
 BUCKET="s3://$BACKUP_S3_BUCKET/backups"
 
 DC=(docker compose -f deploy/compose.yml)
+[ -z "${COMPOSE_OVERRIDE:-}" ] || DC+=(-f "$COMPOSE_OVERRIDE") # local dry run: deploy/compose.dev.yml
 tmp=$(mktemp -d)
 chmod 700 "$tmp"
 trap 'rm -rf "$tmp"' EXIT
@@ -41,25 +43,28 @@ out="$tmp/$name"
 
 # Dump straight into age: no plaintext file ever touches the disk. pipefail makes a failed
 # dump abort before anything is uploaded.
-"${DC[@]}" exec -T db pg_dump -U macker -d macker -Fc | age -r "$BACKUP_AGE_RECIPIENT" -o "$out"
+"${DC[@]}" exec -T db pg_dump -U macker -d macker -Fc | "${AGE_BIN:-age}" -r "$BACKUP_AGE_RECIPIENT" -o "$out"
 [ -s "$out" ] || { echo "FAIL: empty backup" >&2; exit 1; }
 
 s3 cp --only-show-errors "$out" "$BUCKET/daily/$name"
 # Weekly copy: the first backup of each ISO week (Monday start) that has no weekly copy yet.
 # Normally that is Monday's run; a missed day just moves it to the next successful run.
-monday=$(date -u -d "-$(( $(date -u +%u) - 1 )) days" +%Y%m%d)
+# date differs between GNU (VM) and BSD (macOS): try GNU's -d first, then BSD's -v.
+back=$(( $(date -u +%u) - 1 ))
+monday=$(date -u -d "-$back days" +%Y%m%d 2>/dev/null || date -u -v-"$back"d +%Y%m%d)
 latest_weekly=$(s3 ls "$BUCKET/weekly/" | awk '{print $4}' | grep '^gdm-.*\.dump\.age$' | sort | tail -n 1 || true)
 latest_weekly=${latest_weekly#gdm-}
 latest_weekly=${latest_weekly%.dump.age}
 if [ -z "$latest_weekly" ] || [ "$latest_weekly" -lt "$monday" ]; then
   s3 cp --only-show-errors "$out" "$BUCKET/weekly/$name"
 fi
-echo "uploaded $name ($(wc -c < "$out") bytes)"
+echo "uploaded $name ($(wc -c < "$out" | tr -d ' ') bytes)"
 
 # prune <prefix> <keep>: delete all but the newest <keep> objects (names sort by date).
 prune() {
   local prefix=$1 keep=$2 old
-  old=$(s3 ls "$BUCKET/$prefix/" | awk '{print $4}' | grep '^gdm-.*\.dump\.age$' | sort | head -n "-$keep" || true)
+  # "all but the newest N" without GNU-only `head -n -N`: awk works the same on BSD and GNU.
+  old=$(s3 ls "$BUCKET/$prefix/" | awk '{print $4}' | grep '^gdm-.*\.dump\.age$' | sort | awk -v k="$keep" '{a[NR]=$0} END {for (i = 1; i <= NR - k; i++) print a[i]}' || true)
   for f in $old; do
     echo "pruning $prefix/$f"
     s3 rm --only-show-errors "$BUCKET/$prefix/$f"
