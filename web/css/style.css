@@ -137,6 +137,13 @@ main{position:fixed;inset:0}
 /* ---- Home location (story 036) ---- */
 .area-btn{display:block;max-width:100%;margin:0;padding:2px 0;border:0;background:none;box-shadow:none;font:inherit;color:inherit;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;min-height:0}
 .area-btn:hover{text-decoration:underline}
+.alerts-dlg:not([open]){display:none}
+.alerts-body{display:flex;flex-direction:column;gap:8px}
+.alerts-body h2{margin:0}
+.alerts-body p,.alerts-body ol{margin:0}
+.alerts-body small{display:block;color:var(--text-2);font-size:var(--fs-secondary)}
+.alerts-toggle{align-self:flex-start;white-space:normal;text-align:left}
+.alerts-area{font-weight:600}
 .city-dlg{display:none}
 .city-dlg[open]{display:flex;flex-direction:column;gap:8px}
 .city-dlg input{width:100%;min-height:var(--tap)}
@@ -226,14 +233,14 @@ main{position:fixed;inset:0}
 .wz-foot .primary{flex:1.6}
 #pf-summary{margin:8px 0}
 .wiz small{display:block;color:var(--text-2);font-size:var(--fs-secondary)}
-#post-form .seg-set{margin:12px 0}
-#post-form .seg{display:flex;gap:8px;margin-top:6px}
-#post-form .seg label{flex:1;position:relative;margin:0}
-#post-form .seg input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
-#post-form .seg span{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);font-size:var(--fs-body);font-weight:500;color:var(--text)}
-#post-form .seg input:checked+span{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600}
-#post-form .seg input:checked+span::before{content:"\2713"}
-#post-form .seg input:focus-visible+span{outline:2px solid var(--primary);outline-offset:2px}
+:is(#post-form,.alerts-dlg) .seg-set{margin:12px 0}
+:is(#post-form,.alerts-dlg) .seg{display:flex;gap:8px;margin-top:6px}
+:is(#post-form,.alerts-dlg) .seg label{flex:1;position:relative;margin:0}
+:is(#post-form,.alerts-dlg) .seg input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+:is(#post-form,.alerts-dlg) .seg span{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);font-size:var(--fs-body);font-weight:500;color:var(--text)}
+:is(#post-form,.alerts-dlg) .seg input:checked+span{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600}
+:is(#post-form,.alerts-dlg) .seg input:checked+span::before{content:"\2713"}
+:is(#post-form,.alerts-dlg) .seg input:focus-visible+span{outline:2px solid var(--primary);outline-offset:2px}
 #post-form label.addphoto{position:relative;display:flex;align-items:center;justify-content:center;min-height:48px;margin:6px 0;border:1px dashed var(--border-strong);border-radius:var(--radius-control);background:var(--surface-2);cursor:pointer}
 #post-form .addphoto span{font-size:var(--fs-body);font-weight:600;color:var(--text)}
 #post-form .addphoto input{position:absolute;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;overflow:hidden}

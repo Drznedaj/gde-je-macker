@@ -26,5 +26,6 @@ export const DEFAULT_RADIUS_KM = 5; // default alert/search radius shown in the 
 export const API_BASE = '/api/v1';
 export const DEBOUNCE_MS = 300;
 
-// Web Push (owner notifications for private messages). Base64url VAPID public key; empty = notifications unavailable.
-export const VAPID_PUBLIC_KEY = '';
+// Web Push. The VAPID public key comes from GET /api/v1/push/vapid-key (not hard-coded here).
+// Alerts (story 042): one geohash cell of this precision per device; the registration is refreshed at most this often.
+export const ALERTS = { cellPrecision: 6, refreshDays: 1 };
