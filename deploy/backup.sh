@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Nightly database backup: pg_dump -Fc, encrypted with age to a PUBLIC key, uploaded to the
+# object store under backups/. Keeps 14 daily and 8 weekly (Sunday) copies.
+# The age PRIVATE key is never on this machine; keep it offline (see docs/deploy.md).
+# Needs on the host: docker compose, age, aws (AWS CLI v2).
+#
+# Reads deploy/.env: BACKUP_AGE_RECIPIENT, BACKUP_S3_ENDPOINT (https URL), BACKUP_S3_REGION,
+# BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+ENV_FILE=${ENV_FILE:-deploy/.env}
+[ -f "$ENV_FILE" ] || { echo "FAIL: $ENV_FILE not found" >&2; exit 1; }
+set -a
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+set +a
+
+for v in BACKUP_AGE_RECIPIENT BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
+  [ -n "${!v:-}" ] || { echo "FAIL: $v is not set in $ENV_FILE" >&2; exit 1; }
+done
+case "$BACKUP_AGE_RECIPIENT" in
+  age1*) ;;
+  *) echo "FAIL: BACKUP_AGE_RECIPIENT must be an age public key (age1...)" >&2; exit 1 ;;
+esac
+
+export AWS_ACCESS_KEY_ID=$BACKUP_S3_ACCESS_KEY
+export AWS_SECRET_ACCESS_KEY=$BACKUP_S3_SECRET_KEY
+export AWS_DEFAULT_REGION=$BACKUP_S3_REGION
+s3() { aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 "$@"; }
+BUCKET="s3://$BACKUP_S3_BUCKET/backups"
+
+DC=(docker compose -f deploy/compose.yml)
+tmp=$(mktemp -d)
+chmod 700 "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+
+day=$(date -u +%Y%m%d)
+name="gdm-$day.dump.age"
+out="$tmp/$name"
+
+# Dump straight into age: no plaintext file ever touches the disk. pipefail makes a failed
+# dump abort before anything is uploaded.
+"${DC[@]}" exec -T db pg_dump -U macker -d macker -Fc | age -r "$BACKUP_AGE_RECIPIENT" -o "$out"
+[ -s "$out" ] || { echo "FAIL: empty backup" >&2; exit 1; }
+
+s3 cp --only-show-errors "$out" "$BUCKET/daily/$name"
+if [ "$(date -u +%u)" = "7" ]; then # Sunday
+  s3 cp --only-show-errors "$out" "$BUCKET/weekly/$name"
+fi
+echo "uploaded $name ($(wc -c < "$out") bytes)"
+
+# prune <prefix> <keep>: delete all but the newest <keep> objects (names sort by date).
+prune() {
+  local prefix=$1 keep=$2 old
+  old=$(s3 ls "$BUCKET/$prefix/" | awk '{print $4}' | grep '^gdm-.*\.dump\.age$' | sort | head -n "-$keep" || true)
+  for f in $old; do
+    echo "pruning $prefix/$f"
+    s3 rm --only-show-errors "$BUCKET/$prefix/$f"
+  done
+}
+prune daily 14
+prune weekly 8

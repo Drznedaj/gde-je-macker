@@ -1,0 +1,85 @@
+# Host setup (any Linux VM, Debian 12 or Ubuntu 24.04)
+
+Provider-neutral. Do this once on a fresh VM, as root over the provider's console or first SSH login. Nothing here is automated on purpose: read each step.
+
+## 1. Deploy user, SSH keys only
+
+```
+adduser --disabled-password --gecos "" deploy
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+# paste your public key:
+nano /home/deploy/.ssh/authorized_keys
+chown deploy:deploy /home/deploy/.ssh/authorized_keys
+chmod 600 /home/deploy/.ssh/authorized_keys
+usermod -aG sudo deploy      # only if you want sudo for admin work; see note below
+```
+
+Create `/etc/ssh/sshd_config.d/10-hardening.conf`:
+
+```
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PubkeyAuthentication yes
+AllowUsers deploy
+```
+
+Open a second terminal and confirm `ssh deploy@<host>` works with your key BEFORE closing the root session, then `systemctl reload ssh`.
+
+Note: membership of the `docker` group (step 4) is root-equivalent. Keep the user's key protected and do not add other users.
+
+## 2. Firewall: 22, 80, 443 only
+
+```
+apt-get install -y ufw
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw allow 443/udp     # HTTP/3
+ufw enable
+```
+
+Docker publishes ports by editing iptables directly and can bypass ufw. That is fine here because only Caddy publishes ports (80, 443) and the compose file publishes nothing else. Still run `deploy/verify.sh` from another machine: it checks that 5432 and 8080 are closed. If your provider has a cloud firewall, mirror the same three rules there.
+
+## 3. Unattended security upgrades
+
+```
+apt-get update && apt-get install -y unattended-upgrades
+dpkg-reconfigure -plow unattended-upgrades    # answer Yes
+```
+
+Optionally set `Unattended-Upgrade::Automatic-Reboot "true";` and `Automatic-Reboot-Time "04:00";` in `/etc/apt/apt.conf.d/50unattended-upgrades` (the containers have `restart: unless-stopped` and come back by themselves).
+
+## 4. Docker from the official repository
+
+Follow the current instructions for your distribution at https://docs.docker.com/engine/install/ (add Docker's apt repository and its GPG key, then install `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`). Do not use the distribution's `docker.io` package. Then:
+
+```
+usermod -aG docker deploy
+systemctl enable --now docker
+```
+
+## 5. Backup tools
+
+```
+apt-get install -y age awscli git netcat-openbsd
+```
+
+(If `awscli` is not available as v2 on your release, install AWS CLI v2 from the official zip; `backup.sh` works with either.)
+
+## 6. Get the code and the secrets in place
+
+As `deploy`:
+
+```
+sudo install -d -o deploy -g deploy /opt/gde-je-macker     # or: mkdir with sudo, then chown
+git clone <repository-url> /opt/gde-je-macker
+cd /opt/gde-je-macker
+cp .env.example deploy/.env
+chmod 600 deploy/.env
+nano deploy/.env
+```
+
+Continue with `docs/deploy.md` ("First deploy"). DNS: create an A (and AAAA) record for the domain pointing at the VM before the first start, otherwise Caddy cannot get a certificate.

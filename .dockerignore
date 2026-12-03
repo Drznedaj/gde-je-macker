@@ -1,0 +1,17 @@
+.git
+.github
+.claude
+.env
+.env.*
+deploy/.env
+**/.env
+web/tiles
+*.pmtiles
+node_modules
+.venv
+mobile
+data
+docs
+server/bin
+*.test
+coverage.out

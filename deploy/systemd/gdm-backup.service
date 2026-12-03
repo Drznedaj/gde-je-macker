@@ -1,0 +1,16 @@
+[Unit]
+Description=Gde je Macker nightly database backup
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# The deploy user owns deploy/.env (mode 0600) and is in the docker group.
+User=deploy
+WorkingDirectory=/opt/gde-je-macker
+ExecStart=/opt/gde-je-macker/deploy/backup.sh
+TimeoutStartSec=1h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true

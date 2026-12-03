@@ -1,0 +1,142 @@
+# Deploying to one VM
+
+Everything lives in `deploy/`. It does not depend on a hosting provider. Prepare the VM with `deploy/host-setup.md` first.
+
+Stack (`deploy/compose.yml`): `caddy` (automatic TLS, serves `web/`, proxies `/api/*` and `/healthz`) -> `server` (Go, distroless, non-root) -> `db` (PostGIS 16). Only Caddy publishes ports (80, 443). `server` and `db` have no published ports; `db` is on an internal network with no outbound route. The server is on a second network that has outbound access, because it must reach the object store and push services.
+
+All commands below run on the VM as the `deploy` user, in `/opt/gde-je-macker`.
+
+## Pinned images
+
+Base images are pinned by digest. The repository ships all-zero placeholder digests (`@sha256:000...`) in `deploy/compose.yml` and `server/Dockerfile` because they must be resolved on a machine with Docker and network access. Do this once, then commit the result:
+
+```
+docker buildx imagetools inspect caddy:2.8-alpine
+docker buildx imagetools inspect postgis/postgis:16-3.4
+docker buildx imagetools inspect golang:1.26-alpine
+docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot
+```
+
+Copy each `Digest:` line over the matching placeholder. Refresh them deliberately (security updates), never by floating tags.
+
+## Secrets (`deploy/.env`)
+
+```
+cp .env.example deploy/.env
+chmod 600 deploy/.env
+```
+
+Owner: the `deploy` user (it runs compose and the backup timer). The file is gitignored. Fill in:
+
+- `ENV=production`, `SITE_DOMAIN`, `POSTGRES_PASSWORD` (`openssl rand -hex 24`).
+- `CHIP_HMAC_KEY` (`openssl rand -hex 32`, 64 characters; the server requires at least 32 bytes).
+- `S3_*` for photos (`PHOTO_STORAGE` defaults to `s3` in compose).
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (generate with `cd server && go run ./cmd/vapid-keygen`, on your own machine; see `docs/push.md`).
+- `ALERTS_OPT_IN=false` until you decide to turn alerts on.
+- `BACKUP_*` (see Backups).
+
+What the server enforces when `ENV=production` (read from `server/internal/config` and `server/internal/storage`): it refuses to start without `DATABASE_URL` (compose builds it from `POSTGRES_PASSWORD`), `CHIP_HMAC_KEY` (at least 32 bytes, and not the public dev key), and all three `VAPID_*` values. It refuses incomplete S3 settings only when `PHOTO_STORAGE=s3` (all five `S3_*`). It does NOT enforce that `PHOTO_STORAGE` is `s3` (default is disk, which would fail on the read-only container, so compose defaults it to `s3`), does not check that `SITE_DOMAIN` or `BACKUP_*` exist (compose and the scripts check those), and accepts any value for `POSTGRES_PASSWORD` (compose requires it to be non-empty).
+
+## First deploy
+
+1. DNS: point an A/AAAA record for `SITE_DOMAIN` at the VM. Ports 80 and 443 must be open (certificate issuance uses them).
+2. Basemap: the map needs `web/tiles/serbia.pmtiles` (not in git). Build it with `make tiles` on your machine and copy it to `/opt/gde-je-macker/web/tiles/` on the VM (for example with `scp`). Without it the map shows its "tiles not built" message; everything else works.
+3. Build and start the database first:
+   ```
+   docker compose -f deploy/compose.yml build server
+   docker compose -f deploy/compose.yml up -d db
+   ```
+4. Create the schema (once):
+   ```
+   deploy/migrate.sh
+   ```
+   (`make deploy-migrate` does the same.) It applies `migrations/0001_init.sql` in one transaction. It is safe to re-run: if the table `posts` already exists it stops with an error and changes nothing. It never drops anything. Until the first production deploy there is one migration file; after it, every schema change is a new `000N_*.sql` file and applying it needs its own command (add it to this script when the first one exists).
+5. Start everything: `docker compose -f deploy/compose.yml up -d`
+6. Verify from ANOTHER machine (so the closed-port checks mean something): `make deploy-verify URL=https://<domain>`.
+7. Install the backup timer (see Backups) and run one backup and one restore test.
+
+## Update deploy
+
+```
+cd /opt/gde-je-macker
+git fetch origin && git checkout <release-commit-or-main> && git pull --ff-only
+export SERVER_TAG=$(git rev-parse --short HEAD)
+echo "SERVER_TAG=$SERVER_TAG" >> deploy/.env     # or edit the existing line
+docker compose -f deploy/compose.yml build server
+docker compose -f deploy/compose.yml up -d
+make deploy-verify URL=https://<domain>
+```
+
+Take a backup first when the update changes the schema (`deploy/backup.sh`). Migrations: the schema is created by `deploy/migrate.sh` only on an empty database. After the first deploy, new migration files must be applied by hand with `psql` inside the `db` container before `up -d`, and the story that adds one updates this page. Static files in `web/` are served straight from the checkout, so `git pull` is the web deploy (the `no-cache` headers make browsers revalidate).
+
+## Rollback
+
+Images are tagged with the commit (`gdm-server:<SERVER_TAG>`). To go back:
+
+```
+git checkout <previous-commit>
+# set SERVER_TAG in deploy/.env to the previous tag, if that image still exists locally, else rebuild
+docker compose -f deploy/compose.yml build server
+docker compose -f deploy/compose.yml up -d
+make deploy-verify URL=https://<domain>
+```
+
+A rollback never reverses a schema change. If a bad migration ran, restore the last backup instead (below) into a fresh database.
+
+## Backups
+
+`deploy/backup.sh` runs nightly (02:30 UTC) from a systemd timer: `pg_dump -Fc`, encrypted with `age` to the public key in `BACKUP_AGE_RECIPIENT`, uploaded to `backups/daily/` (and `backups/weekly/` on Sundays). It keeps 14 daily and 8 weekly copies. No plaintext dump is written to disk. Use a separate bucket and credentials from the photo bucket.
+
+Set up (once):
+
+```
+# on your own machine, keep the private key offline (password manager, USB stick):
+age-keygen -o gdm-backup-key.txt      # prints the public key "age1..."; put that in BACKUP_AGE_RECIPIENT
+# on the VM:
+sudo cp deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now gdm-backup.timer
+systemctl list-timers gdm-backup.timer
+sudo systemctl start gdm-backup.service    # run one now
+journalctl -u gdm-backup.service -n 20
+```
+
+The unit files assume user `deploy` and path `/opt/gde-je-macker`; edit them if yours differ.
+
+Restore test (do it monthly, and once before launch). The private key is not on the VM, so provide it only for this run:
+
+```
+AGE_IDENTITY=/path/to/gdm-backup-key.txt deploy/restore-test.sh
+```
+
+It downloads the latest daily backup, decrypts it, restores it into a throwaway database (`restore_test_<pid>`, dropped at the end), prints row counts, and fails if tables are missing. The live database is untouched.
+
+Real disaster restore: stop `server`, create an empty database, `pg_restore --no-owner -d macker` into it from the decrypted dump, start `server`, run `make deploy-verify`.
+
+## Logs
+
+- Caddy access logs go to stdout as JSON with the client IP, port and all request headers deleted. We keep no IPs at all, so there is nothing to expire. The query string is kept (map viewport and paging only).
+- The Go server logs without bodies, query strings, paths or client addresses.
+- Docker rotates container logs: `json-file`, 10 MB x 3 files per container. Read them with `docker compose -f deploy/compose.yml logs --tail 100 server`.
+
+## Content Security Policy
+
+`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests`
+
+The web app has no inline scripts or styles and no external origins, so no `unsafe-inline` is needed. `blob:` is needed for MapLibre's tile worker (`worker-src`) and for photo previews (`img-src`); `data:` for the inline favicon. If you add a new feature that needs another origin, change `deploy/Caddyfile` in the same PR. If the map or a form misbehaves after deploy, open the browser console first: a blocked request names the directive.
+
+## Key rotation
+
+- `VAPID_*`: see `docs/push.md`. Rotating them invalidates existing push subscriptions (devices must re-subscribe).
+- `CHIP_HMAC_KEY`: it cannot be rotated without losing chip matches. Stored microchip hashes were computed with the old key, and the original numbers are not kept, so they cannot be re-hashed. Treat it as permanent; back it up in a password manager.
+- `POSTGRES_PASSWORD`: change it with `ALTER USER macker PASSWORD '...'` inside the `db` container, then update `deploy/.env` and `docker compose -f deploy/compose.yml up -d`. Changing only the env var does not change an existing database.
+- S3 and backup keys: create new keys at the provider, update `deploy/.env`, `up -d` (and nothing to do for the timer, it reads the file on each run), then revoke the old keys.
+- Age backup key: generate a new pair, put the new public key in `BACKUP_AGE_RECIPIENT`; keep the old private key until the old backups age out (8 weeks).
+
+## Local dry run
+
+```
+export SITE_DOMAIN=localhost POSTGRES_PASSWORD=dryrun CHIP_HMAC_KEY=$(openssl rand -hex 32)
+```
+
+plus dummy `S3_*` and `VAPID_*` values in `deploy/.env` (the server will not pass its readiness without valid VAPID keys; generate a real pair with `vapid-keygen`). Then `docker compose -p gdm-deploy-test -f deploy/compose.yml up -d --build`, and `CACERT=<root.crt> SKIP_PORT_CHECKS=1 deploy/verify.sh https://localhost`. Copy the Caddy root with `docker compose -p gdm-deploy-test -f deploy/compose.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt`. Clean up with `docker compose -p gdm-deploy-test -f deploy/compose.yml down -v`. Checks that only make sense on the internet: a certificate from a public CA, and the closed-port checks (use another machine). Do not run the dry run against the shared dev database container.

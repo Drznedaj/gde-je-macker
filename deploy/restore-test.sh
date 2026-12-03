@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Restore the latest daily backup into a throwaway database and run a row-count sanity check.
+# The live database is never touched; the throwaway one is dropped at the end.
+#
+# The age PRIVATE key is not on the VM, so supply it for this run only:
+#   AGE_IDENTITY=/path/to/age-key.txt deploy/restore-test.sh
+# Optional: BACKUP_KEY=daily/gdm-YYYYMMDD.dump.age to test a specific backup,
+#           MIN_POSTS=N to require at least N rows in posts (default 0).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+ENV_FILE=${ENV_FILE:-deploy/.env}
+[ -f "$ENV_FILE" ] || { echo "FAIL: $ENV_FILE not found" >&2; exit 1; }
+set -a
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+set +a
+: "${AGE_IDENTITY:?set AGE_IDENTITY to the path of the age private key}"
+[ -f "$AGE_IDENTITY" ] || { echo "FAIL: $AGE_IDENTITY not found" >&2; exit 1; }
+for v in BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
+  [ -n "${!v:-}" ] || { echo "FAIL: $v is not set in $ENV_FILE" >&2; exit 1; }
+done
+
+export AWS_ACCESS_KEY_ID=$BACKUP_S3_ACCESS_KEY
+export AWS_SECRET_ACCESS_KEY=$BACKUP_S3_SECRET_KEY
+export AWS_DEFAULT_REGION=$BACKUP_S3_REGION
+s3() { aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 "$@"; }
+BUCKET="s3://$BACKUP_S3_BUCKET/backups"
+
+DC=(docker compose -f deploy/compose.yml)
+dbname="restore_test_$$"
+tmp=$(mktemp -d)
+chmod 700 "$tmp"
+cleanup() {
+  rm -rf "$tmp"
+  "${DC[@]}" exec -T db psql -U macker -d postgres -q -c "DROP DATABASE IF EXISTS \"$dbname\" WITH (FORCE)" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+key=${BACKUP_KEY:-}
+if [ -z "$key" ]; then
+  latest=$(s3 ls "$BUCKET/daily/" | awk '{print $4}' | grep '^gdm-.*\.dump\.age$' | sort | tail -n 1 || true)
+  [ -n "$latest" ] || { echo "FAIL: no backups found under $BUCKET/daily/" >&2; exit 1; }
+  key="daily/$latest"
+fi
+echo "restoring $key into throwaway database $dbname"
+
+s3 cp --only-show-errors "$BUCKET/$key" "$tmp/backup.age"
+age -d -i "$AGE_IDENTITY" -o "$tmp/backup.dump" "$tmp/backup.age"
+
+psql_db() { "${DC[@]}" exec -T db psql -U macker -d "$dbname" -v ON_ERROR_STOP=1 -tA "$@"; }
+"${DC[@]}" exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \"$dbname\""
+"${DC[@]}" exec -T db pg_restore -U macker -d "$dbname" --no-owner --exit-on-error < "$tmp/backup.dump"
+
+echo "row counts (public schema):"
+counts=$(psql_db -F ' ' -c "SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'spatial_ref_sys' ORDER BY 1")
+echo "$counts"
+
+ntables=$(echo "$counts" | grep -c . || true)
+[ "$ntables" -ge 10 ] || { echo "FAIL: only $ntables tables restored (expected at least 10)" >&2; exit 1; }
+posts=$(echo "$counts" | awk '$1 == "posts" {print $2}')
+[ -n "$posts" ] || { echo "FAIL: table posts missing from the restore" >&2; exit 1; }
+[ "$posts" -ge "${MIN_POSTS:-0}" ] || { echo "FAIL: posts has $posts rows, expected at least ${MIN_POSTS}" >&2; exit 1; }
+echo "PASS: restored $ntables tables, posts=$posts"
