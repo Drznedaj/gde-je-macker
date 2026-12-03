@@ -21,13 +21,15 @@ Copy the top-level `Digest:` line (the one under `MediaType: ...index...`, not a
 
 ## Local dry run
 
-Run this before renting a VM. Never run it against the shared dev database container.
+Run this before renting a VM. Never run it against the shared dev database container. Needs Docker Compose 2.24 or newer (`compose.dev.yml` uses `!override`); check with `docker compose version`.
 
-1. Create a throwaway `deploy/.env` (gitignored; delete it afterwards): `ENV=production`, `SITE_DOMAIN=localhost`, `POSTGRES_PASSWORD`, `CHIP_HMAC_KEY` (`openssl rand -hex 32`), a real VAPID pair (`cd server && go run ./cmd/vapid-keygen`; the server will not start without it), dummy `S3_*` values, and `COMPOSE_OVERRIDE=deploy/compose.dev.yml` (makes the scripts use the dev override too).
+Artifacts: the throwaway `deploy/.env` is gitignored (`.env`). Put everything else in a temp dir (`D=$(mktemp -d)`; use `$D/root.crt` and `$D/key.txt` below) and delete it at the end. `*.key`, `key.txt` and `root.crt` in the repo root are gitignored as a safety net.
+
+1. Create a throwaway `deploy/.env` (gitignored; delete it afterwards): `ENV=dryrun` (the scripts refuse `COMPOSE_OVERRIDE` when `ENV=production`; `compose.dev.yml` still runs the server in production mode), `SITE_DOMAIN=localhost`, `POSTGRES_PASSWORD`, `CHIP_HMAC_KEY` (`openssl rand -hex 32`), a real VAPID pair (`cd server && go run ./cmd/vapid-keygen`; the server will not start without it), dummy `S3_*` values, and `COMPOSE_OVERRIDE=deploy/compose.dev.yml` (makes the scripts use the dev override too).
 2. `deploy/compose.dev.yml` is a dev-only override: it renames the project to `gdm-dry` (so volumes never collide) and publishes ports on 127.0.0.1 from `DEV_HTTP_PORT`/`DEV_HTTPS_PORT` (default 8080/8443; set 80/443 if free, because Caddy's http->https redirect assumes the standard ports). Start: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml up -d --build`, then `make deploy-migrate`. A second `make deploy-migrate` must fail with "schema already exists" and change nothing.
-3. Copy Caddy's local root: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt`, then `make deploy-verify URL=https://localhost CACERT=./root.crt SKIP_PORT_CHECKS=1`.
-4. Backup and restore: create an age pair (`age-keygen -o key.txt`), put the public key in `BACKUP_AGE_RECIPIENT`, point `BACKUP_S3_*` at a local S3 (MinIO, or any stand-in; set `AWS_BIN`/`AGE_BIN` if `aws`/`age` are not on PATH), then `make deploy-backup` and `make deploy-restore-test AGE_IDENTITY=./key.txt`.
-5. Check the logs hold no client IPs (command under "Logs" below), then clean up: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml down -v`, and delete `deploy/.env`.
+3. Copy Caddy's local root: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml cp caddy:/data/caddy/pki/authorities/local/root.crt "$D/root.crt"`, then `make deploy-verify URL=https://localhost CACERT="$D/root.crt" SKIP_PORT_CHECKS=1`.
+4. Backup and restore: create an age pair (`age-keygen -o "$D/key.txt"`), put the public key in `BACKUP_AGE_RECIPIENT`, point `BACKUP_S3_*` at a local S3 (MinIO, or any stand-in; set `AWS_BIN`/`AGE_BIN` if `aws`/`age` are not on PATH), then `make deploy-backup` and `make deploy-restore-test AGE_IDENTITY="$D/key.txt"`.
+5. Check the logs of the dry-run stack hold no client IPs: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml logs --no-log-prefix caddy | bash deploy/count-log-ips.sh` must print 0 (the project is `gdm-dry` through `compose.dev.yml`; the plain `-f deploy/compose.yml` would read a different, empty project). First run `bash deploy/count-log-ips.sh --selftest` once: it feeds IPv4 and IPv6 samples (`fe80::1`, `::1`, `2001:db8::5`) to the same pattern and must print OK, so a 0 is not a vacuous pass. Then clean up: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml down -v`, delete `deploy/.env` and `rm -rf "$D"`.
 
 Only the real VM (from another machine) can check: a certificate from a public CA, the closed-port checks (5432 and 8080 are skipped locally because a dev Postgres may listen on the host), the firewall, and the pmtiles Range check (skipped until `web/tiles/serbia.pmtiles` is copied there).
 
@@ -127,7 +129,7 @@ Real disaster restore: stop `server`, create an empty database, `pg_restore --no
 
 ## Logs
 
-- Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs --no-log-prefix caddy | grep -cE '([0-9]{1,3}\.){3}[0-9]{1,3}|remote_ip|client_ip|[0-9a-f]{1,4}(:[0-9a-f]{0,4}){3,7}'` must print 0 (it catches raw IPv4/IPv6 addresses, not only the `remote_ip` field). The query string is kept (map viewport and paging only).
+- Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs --no-log-prefix caddy | bash deploy/count-log-ips.sh` must print 0 (it catches raw IPv4 and IPv6 addresses, including short forms like `::1`, not only the `remote_ip` field; the pattern lives only in that script). The query string is kept (map viewport and paging only).
 - The Go server logs without bodies, query strings, paths or client addresses.
 - Docker rotates container logs: `json-file`, 10 MB x 3 files per container. Read them with `docker compose -f deploy/compose.yml logs --tail 100 server`.
 

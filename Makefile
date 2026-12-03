@@ -12,7 +12,7 @@ PSQL = $(COMPOSE) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
 PSQL_ADMIN = $(COMPOSE) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
 
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web deploy-config deploy-migrate deploy-verify deploy-backup deploy-restore-test
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web deploy-config deploy-migrate deploy-verify deploy-backup deploy-restore-test deploy-selftest
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
 	$(COMPOSE) up -d
@@ -128,3 +128,6 @@ deploy-backup: ## encrypted pg_dump to the backup bucket (needs deploy/.env, age
 deploy-restore-test: ## restore the latest backup into a throwaway DB: make deploy-restore-test AGE_IDENTITY=/path/key.txt
 	@test -n "$(AGE_IDENTITY)" || { echo "usage: make deploy-restore-test AGE_IDENTITY=/path/to/age-key.txt" >&2; exit 1; }
 	bash deploy/restore-test.sh
+
+deploy-selftest: ## self-test the log IP detector
+	bash deploy/count-log-ips.sh --selftest

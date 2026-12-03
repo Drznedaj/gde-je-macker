@@ -12,6 +12,14 @@ cd "$(dirname "$0")/.."
 if [ -f "${ENV_FILE:-deploy/.env}" ]; then
   COMPOSE_OVERRIDE=$(sed -n 's/^COMPOSE_OVERRIDE=//p' "${ENV_FILE:-deploy/.env}" | tail -n 1)
 fi
+# The env file decides ENV (a stray ENV in the shell is only the fallback).
+if [ -f "${ENV_FILE:-deploy/.env}" ] && grep -q '^ENV=' "${ENV_FILE:-deploy/.env}"; then
+  ENV=$(sed -n 's/^ENV=//p' "${ENV_FILE:-deploy/.env}" | tail -n 1)
+fi
+if [ "${ENV:-}" = "production" ] && [ -n "${COMPOSE_OVERRIDE:-}" ]; then
+  echo "FAIL: COMPOSE_OVERRIDE is a local dry-run setting and is refused when ENV=production" >&2
+  exit 1
+fi
 DC=(docker compose -f deploy/compose.yml)
 [ -z "${COMPOSE_OVERRIDE:-}" ] || DC+=(-f "$COMPOSE_OVERRIDE") # local dry run: deploy/compose.dev.yml
 FILE=migrations/0001_init.sql

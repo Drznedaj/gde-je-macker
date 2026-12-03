@@ -15,6 +15,10 @@ set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+if [ "${ENV:-}" = "production" ] && [ -n "${COMPOSE_OVERRIDE:-}" ]; then
+  echo "FAIL: COMPOSE_OVERRIDE is a local dry-run setting and is refused when ENV=production" >&2
+  exit 1
+fi
 : "${AGE_IDENTITY:?set AGE_IDENTITY to the path of the age private key}"
 [ -f "$AGE_IDENTITY" ] || { echo "FAIL: $AGE_IDENTITY not found" >&2; exit 1; }
 for v in BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do

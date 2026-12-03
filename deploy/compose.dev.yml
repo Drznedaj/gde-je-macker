@@ -6,7 +6,12 @@
 #   deploy/.env if those are free: Caddy's http->https redirect assumes the standard ports.
 name: gdm-dry
 
+# The dry-run deploy/.env sets ENV=dryrun (the scripts refuse COMPOSE_OVERRIDE when
+# ENV=production); the server still runs in production mode below.
 services:
+  server:
+    environment:
+      ENV: production
   caddy:
     ports: !override
       - "127.0.0.1:${DEV_HTTP_PORT:-8080}:80"

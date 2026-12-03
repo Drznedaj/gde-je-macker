@@ -16,6 +16,10 @@ set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+if [ "${ENV:-}" = "production" ] && [ -n "${COMPOSE_OVERRIDE:-}" ]; then
+  echo "FAIL: COMPOSE_OVERRIDE is a local dry-run setting and is refused when ENV=production" >&2
+  exit 1
+fi
 
 for v in BACKUP_AGE_RECIPIENT BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
   [ -n "${!v:-}" ] || { echo "FAIL: $v is not set in $ENV_FILE" >&2; exit 1; }
