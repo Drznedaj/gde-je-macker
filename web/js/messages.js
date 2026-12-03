@@ -1,8 +1,8 @@
 // Private messages (ADR 0003): finder form, owner inbox in the manage view, owner Web Push opt-in.
 // The manage token is only sent in the X-Manage-Token header by api.js.
-import { VAPID_PUBLIC_KEY } from './config.js';
-import { MOCK, ApiError, sendMessage, listMessages, deleteMessage, reportMessage, setOwnerPush, clearOwnerPush } from './api.js';
+import { ApiError, sendMessage, listMessages, deleteMessage, reportMessage, setOwnerPush, clearOwnerPush } from './api.js';
 import { t, getLang } from './i18n.js';
+import { OWNER_PUSH_KEY, loadPushConfig, pushSupported, permission, browserSubscribe, releaseBrowserSub } from './alerts.js';
 
 const el = (tag, props = {}, ...kids) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -10,7 +10,7 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 export const MESSAGE_MAX = 500;
-const PUSH_KEY = 'gjm.push'; // post ids with notifications on (device only)
+const PUSH_KEY = OWNER_PUSH_KEY; // post ids with notifications on (device only)
 const pushOn = () => { try { return JSON.parse(localStorage.getItem(PUSH_KEY)) ?? []; } catch { return []; } };
 const setPushOn = (id, on) => {
   const s = new Set(pushOn());
@@ -80,31 +80,7 @@ export function messageForm(p) {
 }
 
 // ---- owner side ----
-const b64ToBytes = (s) => {
-  const raw = atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '='));
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-};
-const bytesToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-/** Mock-only: `&push=1` pretends push works so the opt-in flow can be exercised without a browser push service. */
-const mockPush = MOCK && new URLSearchParams(location.search).get('push') === '1';
-const pushSupported = () => mockPush || (!!VAPID_PUBLIC_KEY && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
-
-async function subscribe() {
-  if (mockPush) return { transport: 'webpush', endpoint: 'https://push.example/mock', p256dh: 'mock', auth: 'mock' };
-  if (await Notification.requestPermission() !== 'granted') throw new Error('denied');
-  const reg = await navigator.serviceWorker.register(`sw.js?lang=${encodeURIComponent(getLang())}`);
-  await navigator.serviceWorker.ready;
-  const sub = (await reg.pushManager.getSubscription())
-    ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
-  return { transport: 'webpush', endpoint: sub.endpoint, p256dh: bytesToB64(sub.getKey('p256dh')), auth: bytesToB64(sub.getKey('auth')) };
-}
-
-async function unsubscribe() {
-  if (mockPush) return;
-  const reg = await navigator.serviceWorker.getRegistration();
-  await (await reg?.pushManager.getSubscription())?.unsubscribe();
-}
+// The browser push subscription is shared with alerts (alerts.js); the VAPID key comes from GET /push/vapid-key.
 
 /** Inbox + notification toggle for the manage dialog. `onBadToken` is called on 401. */
 export function ownerInbox(postId, token, onBadToken) {
@@ -154,16 +130,17 @@ export function ownerInbox(postId, token, onBadToken) {
       if (pushOn().includes(postId)) {
         await clearOwnerPush(postId, token); // only this post's registration
         setPushOn(postId, false);
-        if (!pushOn().length) await unsubscribe(); // browser subscription stays while another post uses it
+        await releaseBrowserSub(); // the browser subscription stays while another post or alerts use it
         status.textContent = t('push.disabled');
       }
-      else { await setOwnerPush(postId, token, await subscribe()); setPushOn(postId, true); status.textContent = t('push.enabled'); }
+      else { await setOwnerPush(postId, token, await browserSubscribe()); setPushOn(postId, true); status.textContent = t('push.enabled'); }
     } catch (err) {
       if (err instanceof ApiError) fail(err, 'push.err');
-      else status.textContent = t(globalThis.Notification?.permission === 'denied' ? 'push.denied' : 'push.err');
+      else status.textContent = t(permission() === 'denied' ? 'push.denied' : 'push.err');
     } finally { toggle.disabled = false; renderNote(); }
   });
-  renderNote();
+  toggle.hidden = true;
+  loadPushConfig().then(renderNote); // the VAPID key arrives from the server
   listMessages(postId, token).then(render, (err) => { list.replaceChildren(); fail(err, 'inbox.err'); });
   return root;
 }

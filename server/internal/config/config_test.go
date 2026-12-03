@@ -210,3 +210,22 @@ func TestVAPIDKeys(t *testing.T) {
 		t.Fatalf("full VAPID config: %+v %v", c, err)
 	}
 }
+
+func TestAlertsOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		env, flag string
+		want      bool
+	}{
+		{"development", "", true}, {"test", "", true}, {"", "", false},
+		{"production", "", false}, {"production", "true", true}, {"development", "false", false}, {"test", "0", false},
+	} {
+		m := map[string]string{"ENV": tc.env, "DATABASE_URL": "postgres://x", "ALERTS_OPT_IN": tc.flag}
+		c, err := Load(env(m))
+		if err != nil || c.AlertsOptIn != tc.want {
+			t.Errorf("ENV=%q flag=%q: got %v err=%v want %v", tc.env, tc.flag, c.AlertsOptIn, err, tc.want)
+		}
+	}
+	if _, err := Load(env(map[string]string{"ENV": "test", "ALERTS_OPT_IN": "maybe"})); err == nil {
+		t.Error("bad ALERTS_OPT_IN accepted")
+	}
+}
