@@ -1,6 +1,6 @@
 # CLAUDE.md: project rules for agents
 
-Project: Gde je Macker, a free open-source lost-pet map + alerts app for Serbia. MIT license. Read `README.md` first; deeper background lives in the Claude project docs and `docs/`.
+Project: Gde je Mačker, a free open-source lost-pet map + alerts app for Serbia. MIT license. Read `README.md` first; deeper background lives in the Claude project docs and `docs/`.
 
 ## Non-negotiables
 - No personal data: no accounts, no emails/phones in tables, no stored device locations. Alert devices subscribe to coarse geohash cells; exact filtering happens on the device.
@@ -34,12 +34,12 @@ PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA age
 ### Story lifecycle
 1. Owner runs `/story NNN`; the agent reads `../pm/stories/NNN-*.md` and works on `feature/NNN-*`.
 2. The agent writes its report to `../pm/reports/NNN.md` (not committed, never in a PR).
-3. qa, ui-qa (if `web/**` changed, real browser via Playwright MCP), reviewer and security-reviewer (if a sensitive area changed) post PASS/FAIL as PR comments. Max 2 fix rounds, then stop and ask the PM.
+3. qa, ui-qa (if `web/**` changed, real browser via Playwright MCP), reviewer and security-reviewer (every code PR) post PASS/FAIL as PR comments. Max 2 fix rounds, then stop and ask the PM.
 
 ### PR and merge rules
 - PRs are for code only. No PR for stories, reports, spikes or ADR drafts; an ADR ships in the PR of the story that implements it.
-- Auto-merge (squash) when both verdicts PASS and CI is green.
-- Sensitive areas (`migrations/`, `config/radius.yaml`, `docs/adr/`, code handling manage tokens, photo storage or contact/message data) need a security-reviewer PASS as well; they then auto-merge with the label `post-merge-review`, which the owner skims at sprint end.
+- Auto-merge (squash) when all verdicts (qa, reviewer, security-reviewer, ui-qa if run) PASS and CI is green.
+- Sensitive areas (`migrations/`, `config/radius.yaml`, `docs/adr/`, code handling manage tokens, photo storage or contact/message data) are reviewed extra strictly; they auto-merge with the label `post-merge-review`, which the owner skims at sprint end.
 - Label `needs-human` and leave the PR open only when the diff touches `.github/`, `.claude/`, `.mcp.json`, `CLAUDE.md` or `LICENSE`, or the verdicts could not all reach PASS. Other stories keep running.
 
 ## Commits
