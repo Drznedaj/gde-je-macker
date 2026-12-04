@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Drznedaj/gde-je-macker/server/internal/admin"
 	"github.com/Drznedaj/gde-je-macker/server/internal/config"
 	"github.com/Drznedaj/gde-je-macker/server/internal/db"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -73,10 +75,14 @@ func run(log *slog.Logger) error {
 	}
 	go worker.Run(ctx, 10*time.Second)
 	alerts := setupAlerts(ctx, cfg, push.NewSubStore(pool), log)
+	adm, err := setupAdmin(cfg, os.LookupEnv, pool, files, log)
+	if err != nil {
+		return err
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api, alerts)),
+		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api, alerts, adm)),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
@@ -127,6 +133,28 @@ func setupModeration(cfg config.Config, lookup func(string) (string, bool), pool
 	return moderation.NewWorker(pool, files, client, mcfg, log), nil
 }
 
+// setupAdmin builds the admin review API. ADMIN_TOKEN_HASH (hex SHA-256 of the
+// admin token) is required unless ENV is explicitly development or test (an
+// unset ENV does not count); without it there, the admin routes are not mounted.
+// A value that is set but malformed is always an error. Never log the hash.
+func setupAdmin(cfg config.Config, lookup func(string) (string, bool), pool *pgxpool.Pool, files storage.Store, log *slog.Logger) (*admin.Handler, error) {
+	v, _ := lookup("ADMIN_TOKEN_HASH")
+	if strings.TrimSpace(v) == "" {
+		if cfg.EnvUnset || cfg.Env == "production" {
+			return nil, errors.New("ADMIN_TOKEN_HASH is required unless ENV=development or test is set explicitly")
+		}
+		log.Warn("ADMIN_TOKEN_HASH not set: the admin API is off")
+		return nil, nil
+	}
+	hash, err := admin.ParseTokenHash(v)
+	if err != nil {
+		return nil, err
+	}
+	h := admin.New(pool, files, log, hash)
+	h.SetTrustedProxies(cfg.TrustedProxies)
+	return h, nil
+}
+
 // setupAlerts returns the alerts subscription handler and starts the daily
 // stale-subscription sweep, or returns nil when the opt-in is off (flag unset
 // or no VAPID keys; a subscription could never be pushed to without them).
@@ -146,10 +174,14 @@ func setupAlerts(ctx context.Context, cfg config.Config, store push.SubStore, lo
 }
 
 // mountV1 registers the API routes, plus the VAPID key route (and the alerts
-// subscription routes when alerts is non-nil) when push is configured.
-func mountV1(cfg config.Config, api *posts.Handler, alerts *push.Alerts) func(*http.ServeMux) {
+// subscription routes when alerts is non-nil) when push is configured, and the
+// admin routes when adm is non-nil.
+func mountV1(cfg config.Config, api *posts.Handler, alerts *push.Alerts, adm *admin.Handler) func(*http.ServeMux) {
 	return func(v1 *http.ServeMux) {
 		api.Mount(v1)
+		if adm != nil {
+			adm.Mount(v1)
+		}
 		if cfg.VAPIDPrivateKey != "" {
 			push.MountAlerts(v1, cfg.VAPIDPublicKey, alerts)
 		}

@@ -265,6 +265,26 @@ func TestInjectionPostIsNotApproved(t *testing.T) {
 	e.expectLog(id, "deterministic/pending", "llm/held")
 }
 
+func TestMissingPhotoFileIsHeldNotApproved(t *testing.T) {
+	e := newWEnv(t, 200, "approve.json")
+	id := e.post("Siva macka", 2)
+	var path string
+	if err := e.pool.QueryRow(context.Background(), `SELECT path FROM post_photos WHERE post_id = $1 AND position = 1`, id).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.files.Delete(context.Background(), path); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	if s, _, _ := e.state(id); s != "held" {
+		t.Fatalf("moderation = %s, want held", s)
+	}
+	if e.api.calls != 0 {
+		t.Errorf("AI was called %d times with a photo missing", e.api.calls)
+	}
+	e.expectLog(id, "deterministic/pending", "llm/held")
+}
+
 func TestBadJSONAndUnknownVerdictAreHeld(t *testing.T) {
 	for _, fx := range []string{"bad_json.json", "unknown_verdict.json", "refusal.json"} {
 		e := newWEnv(t, 200, fx)

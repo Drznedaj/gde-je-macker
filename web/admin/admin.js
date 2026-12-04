@@ -1,0 +1,190 @@
+import { createUndo, errorMessage, STAGE, VERDICT } from './logic.js';
+
+const MOCK = new URLSearchParams(location.search).get('mock') === '1';
+const API = '/api/v1/admin';
+const KEY = 'gjm-admin-token';
+const $ = (id) => document.getElementById(id);
+const undo = createUndo();
+const blobs = new Map(); // photo id -> blob URL
+let mock = null;
+
+function token() {
+  let t = sessionStorage.getItem(KEY);
+  if (!t) {
+    t = prompt('Admin token') || '';
+    if (t) sessionStorage.setItem(KEY, t);
+  }
+  return t;
+}
+
+async function api(method, path, body) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { 'X-Admin-Token': token(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) sessionStorage.removeItem(KEY);
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    throw { status: res.status, code: typeof j.error === 'string' ? j.error : j.error?.code ?? j.code };
+  }
+  return res;
+}
+
+const setStatus = (t) => { $('status').textContent = t; };
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const fmt = (iso) => new Date(iso).toLocaleString('sr-Latn');
+
+// Lazy photo loading: fetch with the token header only when the image scrolls into view.
+const io = new IntersectionObserver((entries) => {
+  for (const en of entries) {
+    if (!en.isIntersecting) continue;
+    io.unobserve(en.target);
+    loadPhoto(en.target);
+  }
+}, { rootMargin: '200px' });
+
+async function loadPhoto(img) {
+  const { pid, url } = img.dataset;
+  try {
+    if (MOCK) { img.src = url; return; }
+    const res = await api('GET', url.replace(/^.*\/admin/, ''));
+    const u = URL.createObjectURL(await res.blob());
+    if (!img.isConnected) { URL.revokeObjectURL(u); return; }
+    blobs.set(pid, u);
+    img.src = u;
+  } catch { img.alt = 'Slika nije dostupna'; }
+}
+
+function release(card) {
+  for (const img of card.querySelectorAll('img[data-pid]')) {
+    io.unobserve(img);
+    const u = blobs.get(img.dataset.pid);
+    if (u) { URL.revokeObjectURL(u); blobs.delete(img.dataset.pid); }
+  }
+}
+
+function photos(list) {
+  const box = el('div', 'photos');
+  for (const p of list ?? []) {
+    const img = el('img');
+    img.alt = '';
+    img.dataset.pid = p.id;
+    img.dataset.url = p.url;
+    box.append(img);
+    io.observe(img);
+  }
+  return box;
+}
+
+function list(cls, items, fmtItem) {
+  if (!items?.length) return null;
+  const ul = el('ul', cls);
+  for (const i of items) ul.append(el('li', null, fmtItem(i)));
+  return ul;
+}
+
+function buttons(kind, item, card) {
+  const row = el('div', 'actions');
+  for (const [verdict, label, cls] of [['approve', 'Odobri', 'approve'], ['reject', 'Odbij', 'reject']]) {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.addEventListener('click', () => decide(kind, item.id, verdict, card));
+    row.append(b);
+  }
+  return row;
+}
+
+function postCard(p) {
+  const c = el('article', 'card');
+  c.append(el('h3', null, `${p.kind === 'found' ? 'Pronađen' : 'Izgubljen'}: ${p.species}${p.name ? ' ' + p.name : ''}`));
+  c.append(el('p', 'meta', fmt(p.created_at)));
+  c.append(el('p', null, p.description));
+  c.append(photos(p.photos));
+  const r = list('reasons', p.reasons, (x) => `${STAGE[x.stage] ?? x.stage} (${VERDICT[x.verdict] ?? x.verdict}): ${x.reason}`);
+  if (r) c.append(r);
+  if (p.report_count) {
+    c.append(el('span', 'badge', `Prijave: ${p.report_count}`));
+    c.append(list('reports', p.reports, (x) => x.reason));
+  }
+  c.append(buttons('posts', p, c));
+  return c;
+}
+
+function messageCard(m) {
+  const c = el('article', 'card');
+  c.append(el('p', 'meta', `Poruka za oglas ${m.post_id} · ${fmt(m.created_at)}`));
+  c.append(el('p', null, m.body));
+  c.append(buttons('messages', m, c));
+  return c;
+}
+
+function fill(id, items, make, countId) {
+  const box = $(id);
+  for (const c of box.querySelectorAll('.card')) release(c);
+  box.replaceChildren(...items.map(make));
+  if (!items.length) box.append(el('p', 'empty', 'Nema stavki.'));
+  $(countId).textContent = `(${items.length})`;
+}
+
+function showEmpty(box) {
+  if (!box.querySelector('.card') && !box.querySelector('.empty')) box.append(el('p', 'empty', 'Nema stavki.'));
+}
+
+function toast(text, onUndo) {
+  $('toast-text').textContent = text;
+  $('toast').hidden = false;
+  $('toast-undo').onclick = onUndo;
+}
+
+function decide(kind, id, verdict, card) {
+  const key = `${kind}:${id}`;
+  card.hidden = true;
+  toast(verdict === 'approve' ? 'Odobreno' : 'Odbijeno', () => {
+    undo.undo(key);
+  });
+  undo.schedule(key, async () => {
+    $('toast').hidden = true;
+    try {
+      if (MOCK) await mock.mockDecide(kind === 'posts' ? 'post' : 'message', id, verdict);
+      else await api('POST', `/${kind === 'posts' ? 'posts' : 'messages'}/${id}/decision`, { verdict });
+      release(card);
+      const box = card.parentElement;
+      card.remove();
+      if (box) showEmpty(box);
+    } catch (e) {
+      card.hidden = false;
+      setStatus(errorMessage(e.status, e.code));
+      if (e.status === 401) load();
+      if (e.status === 409 || e.status === 404) { release(card); card.remove(); }
+    }
+  }, () => { card.hidden = false; $('toast').hidden = true; });
+}
+
+async function load() {
+  setStatus('');
+  try {
+    let q;
+    if (MOCK) {
+      mock ??= await import('./mock.js');
+      q = mock.mockQueue();
+    } else {
+      q = await (await api('GET', '/queue')).json();
+    }
+    fill('posts', q.posts ?? [], postCard, 'n-posts');
+    fill('messages', q.messages ?? [], messageCard, 'n-messages');
+    fill('waiting', q.waiting_for_ai ?? [], postCard, 'n-waiting');
+  } catch (e) {
+    setStatus(errorMessage(e.status, e.code));
+    if (e.status === 401) load();
+  }
+}
+
+$('refresh').addEventListener('click', load);
+if (MOCK) mock = await import('./mock.js');
+load();

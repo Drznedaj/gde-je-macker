@@ -411,8 +411,99 @@ paths:
         "400": { description: Missing endpoint }
         "404": { description: Alerts opt-in is off }
         "429": { description: Too many removals from this address }
+  /admin/queue:
+    get:
+      tags: [admin]
+      summary: Review queue (owner only)
+      description: >
+        Held posts (oldest first), held private messages (oldest first) and posts still pending after 2 hours
+        (`waiting_for_ai`, an AI outage). At most 100 of each. Contact, chip, token, location and sender data are
+        never included. Behind Caddy basic auth plus `X-Admin-Token`; 30 requests per minute per client, and 5 wrong
+        tokens in 15 minutes block the client for 15 minutes (429). `Cache-Control: no-store`, `X-Robots-Tag: noindex`.
+      security: [ { adminToken: [] } ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminQueue" }
+        "401": { description: Missing or wrong admin token }
+        "429": { description: Rate limited or blocked (Retry-After in seconds) }
+  /admin/media/{file}:
+    get:
+      tags: [admin]
+      summary: Photo of any post, including held ones (owner only)
+      description: Same bytes as /media/{file}, but also for posts that are not public. Only files with a post photo row. Send the token with `fetch` and show the result through a blob URL (an `<img>` cannot send headers).
+      security: [ { adminToken: [] } ]
+      parameters:
+        - { name: file, in: path, required: true, schema: { type: string }, description: 'Photo id plus ".webp" (AdminPhoto.url)' }
+      responses:
+        "200": { description: "The photo (image/webp, supports Range)" }
+        "401": { description: Missing or wrong admin token }
+        "404": { description: Unknown photo }
+        "429": { description: Rate limited or blocked }
+  /admin/posts/{id}/decision:
+    post:
+      tags: [admin]
+      summary: Approve or reject a held (or waiting) post (owner only)
+      description: >
+        Sets the post to `approved` or `rejected`, writes a `moderation_log` row with stage `human` (the note is its
+        reason), and marks the post's open reports handled, in one transaction. An approved post is visible and
+        counts as approved for alerts. Only a `held` or `pending` post can be decided; a decided one answers 409.
+      security: [ { adminToken: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDecision" }
+      responses:
+        "200":
+          description: Decided
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDecided" }
+        "400": { description: Body is not valid JSON }
+        "401": { description: Missing or wrong admin token }
+        "404": { description: Unknown post }
+        "409": { description: "Already decided (error already_decided)" }
+        "422": { description: "Verdict missing or not approve/reject, or note longer than 500 characters" }
+        "429": { description: Rate limited or blocked }
+  /admin/messages/{id}/decision:
+    post:
+      tags: [admin]
+      summary: Approve or reject a held private message (owner only)
+      description: >
+        Approve makes the message appear in the post owner's box (once); reject keeps the row hidden as evidence.
+        The note is accepted but not stored (messages have no log table). Only a `held` message can be decided (409 otherwise).
+      security: [ { adminToken: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDecision" }
+      responses:
+        "200":
+          description: Decided
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDecided" }
+        "400": { description: Body is not valid JSON }
+        "401": { description: Missing or wrong admin token }
+        "404": { description: Unknown message }
+        "409": { description: "Already decided (error already_decided)" }
+        "422": { description: "Verdict missing or not approve/reject, or note longer than 500 characters" }
+        "429": { description: Rate limited or blocked }
 components:
   securitySchemes:
+    adminToken:
+      type: apiKey
+      in: header
+      name: X-Admin-Token
+      description: The admin token whose SHA-256 is ADMIN_TOKEN_HASH. Caddy basic auth is also required in front.
     manageToken:
       type: apiKey
       in: header
@@ -532,3 +623,68 @@ components:
           type: array
           description: "Omit for all species."
           items: { $ref: "#/components/schemas/Species" }
+    AdminDecision:
+      type: object
+      required: [verdict]
+      additionalProperties: false
+      properties:
+        verdict: { type: string, enum: [approve, reject] }
+        note: { type: string, maxLength: 500, description: "Optional; stored as the reason of the human moderation_log row (posts only)." }
+    AdminDecided:
+      type: object
+      required: [id, moderation]
+      properties:
+        id: { type: string, format: uuid }
+        moderation: { type: string, enum: [approved, rejected] }
+    AdminPhoto:
+      type: object
+      required: [id, url]
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string, description: "/api/v1/admin/media/{id}.webp" }
+    AdminReason:
+      type: object
+      description: One moderation_log row.
+      required: [stage, verdict, reason, created_at]
+      properties:
+        stage: { type: string, enum: [deterministic, llm, human] }
+        verdict: { type: string, enum: [pending, approved, held, rejected] }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+    AdminReport:
+      type: object
+      required: [reason, created_at]
+      properties:
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+    AdminPost:
+      type: object
+      description: A post to judge. No contact, chip, token or location.
+      required: [id, moderation, kind, species, name, description, created_at, photos, reasons, report_count, reports]
+      properties:
+        id: { type: string, format: uuid }
+        moderation: { type: string, enum: [held, pending] }
+        kind: { $ref: "#/components/schemas/Kind" }
+        species: { $ref: "#/components/schemas/Species" }
+        name: { type: string, description: "Empty when the post has no name." }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+        photos: { type: array, items: { $ref: "#/components/schemas/AdminPhoto" } }
+        reasons: { type: array, maxItems: 5, description: "Latest moderation_log rows, newest first.", items: { $ref: "#/components/schemas/AdminReason" } }
+        report_count: { type: integer, description: "Open (unhandled) reports." }
+        reports: { type: array, maxItems: 20, description: "Open reports, oldest first.", items: { $ref: "#/components/schemas/AdminReport" } }
+    AdminMessage:
+      type: object
+      required: [id, post_id, body, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        post_id: { type: string, format: uuid }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+    AdminQueue:
+      type: object
+      required: [posts, messages, waiting_for_ai]
+      properties:
+        posts: { type: array, items: { $ref: "#/components/schemas/AdminPost" } }
+        messages: { type: array, items: { $ref: "#/components/schemas/AdminMessage" } }
+        waiting_for_ai: { type: array, description: "Pending posts older than 2 hours.", items: { $ref: "#/components/schemas/AdminPost" } }

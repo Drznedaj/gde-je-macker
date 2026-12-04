@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="sr-Latn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Pregled</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <header class="bar">
+    <h1>Pregled</h1>
+    <button id="refresh" type="button" class="small">Osveži</button>
+  </header>
+  <p id="status" role="status"></p>
+  <main>
+    <section><h2>Zadržani oglasi <span id="n-posts"></span></h2><div id="posts"></div></section>
+    <section><h2>Zadržane poruke <span id="n-messages"></span></h2><div id="messages"></div></section>
+    <section><h2>Čeka AI <span id="n-waiting"></span></h2><div id="waiting"></div></section>
+  </main>
+  <div id="toast" class="toast" hidden role="status">
+    <span id="toast-text"></span>
+    <button id="toast-undo" type="button">Poništi</button>
+  </div>
+  <script type="module" src="admin.js"></script>
+</body>
+</html>

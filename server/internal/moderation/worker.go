@@ -119,8 +119,12 @@ func (w *Worker) Tick(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		if w.process(ctx, p) == errCapped {
+		switch err := w.process(ctx, p); {
+		case errors.Is(err, errCapped):
 			capped = true
+		case err != nil && ctx.Err() == nil:
+			// Never the post content or id: only the error category.
+			w.log.Warn("moderation could not save a verdict, post stays pending", "reason", httpapi.SafeErr(err))
 		}
 	}
 	if capped {
@@ -204,7 +208,8 @@ func (w *Worker) loadPhotos(ctx context.Context, postID string) (photos [][]byte
 	for _, id := range ids {
 		f, _, err := w.files.Get(ctx, id+".webp")
 		if errors.Is(err, storage.ErrNotFound) {
-			continue // file gone (for example swept): nothing to show
+			// The model must see every photo before a post is approved: a human decides.
+			return nil, "a photo file is missing", nil
 		}
 		if err != nil {
 			return nil, "", err
@@ -302,7 +307,13 @@ func (w *Worker) warnStale(ctx context.Context) {
 	var n int
 	err := w.pool.QueryRow(ctx, `SELECT count(*) FROM posts WHERE moderation = 'pending' AND status = 'active'
 		AND updated_at < now() - $1::interval`, fmt.Sprintf("%d seconds", int(w.cfg.Retry.StaleAfter.Seconds()))).Scan(&n)
-	if err == nil && n > 0 {
+	if err != nil {
+		if ctx.Err() == nil {
+			w.log.Warn("moderation stale check failed", "reason", httpapi.SafeErr(err))
+		}
+		return
+	}
+	if n > 0 {
 		w.log.Warn("posts have been pending moderation for too long", "count", n, "after", w.cfg.Retry.StaleAfter.String())
 	}
 }

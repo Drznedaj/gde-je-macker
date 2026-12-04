@@ -47,9 +47,30 @@ Owner: the `deploy` user (it runs compose and the backup timer). The file is git
 - `S3_*` for photos (`PHOTO_STORAGE` defaults to `s3` in compose).
 - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (generate with `cd server && go run ./cmd/vapid-keygen`, on your own machine; see `docs/push.md`).
 - `ALERTS_OPT_IN=false` until you decide to turn alerts on.
+- `ANTHROPIC_API_KEY` (moderation, ADR 0008; the server refuses to start in production without it). `MODERATION_CONFIG` is optional and normally left empty (the server uses the settings built into the binary).
+- `ADMIN_TOKEN_HASH`, `ADMIN_BASIC_AUTH_HASH` and optionally `ADMIN_BASIC_AUTH_USER` (see Admin review page).
 - `BACKUP_*` (see Backups).
 
-What the server enforces when `ENV=production` (read from `server/internal/config` and `server/internal/storage`): it refuses to start without `DATABASE_URL` (compose builds it from `POSTGRES_PASSWORD`), `CHIP_HMAC_KEY` (at least 32 bytes, and not the public dev key), and all three `VAPID_*` values. It refuses incomplete S3 settings only when `PHOTO_STORAGE=s3` (all five `S3_*`). It does NOT enforce that `PHOTO_STORAGE` is `s3` (default is disk, which would fail on the read-only container, so compose defaults it to `s3`), does not check that `SITE_DOMAIN` or `BACKUP_*` exist (compose and the scripts check those), and accepts any value for `POSTGRES_PASSWORD` (compose requires it to be non-empty).
+What the server enforces when `ENV=production` (read from `server/internal/config` and `server/internal/storage`): it refuses to start without `DATABASE_URL` (compose builds it from `POSTGRES_PASSWORD`), `CHIP_HMAC_KEY` (at least 32 bytes, and not the public dev key), and all three `VAPID_*` values, `ANTHROPIC_API_KEY` and `ADMIN_TOKEN_HASH` (64 hex characters; a malformed value is refused in every environment). It refuses incomplete S3 settings only when `PHOTO_STORAGE=s3` (all five `S3_*`). It does NOT enforce that `PHOTO_STORAGE` is `s3` (default is disk, which would fail on the read-only container, so compose defaults it to `s3`), does not check that `SITE_DOMAIN` or `BACKUP_*` exist (compose and the scripts check those), and accepts any value for `POSTGRES_PASSWORD` (compose requires it to be non-empty).
+
+## Admin review page
+
+The owner approves or rejects held posts and held private messages at `https://<domain>/admin/`, from a phone. The page is not linked from the app, never indexed (`X-Robots-Tag: noindex`), never cached (`Cache-Control: no-store`) and cannot be framed. Two locks, both needed:
+
+1. **Caddy password** (`basic_auth` on `/admin*` and `/api/v1/admin/*`). Make a bcrypt hash (the password never goes in a file):
+   ```
+   docker run --rm -it caddy:2.8-alpine caddy hash-password
+   ```
+   Put it in `deploy/.env` in SINGLE quotes, because it contains `$`: `ADMIN_BASIC_AUTH_HASH='$2a$14$...'`. Optional `ADMIN_BASIC_AUTH_USER` (default `admin`). compose and Caddy refuse to start without the hash.
+2. **Admin token** (checked by the Go server, header `X-Admin-Token`). Make a long random token, keep it in your password manager, and put only its SHA-256 in `deploy/.env`:
+   ```
+   T=$(openssl rand -hex 24); echo "$T"; printf %s "$T" | shasum -a 256
+   ```
+   `ADMIN_TOKEN_HASH=<the 64 hex characters>`. The page asks for the token once and keeps it in `sessionStorage` (gone when the tab closes).
+
+The server limits admin routes to 30 requests per minute per client, and blocks a client for 15 minutes after 5 wrong tokens within 15 minutes (counters live in memory, keyed by a salted hash of the address; no address is stored or logged). Logs carry only the action, the post or message id and the verdict, never post text or notes.
+
+To rotate either secret, change the value in `deploy/.env` and run `docker compose -f deploy/compose.yml up -d` (the token needs a server restart; the password a Caddy restart; compose does both when the values changed). Locally (`ENV=development`) leave `ADMIN_TOKEN_HASH` empty to switch the admin API off, or set it to try the page against the local server.
 
 ## First deploy
 
