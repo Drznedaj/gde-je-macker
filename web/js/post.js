@@ -4,7 +4,7 @@ import { MAP } from './config.js';
 import { reportPost } from './api.js';
 import { manageButton } from './postform.js';
 import { messageForm } from './messages.js';
-import { photoNode, placeIndex, relTime, distanceKm, fmtDistance } from './markers.js';
+import { photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
 import { t, getLang, formatDate } from './i18n.js';
 import { origin, areaName, cityList, loadCities } from './location.js';
 import { shareUrl, posterHref, openPosterRoute } from './router.js';
@@ -174,9 +174,9 @@ export function initPostPage(ctx) {
       el('p', { className: 'pp-sub' }, sub),
       el('p', { className: 'pp-chipped' }, `${t('chipped')}: ${t('chipped.' + (p.chipped ?? 'unknown'))}`));
 
-    // "Last seen" card: area name from the loaded basemap labels, never coordinates.
+    // "Last seen" card: area name is the nearest city, never coordinates.
     const pt = p.last_seen_point;
-    const area = areaName(pt, cityList(), map ? placeIndex(map, getLang()) : [], getLang()) || t('post.area_unknown');
+    const area = areaName(pt, cityList(), getLang()) || t('post.area_unknown');
     const from = origin();
     const when = [relTime(p.last_seen_at, getLang()), from ? fmtDistance(distanceKm(from, pt), getLang()) : ''].filter(Boolean).join(' · ');
     mini = miniMap(p, map);
