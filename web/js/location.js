@@ -63,6 +63,37 @@ export function nearestCity(pt, list) {
 }
 const nearest = (pt) => nearestCity(pt, cities);
 
+// Basemap kinds that count as a real neighbourhood; OSM micro-names (locality, hamlet, isolated_dwelling) are dropped.
+const HOODS = new Set(['neighbourhood', 'suburb', 'quarter', 'macrohood']);
+const HOOD_KM = 1.5;
+const CITY_KM = 30;
+
+/**
+ * Pure: the area text for a post point. Nearest city from `list` (within 30 km, else '' so the caller falls back),
+ * with a real neighbourhood in front ("Vračar, Beograd") when `places` has one within 1.5 km. Never a micro-place label.
+ */
+export function areaName(pt, list, places = [], lang = 'sr-Latn') {
+  const c = nearestCity(pt, list);
+  if (!c || distanceKm(pt, c) > CITY_KM) return '';
+  const city = cityLabel(c, lang);
+  let hood = '';
+  let bd = HOOD_KM;
+  for (const pl of places) {
+    if (!HOODS.has(pl.kind_detail) && !HOODS.has(pl.kind)) continue;
+    const d = distanceKm(pt, pl);
+    if (d < bd && pl.name && pl.name !== city) { bd = d; hood = pl.name; }
+  }
+  return hood ? `${hood}, ${city}` : city;
+}
+
+export const cityList = () => cities;
+let loading = null;
+/** Loads data/cities.json once (shared by the picker and the area text); resolves to [] on failure. */
+export function loadCities() {
+  loading ??= fetch(new URL('../data/cities.json', import.meta.url)).then((r) => r.json()).catch(() => []);
+  return loading.then((l) => { if (!cities.length) cities = l; return cities; });
+}
+
 // quiet: the caller already moved the map (the map's own locate button).
 export function setDevice(pt, quiet = false) {
   device = { lat: pt.lat, lon: pt.lon };
@@ -183,7 +214,7 @@ export function openPicker() {
 // Starts the flow: saved city > denied permission goes to the picker > ask the device once > picker on failure.
 export async function initLocation(cb) {
   onChange = cb;
-  try { cities = await (await fetch(new URL('../data/cities.json', import.meta.url))).json(); } catch { cities = []; }
+  await loadCities();
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* ignore */ }
   const c = cities.find((x) => x.id === saved);

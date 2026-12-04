@@ -4,9 +4,9 @@ import { MAP } from './config.js';
 import { reportPost } from './api.js';
 import { manageButton } from './postform.js';
 import { messageForm } from './messages.js';
-import { photoNode, placeIndex, nearestPlace, relTime, distanceKm, fmtDistance } from './markers.js';
+import { photoNode, placeIndex, relTime, distanceKm, fmtDistance } from './markers.js';
 import { t, getLang, formatDate } from './i18n.js';
-import { origin } from './location.js';
+import { origin, areaName, cityList, loadCities } from './location.js';
 import { shareUrl, posterHref, openPosterRoute } from './router.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -176,7 +176,7 @@ export function initPostPage(ctx) {
 
     // "Last seen" card: area name from the loaded basemap labels, never coordinates.
     const pt = p.last_seen_point;
-    const area = (map ? nearestPlace(placeIndex(map, getLang()), pt) : '') || t('post.area_unknown');
+    const area = areaName(pt, cityList(), map ? placeIndex(map, getLang()) : [], getLang()) || t('post.area_unknown');
     const from = origin();
     const when = [relTime(p.last_seen_at, getLang()), from ? fmtDistance(distanceKm(from, pt), getLang()) : ''].filter(Boolean).join(' · ');
     mini = miniMap(p, map);
@@ -247,6 +247,7 @@ export function initPostPage(ctx) {
     page.hidden = false;
     let p;
     try { p = await ctx.find(id); } catch { p = null; }
+    await loadCities();
     if (mine !== ticket) return null;
     if (!p) {
       clear();

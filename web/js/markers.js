@@ -231,7 +231,7 @@ export function placeIndex(map, lang) {
     const name = lang === 'sr-Cyrl' ? raw : lang === 'en' ? (pr['name:en'] ?? pr.name) : (pr['name:sr-Latn'] ?? translit(raw));
     const [lon, lat] = f.geometry.coordinates;
     const key = `${name}|${lon.toFixed(4)}|${lat.toFixed(4)}`;
-    if (!seen.has(key)) { seen.add(key); out.push({ name, lon, lat }); }
+    if (!seen.has(key)) { seen.add(key); out.push({ name, lon, lat, kind: pr.kind, kind_detail: pr.kind_detail }); }
   }
   return out;
 }

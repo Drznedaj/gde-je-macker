@@ -9,7 +9,7 @@ stub('location', { search: '', hash: '', origin: 'http://localhost', pathname: '
 stub('localStorage', { getItem: () => null, setItem() {}, removeItem() {} });
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
-const { geohash, nearestCity } = await import('../js/location.js');
+const { geohash, nearestCity, areaName } =await import('../js/location.js');
 const { inSerbia } = await import('../js/postform.js');
 const cities = read('../data/cities.json');
 
@@ -62,4 +62,18 @@ test('i18n files have the same keys', () => {
     assert.deepEqual([...a].filter((k) => !b.has(k)), [], `missing in ${l}`);
     assert.deepEqual([...b].filter((k) => !a.has(k)), [], `extra in ${l}`);
   }
+});
+
+test('areaName: always a known city, neighbourhood only when real and close', () => {
+  const kmil = { lat: 44.8125, lon: 20.4612 }; // Kralja Milana / Kneza Milosa
+  const london = { name: 'London', lat: 44.8126, lon: 20.4613, kind: 'locality', kind_detail: 'locality' };
+  const vracar = { name: 'Vračar', lat: 44.805, lon: 20.466, kind: 'neighbourhood', kind_detail: 'suburb' };
+  assert.equal(areaName(kmil, cities, [london], 'sr-Latn'), 'Beograd');
+  assert.equal(areaName(kmil, cities, [], 'sr-Latn'), 'Beograd');
+  assert.equal(areaName(kmil, cities, [london, vracar], 'sr-Latn'), 'Vračar, Beograd');
+  assert.equal(areaName(kmil, cities, [{ ...vracar, lat: 44.9 }], 'en'), 'Beograd');
+  assert.equal(areaName(kmil, cities, [], 'sr-Cyrl'), 'Београд');
+  assert.equal(areaName({ lat: 45.2551, lon: 19.8452 }, cities, [], 'en'), 'Novi Sad');
+  assert.equal(areaName({ lat: 43.3209, lon: 21.8958 }, cities, [], 'en'), 'Niš');
+  assert.equal(areaName({ lat: 44.0, lon: 22.9 }, [cities[0]], [], 'en'), '');
 });

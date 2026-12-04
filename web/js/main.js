@@ -6,10 +6,10 @@ import { initPostPage } from './post.js';
 import { initRouter, openPostRoute, closeRoute, closePosterRoute } from './router.js';
 import { initPoster } from './poster.js';
 import { initSheet } from './sheet.js';
-import { initMarkers, photoNode, placeIndex, nearestPlace, relTime, distanceKm, fmtDistance } from './markers.js';
+import { initMarkers, photoNode, placeIndex, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 import { initAlerts } from './alerts.js';
-import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel } from './location.js';
+import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -147,11 +147,12 @@ function render() {
 // "Vračar · pre 2 sata · 1,2 km": area from the nearest basemap place label (else the rounded point),
 // distance only once a location is known (device this session, or a picked city). Recomputed from loaded tiles, stored nowhere.
 function paintWhere() {
+  if (!cityList().length) loadCities().then((l) => { if (l.length) paintWhere(); });
   const index = map ? placeIndex(map, getLang()) : [];
   for (const w of $('list').querySelectorAll('.where')) {
     const pt = { lat: +w.dataset.lat, lon: +w.dataset.lon };
     const p = posts.find((x) => x.id === w.closest('button').dataset.id);
-    const parts = [nearestPlace(index, pt), p ? relTime(p.last_seen_at, getLang()) : ''];
+    const parts = [areaName(pt, cityList(), index, getLang()),p ? relTime(p.last_seen_at, getLang()) : ''];
     const from = origin();
     if (from) parts.push(fmtDistance(distanceKm(from, pt), getLang()));
     w.textContent = parts.filter(Boolean).join(' · ');
