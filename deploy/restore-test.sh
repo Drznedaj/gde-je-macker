@@ -45,10 +45,15 @@ chmod 700 "$tmp"
 cleanup() {
   rm -rf "$tmp"
   # The only database drop in the deploy scripts: refuses any name that is not a throwaway restore_test_<digits>.
+  # One string match (not line based): any non-digit after the prefix, even a newline, is refused.
   case "$dbname" in
-    restore_test_[0-9]*) ;;
-    *) echo "FAIL: refusing to drop '$dbname': only restore_test_* databases may be dropped" >&2; return 1 ;;
+    restore_test_ | restore_test_*[!0-9]*) refuse=1 ;;
+    restore_test_[0-9]*) refuse=0 ;;
+    *) refuse=1 ;;
   esac
+  if [ "$refuse" = 1 ]; then
+    echo "FAIL: refusing to drop a database that is not restore_test_<digits>" >&2; return 1
+  fi
   "${DC[@]}" exec -T db psql -U macker -d postgres -q -c "DROP DATABASE IF EXISTS \"$dbname\" WITH (FORCE)" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
