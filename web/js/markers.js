@@ -1,6 +1,5 @@
 // Map markers (story 030): round photo pins, "+N" cluster squares, and the small helpers the list rows share.
 // Uses the global maplibregl (vendor script). Nothing here is stored: the user position lives in memory only.
-import { translit } from './basemap.js';
 import { t } from './i18n.js';
 
 // HTML vs layers threshold. Each HTML marker is a real DOM node with a photo, which looks best and is
@@ -216,34 +215,6 @@ export function fmtDistance(km, lang) {
   if (m < 1000) return `${m} ${t('unit.m')}`;
   const k = Math.round(km * 10) / 10;
   return `${k.toLocaleString(LOCALE[lang] ?? 'en-GB', { maximumFractionDigits: 1, minimumFractionDigits: k < 10 ? 1 : 0 })} ${t('unit.km')}`;
-}
-
-// Nearest place label already loaded in the basemap tiles (no network, nothing stored).
-// Returns '' when there is none within 6 km (or the tiles are missing); the caller falls back to the rounded point.
-export function placeIndex(map, lang) {
-  if (!map.getSource('protomaps')) return [];
-  const seen = new Set();
-  const out = [];
-  for (const f of map.querySourceFeatures('protomaps', { sourceLayer: 'places' })) {
-    const pr = f.properties ?? {};
-    const raw = pr['name:sr'] ?? pr.name;
-    if (!raw || f.geometry?.type !== 'Point') continue;
-    const name = lang === 'sr-Cyrl' ? raw : lang === 'en' ? (pr['name:en'] ?? pr.name) : (pr['name:sr-Latn'] ?? translit(raw));
-    const [lon, lat] = f.geometry.coordinates;
-    const key = `${name}|${lon.toFixed(4)}|${lat.toFixed(4)}`;
-    if (!seen.has(key)) { seen.add(key); out.push({ name, lon, lat, kind: pr.kind, kind_detail: pr.kind_detail }); }
-  }
-  return out;
-}
-
-export function nearestPlace(index, pt) {
-  let best = '';
-  let bestD = 6;
-  for (const pl of index) {
-    const d = distanceKm(pt, pl);
-    if (d < bestD) { bestD = d; best = pl.name; }
-  }
-  return best;
 }
 
 export const roundedPoint = (pt) => `${pt.lat.toFixed(2)}, ${pt.lon.toFixed(2)}`;

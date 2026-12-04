@@ -64,16 +64,15 @@ test('i18n files have the same keys', () => {
   }
 });
 
-test('areaName: always a known city, neighbourhood only when real and close', () => {
+test('areaName: only the nearest city, never a basemap neighbourhood label', () => {
   const kmil = { lat: 44.8125, lon: 20.4612 }; // Kralja Milana / Kneza Milosa
-  const london = { name: 'London', lat: 44.8126, lon: 20.4613, kind: 'locality', kind_detail: 'locality' };
-  const vracar = { name: 'Vračar', lat: 44.805, lon: 20.466, kind: 'neighbourhood', kind_detail: 'suburb' };
-  assert.equal(areaName(kmil, cities, [london], 'sr-Latn'), 'Beograd');
-  assert.equal(areaName(kmil, cities, [], 'sr-Latn'), 'Beograd');
-  assert.equal(areaName(kmil, cities, [london, vracar], 'sr-Latn'), 'Vračar, Beograd');
-  assert.equal(areaName(kmil, cities, [{ ...vracar, lat: 44.9 }], 'en'), 'Beograd');
-  assert.equal(areaName(kmil, cities, [], 'sr-Cyrl'), 'Београд');
-  assert.equal(areaName({ lat: 45.2551, lon: 19.8452 }, cities, [], 'en'), 'Novi Sad');
-  assert.equal(areaName({ lat: 43.3209, lon: 21.8958 }, cities, [], 'en'), 'Niš');
-  assert.equal(areaName({ lat: 44.0, lon: 22.9 }, [cities[0]], [], 'en'), '');
+  // Regression: a basemap index with a neighbourhood "London" 100 m away (old placeIndex shape) is passed as a
+  // stray extra argument; areaName must ignore it, so reintroducing label use fails this test.
+  const london = { name: 'London', lat: 44.8126, lon: 20.4613, kind: 'neighbourhood', kind_detail: 'neighbourhood' };
+  assert.equal(areaName(kmil, cities, 'sr-Latn', [london]), 'Beograd');
+  assert.equal(areaName(kmil, cities, 'sr-Latn'), 'Beograd');
+  assert.equal(areaName(kmil, cities, 'sr-Cyrl'), 'Београд');
+  assert.equal(areaName({ lat: 45.2551, lon: 19.8452 }, cities, 'en'), 'Novi Sad');
+  assert.equal(areaName({ lat: 43.3209, lon: 21.8958 }, cities, 'en'), 'Niš');
+  assert.equal(areaName({ lat: 44.0, lon: 22.9 }, [cities[0]], 'en'), '');
 });

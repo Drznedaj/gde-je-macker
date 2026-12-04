@@ -3,7 +3,7 @@
 // Contact is printed only when the post itself shows one. All drawing happens on the device: no QR web service.
 import qrcode from '../vendor/qrcode/qrcode.mjs';
 import { BRAND } from './config.js';
-import { glyph, placeIndex } from './markers.js';
+import { glyph } from './markers.js';
 import { areaName, cityList, loadCities } from './location.js';
 import { t, getLang, formatDate } from './i18n.js';
 import { shareUrl } from './router.js';
@@ -87,8 +87,7 @@ export function initPoster(ctx) {
 
   function paint(p) {
     const lost = p.kind === 'lost';
-    const map = ctx.getMap();
-    const area = areaName(p.last_seen_point, cityList(), map ? placeIndex(map, getLang()) : [], getLang()) || t('post.area_unknown');
+    const area = areaName(p.last_seen_point, cityList(), getLang()) || t('post.area_unknown');
     const url = shareUrl(p.id);
 
     const back = el('button', { type: 'button', className: 'poster-back' }, t('poster.back'));
