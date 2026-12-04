@@ -37,5 +37,35 @@ export function errorMessage(status, code) {
   return 'Greška, pokušaj ponovo.';
 }
 
+// Same words as web/i18n/sr-Latn.json (kind.lost, kind.found, species.cat, species.dog).
+export const KIND = { lost: 'Izgubljen', found: 'Pronađen' };
+export const SPECIES = { cat: 'Mačka', dog: 'Pas' };
+
+// Returns a token without ever prompting twice: no prompt result means no request.
+// `read`/`write`/`ask` are injectable for tests (sessionStorage and prompt in the page).
+export function createTokenSource({ read, write, clear, ask }) {
+  return {
+    get() {
+      let t = read();
+      if (!t) {
+        t = ask() || '';
+        if (t) write(t);
+      }
+      return t || '';
+    },
+    has: () => !!read(),
+    reject() { clear(); },
+  };
+}
+
+// Fetch wrapper logic: with no token the request is not sent at all.
+export async function adminRequest(tokens, doFetch, ...args) {
+  const t = tokens.get();
+  if (!t) throw { status: 401, code: 'no_token', noToken: true };
+  const res = await doFetch(t, ...args);
+  if (res.status === 401) tokens.reject();
+  return res;
+}
+
 export const STAGE = { deterministic: 'Pravila', llm: 'AI', report: 'Prijava', human: 'Ručno' };
 export const VERDICT = { held: 'zadržano', approved: 'odobreno', rejected: 'odbijeno' };

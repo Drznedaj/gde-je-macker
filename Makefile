@@ -129,5 +129,12 @@ deploy-restore-test: ## restore the latest backup into a throwaway DB: make depl
 	@test -n "$(AGE_IDENTITY)" || { echo "usage: make deploy-restore-test AGE_IDENTITY=/path/to/age-key.txt" >&2; exit 1; }
 	bash deploy/restore-test.sh
 
-deploy-selftest: ## self-test the log IP detector
+CADDY_IMAGE = $(shell sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' deploy/compose.yml | head -n 1)
+
+deploy-selftest: ## self-test the log IP detector and run `caddy validate` on deploy/Caddyfile (pinned image, dummy env)
 	bash deploy/count-log-ips.sh --selftest
+	@test -n "$(CADDY_IMAGE)" || { echo "caddy image not found in deploy/compose.yml" >&2; exit 1; }
+	docker run --rm -v "$(CURDIR)/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+	  -e SITE_DOMAIN=example.test -e ADMIN_BASIC_AUTH_USER=admin \
+	  -e 'ADMIN_BASIC_AUTH_HASH=$$2a$$14$$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' \
+	  $(CADDY_IMAGE) caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile

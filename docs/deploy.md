@@ -61,12 +61,12 @@ The owner approves or rejects held posts and held private messages at `https://<
    ```
    docker run --rm -it caddy:2.8-alpine caddy hash-password
    ```
-   Put it in `deploy/.env` in SINGLE quotes, because it contains `$`: `ADMIN_BASIC_AUTH_HASH='$2a$14$...'`. Optional `ADMIN_BASIC_AUTH_USER` (default `admin`). compose and Caddy refuse to start without the hash.
+   Put it in `deploy/.env` in SINGLE quotes, because it contains `$`: `ADMIN_BASIC_AUTH_HASH='$2a$14$...'`. Single quotes are literal: paste the hash exactly as printed, do not double the `$` (unquoted, compose would read `$14` and the rest as variables and cut the hash short; `$$` escaping is only for unquoted values). Check with `docker compose -f deploy/compose.yml config`: the caddy value is shown with `$` doubled, which is compose's own output escaping. Optional `ADMIN_BASIC_AUTH_USER` (default `admin`). compose and Caddy refuse to start without the hash.
 2. **Admin token** (checked by the Go server, header `X-Admin-Token`). Make a long random token, keep it in your password manager, and put only its SHA-256 in `deploy/.env`:
    ```
    T=$(openssl rand -hex 24); echo "$T"; printf %s "$T" | shasum -a 256
    ```
-   `ADMIN_TOKEN_HASH=<the 64 hex characters>`. The page asks for the token once and keeps it in `sessionStorage` (gone when the tab closes).
+   `ADMIN_TOKEN_HASH=<the 64 hex characters>`. The server refuses to start in production if it is not exactly 64 hex characters or is the hash of an empty token (`e3b0c442...`). The page asks for the token once and keeps it in `sessionStorage` (gone when the tab closes).
 
 The server limits admin routes to 30 requests per minute per client, and blocks a client for 15 minutes after 5 wrong tokens within 15 minutes (counters live in memory, keyed by a salted hash of the address; no address is stored or logged). Logs carry only the action, the post or message id and the verdict, never post text or notes.
 

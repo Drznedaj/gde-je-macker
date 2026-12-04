@@ -1,4 +1,4 @@
-import { createUndo, errorMessage, STAGE, VERDICT } from './logic.js';
+import { adminRequest, createTokenSource, createUndo, errorMessage, KIND, SPECIES, STAGE, VERDICT } from './logic.js';
 
 const MOCK = new URLSearchParams(location.search).get('mock') === '1';
 const API = '/api/v1/admin';
@@ -8,22 +8,20 @@ const undo = createUndo();
 const blobs = new Map(); // photo id -> blob URL
 let mock = null;
 
-function token() {
-  let t = sessionStorage.getItem(KEY);
-  if (!t) {
-    t = prompt('Admin token') || '';
-    if (t) sessionStorage.setItem(KEY, t);
-  }
-  return t;
-}
+const tokens = createTokenSource({
+  read: () => sessionStorage.getItem(KEY),
+  write: (t) => sessionStorage.setItem(KEY, t),
+  clear: () => sessionStorage.removeItem(KEY),
+  ask: () => prompt('Admin token'),
+});
 
+// No token (prompt cancelled) means no request, so nothing counts toward the server lockout.
 async function api(method, path, body) {
-  const res = await fetch(API + path, {
+  const res = await adminRequest(tokens, (t) => fetch(API + path, {
     method,
-    headers: { 'X-Admin-Token': token(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'X-Admin-Token': t, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  });
-  if (res.status === 401) sessionStorage.removeItem(KEY);
+  }));
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
     throw { status: res.status, code: typeof j.error === 'string' ? j.error : j.error?.code ?? j.code };
@@ -53,6 +51,7 @@ async function loadPhoto(img) {
   const { pid, url } = img.dataset;
   try {
     if (MOCK) { img.src = url; return; }
+    if (!tokens.has()) { img.alt = 'Slika nije dostupna'; return; } // never prompt or send per photo
     const res = await api('GET', url.replace(/^.*\/admin/, ''));
     const u = URL.createObjectURL(await res.blob());
     if (!img.isConnected) { URL.revokeObjectURL(u); return; }
@@ -102,7 +101,7 @@ function buttons(kind, item, card) {
 
 function postCard(p) {
   const c = el('article', 'card');
-  c.append(el('h3', null, `${p.kind === 'found' ? 'Pronađen' : 'Izgubljen'}: ${p.species}${p.name ? ' ' + p.name : ''}`));
+  c.append(el('h3', null, `${KIND[p.kind] ?? p.kind}: ${SPECIES[p.species] ?? p.species}${p.name ? ' ' + p.name : ''}`));
   c.append(el('p', 'meta', fmt(p.created_at)));
   c.append(el('p', null, p.description));
   c.append(photos(p.photos));
@@ -129,7 +128,15 @@ function fill(id, items, make, countId) {
   for (const c of box.querySelectorAll('.card')) release(c);
   box.replaceChildren(...items.map(make));
   if (!items.length) box.append(el('p', 'empty', 'Nema stavki.'));
-  $(countId).textContent = `(${items.length})`;
+  recount();
+}
+
+// Section counts follow what is visible: a card hidden while its undo toast is open
+// does not count, and it counts again if the decision is undone.
+function recount() {
+  for (const [id, countId] of [['posts', 'n-posts'], ['messages', 'n-messages'], ['waiting', 'n-waiting']]) {
+    $(countId).textContent = `(${$(id).querySelectorAll('.card:not([hidden])').length})`;
+  }
 }
 
 function showEmpty(box) {
@@ -145,8 +152,9 @@ function toast(text, onUndo) {
 function decide(kind, id, verdict, card) {
   const key = `${kind}:${id}`;
   card.hidden = true;
+  recount();
   toast(verdict === 'approve' ? 'Odobreno' : 'Odbijeno', () => {
-    undo.undo(key);
+    undo.undo(key); // its onUndo below shows the card and recounts
   });
   undo.schedule(key, async () => {
     $('toast').hidden = true;
@@ -157,13 +165,15 @@ function decide(kind, id, verdict, card) {
       const box = card.parentElement;
       card.remove();
       if (box) showEmpty(box);
+      recount();
     } catch (e) {
       card.hidden = false;
+      recount();
       setStatus(errorMessage(e.status, e.code));
-      if (e.status === 401) load();
-      if (e.status === 409 || e.status === 404) { release(card); card.remove(); }
+      if (e.status === 401 && !e.noToken) load();
+      if (e.status === 409 || e.status === 404) { release(card); card.remove(); recount(); }
     }
-  }, () => { card.hidden = false; $('toast').hidden = true; });
+  }, () => { card.hidden = false; $('toast').hidden = true; recount(); });
 }
 
 async function load() {
@@ -180,8 +190,9 @@ async function load() {
     fill('messages', q.messages ?? [], messageCard, 'n-messages');
     fill('waiting', q.waiting_for_ai ?? [], postCard, 'n-waiting');
   } catch (e) {
+    if (e.noToken) { setStatus('Unesi token (dugme Osveži).'); return; }
     setStatus(errorMessage(e.status, e.code));
-    if (e.status === 401) load();
+    if (e.status === 401) load(); // the stored token was dropped, so this asks again
   }
 }
 

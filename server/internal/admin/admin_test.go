@@ -86,7 +86,7 @@ func TestFiveFailuresBlockEvenTheRightToken(t *testing.T) {
 	h, logs := newHandler(t, nil, nil)
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	h.now = func() time.Time { return now }
-	ok := h.guard(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	ok := h.guard(false, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	call := func(tok string) int {
 		r := httptest.NewRequest("GET", "/x", nil)
 		r.RemoteAddr = "203.0.113.7:1"
@@ -129,7 +129,7 @@ func TestRequestRateLimit(t *testing.T) {
 	h, _ := newHandler(t, nil, nil)
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	h.now = func() time.Time { return now }
-	ok := h.guard(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	ok := h.guard(false, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	call := func() int {
 		r := httptest.NewRequest("GET", "/x", nil)
 		r.RemoteAddr = "203.0.113.7:1"
@@ -149,6 +149,85 @@ func TestRequestRateLimit(t *testing.T) {
 	now = now.Add(61 * time.Second)
 	if c := call(); c != 204 {
 		t.Fatalf("after a minute: %d, want 204", c)
+	}
+}
+
+func TestMissingTokenDoesNotCountTowardLockout(t *testing.T) {
+	h, _ := newHandler(t, nil, nil)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	ok := h.guard(false, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	call := func(tok string) int {
+		r := httptest.NewRequest("GET", "/x", nil)
+		r.RemoteAddr = "203.0.113.7:1"
+		if tok != "" {
+			r.Header.Set(TokenHeader, tok)
+		}
+		w := httptest.NewRecorder()
+		ok.ServeHTTP(w, r)
+		return w.Code
+	}
+	for i := 0; i < 4; i++ {
+		call("bad")
+	}
+	// Many cancelled prompts (no token) between the wrong guesses burn nothing.
+	for i := 0; i < 3; i++ {
+		now = now.Add(time.Second * 25)
+		if c := call(""); c != 401 {
+			t.Fatalf("no token: %d, want 401", c)
+		}
+	}
+	if c := call(token); c != http.StatusNoContent {
+		t.Fatalf("right token after 4 wrong + 3 empty: %d, want 204", c)
+	}
+}
+
+func TestMediaHasItsOwnHigherLimit(t *testing.T) {
+	h, _ := newHandler(t, nil, nil)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	media := h.guard(true, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	api := h.guard(false, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	call := func(hd http.Handler) int {
+		r := httptest.NewRequest("GET", "/x", nil)
+		r.RemoteAddr = "203.0.113.7:1"
+		r.Header.Set(TokenHeader, token)
+		w := httptest.NewRecorder()
+		hd.ServeHTTP(w, r)
+		return w.Code
+	}
+	// A queue of 20 posts with 10 photos each: 200 photo loads, plus the queue and a decision.
+	for i := 0; i < 200; i++ {
+		if c := call(media); c != 204 {
+			t.Fatalf("photo %d: %d, want 204", i+1, c)
+		}
+	}
+	for i := 0; i < 30; i++ {
+		if c := call(api); c != 204 {
+			t.Fatalf("api call %d after photos: %d, want 204", i+1, c)
+		}
+	}
+	// Photos are still bounded, so a runaway loop cannot go on forever.
+	n := 200
+	for call(media) == 204 {
+		if n++; n > 1000 {
+			t.Fatal("media limit never applies")
+		}
+	}
+}
+
+func TestParseTokenHashRejectsEmptyTokenHash(t *testing.T) {
+	empty := sha256.Sum256(nil)
+	for _, s := range []string{fmt.Sprintf("%x", empty), strings.ToUpper(fmt.Sprintf("%x", empty)), " " + fmt.Sprintf("%x", empty) + "\n"} {
+		if _, err := ParseTokenHash(s); err == nil {
+			t.Errorf("hash of an empty token accepted: %q", s)
+		}
+	}
+	// Odd characters that hex.DecodeString alone would not catch.
+	for _, bad := range []string{strings.Repeat("0f", 32) + "0f", "0x" + strings.Repeat("0f", 31), strings.Repeat("0g", 32)} {
+		if _, err := ParseTokenHash(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }
 
@@ -478,6 +557,31 @@ func TestHeldMessageApprovedShowsOnce(t *testing.T) {
 	}
 	if w := do(e.rt, "POST", "/admin/messages/11111111-1111-4111-8111-111111111111/decision", token, `{"verdict":"approve"}`); w.Code != 404 {
 		t.Errorf("unknown message: %d", w.Code)
+	}
+}
+
+func TestApprovingHeldMessagePushesOwnerExactlyOnce(t *testing.T) {
+	e := newEnv(t)
+	p := e.post("approved", "objava", time.Hour)
+	m := e.message(p, "held", "poruka za proveru")
+	rej := e.message(p, "held", "spam poruka")
+	var got []string
+	e.h.SetOwnerNotifier(func(id string) { got = append(got, id) })
+
+	if w := do(e.rt, "POST", "/admin/messages/"+m+"/decision", token, `{"verdict":"approve"}`); w.Code != 200 {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+	if len(got) != 1 || got[0] != p {
+		t.Fatalf("pushes after approve = %v, want one for %s", got, p)
+	}
+	if w := do(e.rt, "POST", "/admin/messages/"+m+"/decision", token, `{"verdict":"approve"}`); w.Code != http.StatusConflict {
+		t.Fatalf("second approve: %d", w.Code)
+	}
+	if w := do(e.rt, "POST", "/admin/messages/"+rej+"/decision", token, `{"verdict":"reject"}`); w.Code != 200 {
+		t.Fatalf("reject: %d", w.Code)
+	}
+	if len(got) != 1 {
+		t.Errorf("pushes = %v, want exactly one (no repeat, none on reject)", got)
 	}
 }
 

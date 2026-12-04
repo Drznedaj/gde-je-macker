@@ -38,6 +38,9 @@ const (
 	TokenHeader = "X-Admin-Token"
 
 	reqPerMinute = 30
+	// Photo loads have their own, higher bucket (a queue of 20 posts with 10 photos each is
+	// 200 loads). They still need the token, and wrong tokens still count toward the lockout.
+	mediaPerMinute = 600
 	failsToBlock = 5
 	failWindow   = 15 * time.Minute
 	blockFor     = 15 * time.Minute
@@ -56,9 +59,13 @@ var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 // ParseTokenHash reads ADMIN_TOKEN_HASH: the hex SHA-256 (64 characters) of the admin token.
 func ParseTokenHash(s string) ([sha256.Size]byte, error) {
 	var out [sha256.Size]byte
-	b, err := hex.DecodeString(strings.TrimSpace(s))
-	if err != nil || len(b) != sha256.Size {
+	s = strings.TrimSpace(s)
+	b, err := hex.DecodeString(s)
+	if err != nil || len(s) != 2*sha256.Size || len(b) != sha256.Size {
 		return out, errors.New("ADMIN_TOKEN_HASH must be 64 hex characters (the SHA-256 of the admin token)")
+	}
+	if empty := sha256.Sum256(nil); subtle.ConstantTimeCompare(b, empty[:]) == 1 {
+		return out, errors.New("ADMIN_TOKEN_HASH is the hash of an empty token; make a real token")
 	}
 	copy(out[:], b)
 	return out, nil
@@ -73,7 +80,12 @@ type Handler struct {
 	trusted []netip.Prefix
 	now     func() time.Time
 	lim     *limiter
+	notify  func(postID string)
 }
+
+// SetOwnerNotifier sets the function that sends the post owner the "new message"
+// push when a held message is approved. Nil (the default) sends nothing.
+func (h *Handler) SetOwnerNotifier(f func(postID string)) { h.notify = f }
 
 // New creates the handler. tokenHash is the SHA-256 of the admin token.
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger, tokenHash [sha256.Size]byte) *Handler {
@@ -87,10 +99,10 @@ func (h *Handler) SetTrustedProxies(p []netip.Prefix) { h.trusted = p }
 
 // Mount registers the admin routes on the /api/v1 mux.
 func (h *Handler) Mount(v1 *http.ServeMux) {
-	v1.Handle("GET /admin/queue", h.guard(h.queue))
-	v1.Handle("GET /admin/media/{file}", h.guard(h.media))
-	v1.Handle("POST /admin/posts/{id}/decision", h.guard(h.decidePost))
-	v1.Handle("POST /admin/messages/{id}/decision", h.guard(h.decideMessage))
+	v1.Handle("GET /admin/queue", h.guard(false, h.queue))
+	v1.Handle("GET /admin/media/{file}", h.guard(true, h.media))
+	v1.Handle("POST /admin/posts/{id}/decision", h.guard(false, h.decidePost))
+	v1.Handle("POST /admin/messages/{id}/decision", h.guard(false, h.decideMessage))
 }
 
 // ---- access control ----
@@ -141,7 +153,7 @@ func (l *limiter) prune(now time.Time) {
 }
 
 // admit records a request and returns how long the client must wait (0 = go on).
-func (l *limiter) admit(key string, now time.Time) time.Duration {
+func (l *limiter) admit(key string, now time.Time, media bool) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if until, ok := l.blocked[key]; ok {
@@ -150,18 +162,22 @@ func (l *limiter) admit(key string, now time.Time) time.Duration {
 		}
 		delete(l.blocked, key)
 	}
-	if _, ok := l.reqs[key]; !ok && len(l.reqs) >= maxKeys {
+	rkey, limit := key, reqPerMinute
+	if media {
+		rkey, limit = key+"|media", mediaPerMinute
+	}
+	if _, ok := l.reqs[rkey]; !ok && len(l.reqs) >= maxKeys {
 		l.prune(now)
 		if len(l.reqs) >= maxKeys {
 			return reqWindow // fail closed rather than evict real clients
 		}
 	}
-	ts := within(l.reqs[key], now.Add(-reqWindow))
-	if len(ts) >= reqPerMinute {
-		l.reqs[key] = ts
+	ts := within(l.reqs[rkey], now.Add(-reqWindow))
+	if len(ts) >= limit {
+		l.reqs[rkey] = ts
 		return reqWindow
 	}
-	l.reqs[key] = append(ts, now)
+	l.reqs[rkey] = append(ts, now)
 	return 0
 }
 
@@ -236,7 +252,7 @@ func clientAddr(r *http.Request, trusted []netip.Prefix) string {
 }
 
 // guard adds the response headers, the rate limits and the token check.
-func (h *Handler) guard(next http.HandlerFunc) http.Handler {
+func (h *Handler) guard(media bool, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
 		hd.Set("X-Robots-Tag", "noindex, nofollow")
@@ -245,13 +261,19 @@ func (h *Handler) guard(next http.HandlerFunc) http.Handler {
 		hd.Set("X-Content-Type-Options", "nosniff")
 
 		key, now := h.clientKey(r), h.now()
-		if wait := h.lim.admit(key, now); wait > 0 {
+		if wait := h.lim.admit(key, now, media); wait > 0 {
 			hd.Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 			h.log.Warn("admin request limited")
 			writeErr(w, http.StatusTooManyRequests, "rate_limited")
 			return
 		}
-		sum := sha256.Sum256([]byte(r.Header.Get(TokenHeader)))
+		tok := r.Header.Get(TokenHeader)
+		if tok == "" {
+			// No token at all is not a guess: refuse it without counting toward the lockout.
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		sum := sha256.Sum256([]byte(tok))
 		if subtle.ConstantTimeCompare(sum[:], h.hash[:]) != 1 {
 			blocked := h.lim.fail(key, now)
 			h.log.Warn("admin auth failed", "action", "auth", "blocked", blocked)

@@ -262,22 +262,25 @@ func (h *Handler) decidePostTx(ctx context.Context, id, state, note string) erro
 }
 
 // decideMessageTx approves (shown in the owner's box) or rejects a held message.
-func (h *Handler) decideMessageTx(ctx context.Context, id, state string) error {
-	tag, err := h.pool.Exec(ctx, `UPDATE post_messages SET moderation = $2::moderation_state WHERE id = $1 AND moderation = 'held'`, id, state)
-	if err != nil {
-		return err
+// It returns the post id when this call changed the message (the update only matches a
+// held message, so that happens at most once per message).
+func (h *Handler) decideMessageTx(ctx context.Context, id, state string) (string, error) {
+	var postID string
+	err := h.pool.QueryRow(ctx, `UPDATE post_messages SET moderation = $2::moderation_state WHERE id = $1 AND moderation = 'held' RETURNING post_id::text`, id, state).Scan(&postID)
+	if err == nil {
+		return postID, nil
 	}
-	if tag.RowsAffected() > 0 {
-		return nil
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
 	}
 	var exists bool
 	if err := h.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM post_messages WHERE id = $1)`, id).Scan(&exists); err != nil {
-		return err
+		return "", err
 	}
 	if !exists {
-		return errNotFound
+		return "", errNotFound
 	}
-	return errDecided
+	return "", errDecided
 }
 
 func (h *Handler) decide(w http.ResponseWriter, r *http.Request, action string, do func(ctx context.Context, id, state, note string) error) {
@@ -311,7 +314,11 @@ func (h *Handler) decidePost(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) decideMessage(w http.ResponseWriter, r *http.Request) {
 	h.decide(w, r, "message_decision", func(ctx context.Context, id, state, _ string) error {
-		return h.decideMessageTx(ctx, id, state)
+		postID, err := h.decideMessageTx(ctx, id, state)
+		if err == nil && state == "approved" && postID != "" && h.notify != nil {
+			h.notify(postID) // same push an unheld message would have sent
+		}
+		return err
 	})
 }
 
