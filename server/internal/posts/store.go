@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -398,13 +399,30 @@ func (s *Store) Update(ctx context.Context, id string, in updateInput, contact s
 		return Post{}, err
 	}
 	defer tx.Rollback(ctx)
-	var curChipped string
-	err = tx.QueryRow(ctx, `SELECT chipped FROM posts WHERE id = $1 AND status = 'active' FOR UPDATE`, id).Scan(&curChipped)
+	var curChipped, curDesc string
+	var curContact *string
+	err = tx.QueryRow(ctx, `SELECT chipped, description, contact FROM posts WHERE id = $1 AND status = 'active' FOR UPDATE`, id).Scan(&curChipped, &curDesc, &curContact)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Post{}, errNotFound
 	}
 	if err != nil {
 		return Post{}, err
+	}
+	// Changed text or photos need a new moderation check (ADR 0008).
+	recheck := in.Description != nil && strings.TrimSpace(*in.Description) != curDesc
+	if in.Contact != nil {
+		recheck = recheck || ptrOrEmpty(nilIfEmpty(contact)) != ptrOrEmpty(curContact)
+	}
+	if in.PhotoIDs != nil {
+		rows, err := tx.Query(ctx, `SELECT id::text FROM post_photos WHERE post_id = $1 ORDER BY position`, id)
+		if err != nil {
+			return Post{}, err
+		}
+		old, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return Post{}, err
+		}
+		recheck = recheck || !slices.Equal(old, photoIDs)
 	}
 	chipped := curChipped
 	if in.Chipped != nil {
@@ -427,9 +445,13 @@ func (s *Store) Update(ctx context.Context, id string, in updateInput, contact s
 	}
 	if _, err := tx.Exec(ctx, `UPDATE posts SET description = COALESCE($2, description),
 		contact = CASE WHEN $3::boolean THEN $4 ELSE contact END,
-		chipped = $5, chip_hmac = CASE WHEN $6::boolean THEN $7::bytea ELSE chip_hmac END, updated_at = now()
+		chipped = $5, chip_hmac = CASE WHEN $6::boolean THEN $7::bytea ELSE chip_hmac END, updated_at = now(),
+		-- An approved post goes back to pending; held and rejected ones stay for a human (story 050).
+		moderation = CASE WHEN $8::boolean AND moderation = 'approved' THEN 'pending' ELSE moderation END,
+		moderation_attempts = CASE WHEN $8::boolean AND moderation IN ('pending', 'approved') THEN 0 ELSE moderation_attempts END,
+		moderation_next_at = CASE WHEN $8::boolean AND moderation IN ('pending', 'approved') THEN NULL ELSE moderation_next_at END
 			WHERE id = $1`,
-		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact), chipped, setChip, chip); err != nil {
+		id, trimPtr(in.Description), in.Contact != nil, nilIfEmpty(contact), chipped, setChip, chip, recheck); err != nil {
 		return Post{}, err
 	}
 	var dropped []string
@@ -451,6 +473,13 @@ func trimPtr(p *string) *string {
 	}
 	v := strings.TrimSpace(*p)
 	return &v
+}
+
+func ptrOrEmpty(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func nilIfEmpty(s string) *string {

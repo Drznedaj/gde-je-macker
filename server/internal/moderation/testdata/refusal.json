@@ -1,0 +1,1 @@
+{"id":"msg_01fixturerefusal","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"refusal","content":[],"usage":{"input_tokens":1100,"output_tokens":0}}
