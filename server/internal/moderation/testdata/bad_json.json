@@ -1,0 +1,1 @@
+{"id":"msg_01fixturebad","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"Looks fine to me, I would approve this one."}],"usage":{"input_tokens":1100,"output_tokens":12}}

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
+	"github.com/Drznedaj/gde-je-macker/server/internal/moderation"
 	"github.com/Drznedaj/gde-je-macker/server/internal/photos"
 	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
@@ -64,6 +65,8 @@ type Handler struct {
 	chipLimits  *msgLimits     // chip claim attempts per post and sender per day
 	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
+	reportLimit *msgLimits                  // post reports per client per hour
+	reporter    *moderation.ReporterHasher // daily-rotating anonymous reporter hash
 	photoSem    chan struct{}
 	photoWait   time.Duration
 	mediaSem    chan struct{} // nil = no cap
@@ -77,6 +80,7 @@ type Handler struct {
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
+		reportLimit: newReportLimits(), reporter: moderation.NewReporterHasher(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
 		mediaSem: make(chan struct{}, defaultMediaConcurrency), mediaWait: mediaQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
@@ -114,6 +118,7 @@ func (h *Handler) Mount(v1 *http.ServeMux) {
 	v1.HandleFunc("GET /posts/{id}", h.get)
 	v1.HandleFunc("PATCH /posts/{id}", h.update)
 	v1.HandleFunc("DELETE /posts/{id}", h.delete)
+	v1.HandleFunc("POST /posts/{id}/report", h.reportPost)
 	v1.HandleFunc("POST /posts/{id}/renew", h.renew)
 	v1.HandleFunc("POST /posts/{id}/reunite", h.reunite)
 	v1.HandleFunc("GET /reunited", h.listReunited)

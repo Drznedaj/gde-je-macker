@@ -8,7 +8,7 @@ CREATE TYPE tri_state AS ENUM ('yes', 'no', 'unknown');
 CREATE TYPE post_status AS ENUM ('active', 'reunited', 'expired', 'removed');
 -- held = flagged by AI for human review; hidden from public listings like rejected.
 CREATE TYPE moderation_state AS ENUM ('pending', 'approved', 'held', 'rejected');
-CREATE TYPE moderation_stage AS ENUM ('deterministic', 'omni', 'llm', 'human');
+CREATE TYPE moderation_stage AS ENUM ('deterministic', 'llm', 'human');
 CREATE TYPE alert_stage AS ENUM ('none', 'initial', 'widened');
 CREATE TYPE density_class AS ENUM ('urban', 'suburban', 'rural');
 CREATE TYPE outcome_kind AS ENUM ('reunited', 'expired', 'removed');
@@ -29,6 +29,8 @@ CREATE TABLE posts (
   radius_m        integer CHECK (radius_m > 0),     -- computed from config/radius.yaml
   status          post_status NOT NULL DEFAULT 'active',
   moderation      moderation_state NOT NULL DEFAULT 'pending',
+  moderation_attempts smallint NOT NULL DEFAULT 0,  -- failed AI checks in a row; picks the retry delay (ADR 0008)
+  moderation_next_at  timestamptz,                  -- NULL = check now; else not before this time (retry or worker lease)
   alert_stage     alert_stage NOT NULL DEFAULT 'none',
   manage_token_hash bytea NOT NULL,                 -- hash only; token lives in the owner's secret link
   created_at      timestamptz NOT NULL DEFAULT now(),
@@ -74,8 +76,11 @@ CREATE TABLE reports (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   post_id    uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
   reason     text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+  -- HMAC-SHA256(daily in-memory key, client IP): never the IP, and not linkable across days (ADR 0008).
+  reporter_hash bytea NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  handled_at timestamptz
+  handled_at timestamptz,
+  UNIQUE (post_id, reporter_hash)                   -- the same reporter twice = one report
 );
 CREATE INDEX reports_post_idx ON reports (post_id);
 CREATE INDEX reports_unhandled_idx ON reports (created_at) WHERE handled_at IS NULL;

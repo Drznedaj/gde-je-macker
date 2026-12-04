@@ -1,0 +1,1 @@
+{"id":"msg_01fixtureapprove","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"{\"verdict\":\"approve\",\"reason\":\"Ordinary lost cat post with a photo of a cat.\",\"categories\":[\"none\"]}"}],"usage":{"input_tokens":1210,"output_tokens":38}}

@@ -331,7 +331,12 @@ paths:
         "200": { description: OK }
   /posts/{id}/report:
     post:
-      summary: Report a post
+      summary: Report a post (public, no token)
+      description: >
+        Only the reporter's HMAC under a key that changes every day is stored, never the address, so the same person
+        is recognised within a day and not across days. The same reporter reporting the same post twice counts once
+        (still 202). Three different reporters with an open report inside 24 hours hide the post for a human to review
+        (ADR 0008). At most 10 reports per client and hour.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -342,9 +347,12 @@ paths:
               type: object
               required: [reason]
               properties:
-                reason: { type: string, maxLength: 500 }
+                reason: { type: string, minLength: 1, maxLength: 500 }
       responses:
         "202": { description: Accepted }
+        "404": { description: "No such visible post (missing, expired, held or rejected)" }
+        "422": { description: Reason missing or not 1-500 characters }
+        "429": { description: Too many reports from this client }
   /push/vapid-key:
     get:
       summary: Public VAPID key for Web Push subscriptions

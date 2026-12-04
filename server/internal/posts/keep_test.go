@@ -53,8 +53,8 @@ func (e *env) fullPost(n int, name string) (PostWithToken, []string) {
 		e.t.Fatalf("owner push: %d", c)
 	}
 	e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'approved' WHERE id = $1`, p.ID)
-	e.pool.Exec(context.Background(), `INSERT INTO reports (post_id, reason, handled_at) VALUES ($1, 'x', now())`, p.ID)
-	e.pool.Exec(context.Background(), `INSERT INTO moderation_log (post_id, stage, verdict, reason) VALUES ($1, 'omni', 'approved', 'cute cat')`, p.ID)
+	e.pool.Exec(context.Background(), `INSERT INTO reports (post_id, reason, reporter_hash, handled_at) VALUES ($1, 'x', '\x01', now())`, p.ID)
+	e.pool.Exec(context.Background(), `INSERT INTO moderation_log (post_id, stage, verdict, reason) VALUES ($1, 'deterministic', 'approved', 'cute cat')`, p.ID)
 	return p, ids
 }
 
@@ -110,7 +110,7 @@ func TestReuniteKeepStripsToNameAndCover(t *testing.T) {
 		}
 	}
 	// Remaining columns: moderation, token hash and timestamps derived from the reunited month.
-	known := map[string]bool{"moderation": true, "manage_token_hash": true, "created_at": true, "updated_at": true, "reunited_at": true, "expires_at": true}
+	known := map[string]bool{"moderation": true, "moderation_attempts": true, "moderation_next_at": true, "manage_token_hash": true, "created_at": true, "updated_at": true, "reunited_at": true, "expires_at": true}
 	var extra []string
 	for k := range row {
 		if _, ok := want[k]; !ok && !known[k] {
@@ -446,7 +446,7 @@ func TestGalleryOnlyApprovedAndNoOpenReport(t *testing.T) {
 	if !e.inGallery(p.ID) {
 		t.Fatalf("approved kept post missing")
 	}
-	e.pool.Exec(ctx, `INSERT INTO reports (post_id, reason) VALUES ($1, 'spam')`, p.ID)
+	e.pool.Exec(ctx, `INSERT INTO reports (post_id, reason, reporter_hash) VALUES ($1, 'spam', '\x02')`, p.ID)
 	if e.inGallery(p.ID) {
 		t.Errorf("kept post with an open report in gallery")
 	}
@@ -461,14 +461,14 @@ func TestReportsSurviveReunite(t *testing.T) {
 	ctx := context.Background()
 	for _, keep := range []bool{false, true} {
 		p, _ := e.fullPost(1, "Rep")
-		e.pool.Exec(ctx, `INSERT INTO reports (post_id, reason) VALUES ($1, 'abuse')`, p.ID)
+		e.pool.Exec(ctx, `INSERT INTO reports (post_id, reason, reporter_hash) VALUES ($1, 'abuse', '\x03')`, p.ID)
 		if c := e.reunite(p, map[string]any{"keep": keep}); c != 200 {
 			t.Fatal(c)
 		}
 		if n := e.count(`SELECT count(*) FROM reports WHERE post_id = $1 AND reason = 'abuse' AND handled_at IS NULL`, p.ID); n != 1 {
 			t.Errorf("keep=%v: open report lost at reunite (%d)", keep, n)
 		}
-		if n := e.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'reports'`); n != 5 {
+		if n := e.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'reports'`); n != 6 {
 			t.Errorf("reports has %d columns; check that none holds message text or contact", n)
 		}
 		if keep && e.inGallery(p.ID) {

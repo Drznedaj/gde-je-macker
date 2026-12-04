@@ -14,7 +14,10 @@ import (
 
 	"github.com/Drznedaj/gde-je-macker/server/internal/config"
 	"github.com/Drznedaj/gde-je-macker/server/internal/db"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
+	"github.com/Drznedaj/gde-je-macker/server/internal/moderation"
 	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
 	"github.com/Drznedaj/gde-je-macker/server/internal/push"
 	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
@@ -64,6 +67,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	go api.RunExpiry(ctx, time.Minute)
+	worker, err := setupModeration(cfg, os.LookupEnv, pool, files, log)
+	if err != nil {
+		return err
+	}
+	go worker.Run(ctx, 10*time.Second)
 	alerts := setupAlerts(ctx, cfg, push.NewSubStore(pool), log)
 
 	srv := &http.Server{
@@ -92,6 +100,31 @@ func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) error {
 	}
 	api.SetPusher(sender)
 	return nil
+}
+
+// setupModeration builds the moderation worker. ANTHROPIC_API_KEY is required
+// unless ENV is explicitly development or test (an unset ENV does not count),
+// where a stub client that always holds is used instead. Config comes from the
+// embedded config/moderation.yaml, or the file named by MODERATION_CONFIG.
+func setupModeration(cfg config.Config, lookup func(string) (string, bool), pool *pgxpool.Pool, files storage.Store, log *slog.Logger) (*moderation.Worker, error) {
+	mcfg, err := moderation.Default()
+	if path, _ := lookup("MODERATION_CONFIG"); path != "" {
+		mcfg, err = moderation.LoadFile(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	key, _ := lookup("ANTHROPIC_API_KEY")
+	var client moderation.Client = moderation.Stub{}
+	switch {
+	case key != "":
+		client = moderation.NewAnthropic(key, mcfg, "")
+	case cfg.EnvUnset || cfg.Env == "production":
+		return nil, errors.New("ANTHROPIC_API_KEY is required unless ENV=development or test is set explicitly")
+	default:
+		log.Warn("ANTHROPIC_API_KEY not set: moderation uses a stub that holds every post")
+	}
+	return moderation.NewWorker(pool, files, client, mcfg, log), nil
 }
 
 // setupAlerts returns the alerts subscription handler and starts the daily

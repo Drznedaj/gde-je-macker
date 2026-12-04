@@ -1,0 +1,60 @@
+# Moderation pipeline settings (story 049, ADR 0008).
+# Stage 1 (rules, no network) runs first; a post with no clear hit goes to stage 2 (Claude Haiku).
+# "action" says what a clear hit does: held (a human looks, post stays visible but no alert)
+# or rejected (hidden). The server embeds a copy of this file
+# (server/internal/moderation/default_moderation.yaml); a test keeps the two identical.
+# MODERATION_CONFIG=<path> makes the server read a file instead.
+
+# The only outside processor: Anthropic. The model id lives here, not in code.
+model: claude-haiku-5-5
+
+llm:
+  timeout: 10s          # slow AI = outage: the post stays pending and is retried
+  daily_cap: 2000       # LLM calls per day (midnight Europe/Belgrade); over it posts wait
+  max_photos: 10        # same as the post limit
+  photo_max_side: 1024  # longest edge sent, in pixels (saves tokens)
+  max_tokens: 300       # the answer is one short JSON object
+
+retry:
+  backoff: [1m, 2m, 5m, 15m]  # delay after the 1st, 2nd, ... failure; the last value repeats
+  stale_after: 2h             # still pending after this: one warning line (no post content)
+
+rules:
+  # More than this many links is the classic ad / scam / phishing shape. One link goes to the AI.
+  links:
+    max: 1
+    action: held
+  # Several phone numbers in the text (the post's own contact field is exempt) is number spam.
+  phones:
+    max: 2
+    action: held
+  # A very long run of one character ("!!!!!!!!!!!!", "aaaaaaaaaaaa") is flood spam.
+  repeat:
+    min_run: 12
+    action: held
+  # Matched at the start of a word after lowercasing, Cyrillic -> Latin, dropping diacritics
+  # (c/c, s, z, dj) and undoing simple digit/symbol swaps (3 -> e, @ -> a). So one Latin
+  # entry covers sr-Latn, sr-Cyrl and the ASCII spelling. Keep this list short and obvious.
+  blocklist:
+    # Slurs: no place in a lost-pet post, hidden without review.
+    - { term: siptar, action: rejected }
+    - { term: balija, action: rejected }
+    - { term: peder, action: rejected }
+    - { term: cifut, action: rejected }
+    - { term: nigger, action: rejected }
+    - { term: faggot, action: rejected }
+    # Scam and ad words: typical of "pay a fee to get your pet back" and shop spam.
+    - { term: western union, action: held }
+    - { term: moneygram, action: held }
+    - { term: bitcoin, action: held }
+    - { term: crypto, action: held }
+    - { term: kripto, action: held }
+    - { term: kazino, action: held }
+    - { term: casino, action: held }
+    - { term: kladionica, action: held }
+    - { term: porn, action: held }
+    - { term: escort, action: held }
+    - { term: viagra, action: held }
+    - { term: shipping fee, action: held }
+    - { term: posalji novac, action: held }
+    - { term: send money, action: held }

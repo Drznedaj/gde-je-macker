@@ -1,0 +1,1 @@
+{"id":"msg_01fixtureunknown","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"{\"verdict\":\"allow\",\"reason\":\"fine\",\"categories\":[]}"}],"usage":{"input_tokens":1100,"output_tokens":20}}
