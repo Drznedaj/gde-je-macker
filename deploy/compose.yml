@@ -68,7 +68,7 @@ services:
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
-      ALERTS_OPT_IN: ${ALERTS_OPT_IN:-false}
+      ALERTS_OPT_IN: ${ALERTS_OPT_IN:-true}
       # Moderation (ADR 0008): the server refuses to start in production without the key.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in deploy/.env}
       # Optional settings file instead of the copy built into the binary (the file must exist in the container).

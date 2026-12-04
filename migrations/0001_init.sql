@@ -32,6 +32,7 @@ CREATE TABLE posts (
   moderation_attempts smallint NOT NULL DEFAULT 0,  -- failed AI checks in a row; picks the retry delay (ADR 0008)
   moderation_next_at  timestamptz,                  -- NULL = check now; else not before this time (retry or worker lease)
   alert_stage     alert_stage NOT NULL DEFAULT 'none',
+  alert_due_at    timestamptz,                      -- NULL = no alert work; else the alerts worker claims the post at or after this time (ADR 0009)
   manage_token_hash bytea NOT NULL,                 -- hash only; token lives in the owner's secret link
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
@@ -59,6 +60,7 @@ CREATE INDEX posts_public_recent_idx ON posts (created_at DESC)
 CREATE INDEX posts_expiry_idx ON posts (expires_at) WHERE status = 'active';
 CREATE INDEX posts_cleanup_idx ON posts (expires_at) WHERE status <> 'active';  -- retention sweep
 CREATE INDEX posts_pending_idx ON posts (created_at) WHERE moderation = 'pending';
+CREATE INDEX posts_alert_due_idx ON posts (alert_due_at) WHERE alert_due_at IS NOT NULL;  -- alerts worker queue
 CREATE INDEX posts_chip_idx ON posts (chip_hmac) WHERE chip_hmac IS NOT NULL AND status = 'active';  -- lost/found chip matching
 CREATE INDEX posts_kept_idx ON posts (reunited_at DESC, id DESC) WHERE status = 'reunited' AND keep_after_reunion;  -- gallery
 
@@ -121,6 +123,18 @@ CREATE TABLE chip_match_notified (
 );
 CREATE INDEX chip_match_notified_found_idx ON chip_match_notified (found_id);
 CREATE INDEX push_cells_gin ON push_subscriptions USING gin (cells);
+
+-- Which alert went to which subscription: enforces the 24 h noise cap and one alert per post and device
+-- (ADR 0009). Ids and a timestamp only. Gone with the post or the subscription; swept after 2 days.
+CREATE TABLE alert_sends (
+  subscription_id uuid NOT NULL REFERENCES push_subscriptions(id) ON DELETE CASCADE,
+  post_id         uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  sent_at         timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (subscription_id, post_id)
+);
+CREATE INDEX alert_sends_cap_idx ON alert_sends (subscription_id, sent_at);
+CREATE INDEX alert_sends_post_idx ON alert_sends (post_id);
+CREATE INDEX alert_sends_sweep_idx ON alert_sends (sent_at);
 
 -- Calibration data: distance and class only, never the point and no link to a post.
 CREATE TABLE reunion_distances (
@@ -190,5 +204,5 @@ CREATE TABLE post_owner_push (
 );
 
 -- +goose Down
-DROP TABLE IF EXISTS chip_match_notified, post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
+DROP TABLE IF EXISTS alert_sends, chip_match_notified, post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
 DROP TYPE IF EXISTS outcome_kind, density_class, alert_stage, moderation_stage, moderation_state, post_status, tri_state, pet_sex, species, post_kind;

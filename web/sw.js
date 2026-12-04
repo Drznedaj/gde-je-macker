@@ -5,14 +5,43 @@ const TEXT = {
   'sr-Latn': ['Gde je Mačker', 'Nova poruka o vašem oglasu'],
   'sr-Cyrl': ['Где је Мачкер', 'Нова порука о вашем огласу'],
 };
+// Story 056: alert pushes carry {type: 'alert', post_id, title}. The title comes from the server in the device's
+// language; the body is this generic line (kept equal to i18n alerts.notif_body by a test).
+const ALERT_BODY = {
+  en: 'Tap to see the post.',
+  'sr-Latn': 'Dodirnite da vidite oglas.',
+  'sr-Cyrl': 'Додирните да видите оглас.',
+};
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const pushData = (e) => { try { return e.data?.json() ?? null; } catch { return null; } };
 self.addEventListener('push', (e) => {
   const lang = new URL(self.location).searchParams.get('lang');
+  const d = pushData(e);
+  if (d?.type === 'alert' && UUID.test(d.post_id ?? '') && typeof d.title === 'string' && d.title) {
+    // One notification per post. Every push must show something (Safari revokes permission otherwise).
+    e.waitUntil(self.registration.showNotification(d.title.slice(0, 120), {
+      body: ALERT_BODY[lang] ?? ALERT_BODY['sr-Latn'],
+      tag: `alert-${d.post_id}`,
+      data: { postId: d.post_id },
+    }));
+    return;
+  }
   const [title, body] = TEXT[lang] ?? TEXT['sr-Latn'];
   e.waitUntil(self.registration.showNotification(title, { body, tag: 'owner-message' }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.openWindow(self.registration.scope));
+  const id = e.notification.data?.postId;
+  const url = self.registration.scope + (UUID.test(id ?? '') ? `#/p/${id}` : '');
+  e.waitUntil((async () => {
+    // Focus an open tab and send it to the post; otherwise open a new window.
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const tab = open.find((c) => c.url.startsWith(self.registration.scope));
+    if (tab) {
+      try { await tab.focus(); await tab.navigate(url); return; } catch { /* fall through to a new window */ }
+    }
+    await self.clients.openWindow(url);
+  })());
 });
 
 // Story 042. The page mirrors {cell, species, lang, key} (no coordinates) to IndexedDB 'gjm'/'kv'/'alerts'.

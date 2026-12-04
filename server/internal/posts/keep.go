@@ -177,7 +177,7 @@ func stripKept(ctx context.Context, tx pgx.Tx, id string, at time.Time) ([]strin
 	_, err = tx.Exec(ctx, `UPDATE posts SET keep_after_reunion = true, kind = NULL, species = NULL,
 		sex = 'unknown', neutered = 'unknown', goes_outside = 'unknown', chipped = 'unknown', chip_hmac = NULL, description = '',
 		last_seen_point = NULL, last_seen_at = NULL, contact = NULL, density = NULL, radius_m = NULL,
-		alert_stage = 'none', created_at = $2, updated_at = $2, reunited_at = $2, expires_at = $3
+		alert_stage = 'none', alert_due_at = NULL, created_at = $2, updated_at = $2, reunited_at = $2, expires_at = $3
 		WHERE id = $1`, id, month, month.AddDate(0, 1, 0))
 	return dropped, err
 }

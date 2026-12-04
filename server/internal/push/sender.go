@@ -127,6 +127,46 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // posts.ErrPushGone when the push service says the subscription is gone (404,
 // 410); the caller deletes it then. Other failures keep the subscription.
 func (s *Sender) Send(ctx context.Context, to posts.OwnerPush, payload []byte) error {
+	return s.SendWith(ctx, to, payload, Options{})
+}
+
+// Options overrides the sender defaults for one message. Zero fields keep the defaults.
+type Options struct {
+	TTL     time.Duration
+	Urgency string
+	// Topic replaces an undelivered earlier message with the same topic (RFC 8030
+	// section 5.4): at most 32 characters of the URL-safe base64 alphabet.
+	Topic string
+}
+
+// AlertPayload is the whole payload of a lost-pet alert (story 056). It never
+// carries coordinates, contact, chip number or description.
+type AlertPayload struct {
+	Type   string `json:"type"` // always "alert"
+	PostID string `json:"post_id"`
+	Title  string `json:"title"`
+}
+
+// TopicFor turns a post id (UUID) into a valid Topic header value: the 32 hex digits.
+func TopicFor(postID string) string { return strings.ReplaceAll(postID, "-", "") }
+
+func validTopic(t string) bool {
+	if t == "" || len(t) > 32 {
+		return false
+	}
+	for _, c := range t {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// SendWith is Send with per-message options (alerts: TTL 24 h, urgency high, topic = post).
+func (s *Sender) SendWith(ctx context.Context, to posts.OwnerPush, payload []byte, o Options) error {
+	if o.Topic != "" && !validTopic(o.Topic) {
+		return errors.New("push: invalid topic")
+	}
 	if to.Transport != "webpush" {
 		return errors.New("push: transport not supported by this sender")
 	}
@@ -146,7 +186,7 @@ func (s *Sender) Send(ctx context.Context, to posts.OwnerPush, payload []byte) e
 
 	var lastStatus int
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		status, retryAfter, err := s.post(ctx, to.Endpoint, auth, body)
+		status, retryAfter, err := s.post(ctx, to.Endpoint, auth, body, o)
 		if err != nil {
 			// Network errors are not retried: the caller's deadline is short and
 			// the next event will try again.
@@ -191,7 +231,7 @@ func (s *Sender) Send(ctx context.Context, to posts.OwnerPush, payload []byte) e
 }
 
 // post makes one request. The error never carries the endpoint URL.
-func (s *Sender) post(ctx context.Context, endpoint, auth string, body []byte) (int, time.Duration, error) {
+func (s *Sender) post(ctx context.Context, endpoint, auth string, body []byte, o Options) (int, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
@@ -201,9 +241,19 @@ func (s *Sender) post(ctx context.Context, endpoint, auth string, body []byte) (
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("Content-Encoding", "aes128gcm")
 	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("TTL", strconv.Itoa(int(s.TTL/time.Second)))
-	if s.Urgency != "" {
-		req.Header.Set("Urgency", s.Urgency)
+	ttl, urgency := s.TTL, s.Urgency
+	if o.TTL > 0 {
+		ttl = o.TTL
+	}
+	if o.Urgency != "" {
+		urgency = o.Urgency
+	}
+	req.Header.Set("TTL", strconv.Itoa(int(ttl/time.Second)))
+	if urgency != "" {
+		req.Header.Set("Urgency", urgency)
+	}
+	if o.Topic != "" {
+		req.Header.Set("Topic", o.Topic)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {

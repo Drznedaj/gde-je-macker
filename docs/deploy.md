@@ -74,7 +74,7 @@ Owner: the `deploy` user (it runs compose and the backup timer). The file is git
 - `CHIP_HMAC_KEY` (`openssl rand -hex 32`, 64 characters; the server requires at least 32 bytes).
 - `S3_*` for photos (`PHOTO_STORAGE` defaults to `s3` in compose).
 - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (generate with `cd server && go run ./cmd/vapid-keygen`, on your own machine; see `docs/push.md`).
-- `ALERTS_OPT_IN=false` until you decide to turn alerts on.
+- `ALERTS_OPT_IN` (default `true`, needs the VAPID keys): shows the alerts bell in the web app and runs the alert fan-out (ADR 0009), which pushes an approved post to devices near it and, for a lost pet, once more to a wider ring after 24 h. Set `false` to switch both off; alert jobs that waited more than 12 hours are dropped, so turning it back on never sends old news. The radius table is built into the binary (a copy of `config/radius.yaml`).
 - `ANTHROPIC_API_KEY` (moderation, ADR 0008; the server refuses to start in production without it). `MODERATION_CONFIG` is optional and normally left empty (the server uses the settings built into the binary).
 - `ADMIN_TOKEN_HASH`, `ADMIN_BASIC_AUTH_HASH` and optionally `ADMIN_BASIC_AUTH_USER` (see Admin review page).
 - `BACKUP_*` (see Backups).

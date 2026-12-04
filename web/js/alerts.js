@@ -4,6 +4,7 @@
 import { ALERTS } from './config.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
 import { t, getLang } from './i18n.js';
+import { postHref } from './router.js';
 import { homeCell, onHomeChange, openPicker, currentCity, cityLabel } from './location.js';
 
 const KEY = 'gjm.alerts';
@@ -243,6 +244,24 @@ function langChanged() {
   langTimer = setTimeout(() => refresh({ ...s, lang: getLang() }), 2000);
 }
 
+/**
+ * Mock only (story 056): pretends the server pushed an alert for `postId`. Headless browsers show no OS
+ * notification, so the notification sw.js would show is drawn in the page; clicking it opens the post like the real one.
+ * Returns the element, or null when alerts are not on for this device. Also reachable as `window.mockAlertPush(id)`,
+ * or load with `?mock=1&push=1&alert_push=<post id>` to fire once after the page starts.
+ */
+export function mockAlertPush(postId) {
+  if (!mockPush || !loadState()) return null;
+  document.getElementById('mock-notification')?.remove();
+  const n = el('button', { type: 'button', id: 'mock-notification' }, el('strong', {}, t('alerts.mock_title')), el('br'), t('alerts.notif_body'));
+  n.setAttribute('role', 'status');
+  Object.assign(n.style, { position: 'fixed', top: '8px', right: '8px', zIndex: '9999', maxWidth: '320px', padding: '10px 14px',
+    textAlign: 'left', background: '#fff', color: '#111', border: '1px solid #888', borderRadius: '8px', boxShadow: '0 2px 8px #0004' });
+  n.addEventListener('click', () => { n.remove(); location.hash = postHref(postId); });
+  document.body.append(n);
+  return n;
+}
+
 /** Adds the bell before `before` (a header button) when the server offers alerts. Safe to call on every page load. */
 export async function initAlerts({ before }) {
   const c = await loadPushConfig();
@@ -260,6 +279,11 @@ export async function initAlerts({ before }) {
   if (mockPush && loadState()) mockGranted = params.get('perm') !== 'denied';
   document.addEventListener('langchange', langChanged);
   onHomeChange(homeChanged);
+  if (mockPush) {
+    window.mockAlertPush = mockAlertPush;
+    const id = params.get('alert_push');
+    if (id && loadState()) setTimeout(() => mockAlertPush(id), 500);
+  }
   // Keep-alive: refresh last_seen at most once per day; also picks up a home change made before this ran.
   const s = loadState();
   if (s) {

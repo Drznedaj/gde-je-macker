@@ -25,8 +25,8 @@ func TestPushWiring(t *testing.T) {
 	api := posts.New(nil, nil, log)
 
 	good := config.Config{VAPIDPublicKey: k.Public, VAPIDPrivateKey: k.Private, VAPIDSubject: "https://example.org"}
-	if err := setupPush(good, api, log); err != nil {
-		t.Fatalf("good keys: %v", err)
+	if s, err := setupPush(good, api, log); err != nil || s == nil {
+		t.Fatalf("good keys: %v (sender %v)", err, s)
 	}
 	srv := httptest.NewServer(httpapi.NewRouter(nil, log, mountV1(good, api, nil, nil)))
 	defer srv.Close()
@@ -49,7 +49,7 @@ func TestPushWiring(t *testing.T) {
 		"malformed":   {VAPIDPublicKey: "x", VAPIDPrivateKey: "y", VAPIDSubject: "https://example.org"},
 		"bad subject": {VAPIDPublicKey: k.Public, VAPIDPrivateKey: k.Private, VAPIDSubject: "example.org"},
 	} {
-		err := setupPush(c, posts.New(nil, nil, log), log)
+		_, err := setupPush(c, posts.New(nil, nil, log), log)
 		if err == nil {
 			t.Errorf("%s: want error", name)
 		} else if strings.Contains(err.Error(), k.Private) {
@@ -59,8 +59,8 @@ func TestPushWiring(t *testing.T) {
 
 	// Dev/test without VAPID: no sender, no route.
 	off := config.Config{}
-	if err := setupPush(off, api, log); err != nil {
-		t.Fatalf("off: %v", err)
+	if s, err := setupPush(off, api, log); err != nil || s != nil {
+		t.Fatalf("off: %v (sender %v)", err, s)
 	}
 	srv2 := httptest.NewServer(httpapi.NewRouter(nil, log, mountV1(off, api, nil, nil)))
 	defer srv2.Close()

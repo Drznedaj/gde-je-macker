@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Drznedaj/gde-je-macker/server/internal/admin"
+	"github.com/Drznedaj/gde-je-macker/server/internal/alerts"
 	"github.com/Drznedaj/gde-je-macker/server/internal/config"
 	"github.com/Drznedaj/gde-je-macker/server/internal/db"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -65,7 +66,11 @@ func run(log *slog.Logger) error {
 	api.SetTrustedProxies(cfg.TrustedProxies)
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
 	api.SetMediaConcurrency(cfg.MediaMaxConcurrent)
-	if err := setupPush(cfg, api, log); err != nil {
+	sender, err := setupPush(cfg, api, log)
+	if err != nil {
+		return err
+	}
+	if err := setupAlertWorker(ctx, cfg, os.LookupEnv, pool, sender, log); err != nil {
 		return err
 	}
 	go api.RunExpiry(ctx, time.Minute)
@@ -98,16 +103,32 @@ func run(log *slog.Logger) error {
 // setupPush builds the Web Push sender and gives it to owner push. A malformed
 // or mismatched key pair is an error (startup stops). With no VAPID settings
 // (allowed only in development and test, see config) push stays off.
-func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) error {
+func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) (*push.Sender, error) {
 	if cfg.VAPIDPrivateKey == "" {
 		log.Warn("VAPID keys not set: web push is off")
-		return nil
+		return nil, nil
 	}
 	sender, err := push.New(push.Keys{Public: cfg.VAPIDPublicKey, Private: cfg.VAPIDPrivateKey}, cfg.VAPIDSubject, log)
 	if err != nil {
-		return err // the message never contains key material
+		return nil, err // the message never contains key material
 	}
 	api.SetPusher(sender)
+	return sender, nil
+}
+
+// setupAlertWorker starts the alert fan-out when web push is configured and the
+// alerts opt-in is on. With the flag off no alert is sent, and jobs that wait
+// longer than 12 hours are dropped when it is switched on later (ADR 0009).
+// The radius table is the embedded copy of config/radius.yaml, or RADIUS_CONFIG.
+func setupAlertWorker(ctx context.Context, cfg config.Config, lookup func(string) (string, bool), pool *pgxpool.Pool, sender *push.Sender, log *slog.Logger) error {
+	if sender == nil || !cfg.AlertsOptIn {
+		return nil
+	}
+	rc, err := alerts.LoadRadiusFromEnv(lookup)
+	if err != nil {
+		return err
+	}
+	go alerts.NewWorker(pool, sender, rc, log).Run(ctx, 10*time.Second)
 	return nil
 }
 
