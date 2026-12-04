@@ -89,8 +89,10 @@ services:
     logging: *logging
 
   db:
-    # tag: postgis/postgis:16-3.4 (amd64 only upstream; runs emulated on ARM hosts)
-    image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+    # Own multi-arch image (amd64 + arm64): postgres:16-bookworm + PostGIS 3.7, see deploy/db/Dockerfile.
+    build:
+      context: db
+    image: gdm-db:${DB_TAG:-local}
     restart: unless-stopped
     environment:
       POSTGRES_USER: macker

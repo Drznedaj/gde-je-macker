@@ -12,12 +12,27 @@ Base images in `deploy/compose.yml` and `server/Dockerfile` are pinned to the mu
 
 ```
 docker buildx imagetools inspect caddy:2.8-alpine
-docker buildx imagetools inspect postgis/postgis:16-3.4
+docker buildx imagetools inspect postgres:16-bookworm
 docker buildx imagetools inspect golang:1.26-alpine
 docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot
 ```
 
-Copy the top-level `Digest:` line (the one under `MediaType: ...index...`, not a per-platform manifest) over the old digest, run the dry run below, and commit. Note `postgis/postgis:16-3.4` is a single-arch (amd64) image upstream; on ARM hosts it runs emulated.
+Copy the top-level `Digest:` line (the one under `MediaType: ...index...`, not a per-platform manifest) over the old digest (for `postgres:16-bookworm` it lives in `deploy/db/Dockerfile`), run the dry run below, and commit.
+
+### Architectures: CX (x86) and CAX (ARM)
+
+Both Hetzner CX (x86) and CAX (ARM) work, and so does the dev DB on Apple Silicon. Every image is multi-arch, and the db and server images are built on the host by compose, so each machine builds natively. The database is our own image, `deploy/db/Dockerfile`: the official `postgres:16-bookworm` plus PostGIS from the PGDG apt repository (`postgresql-16-postgis-3` and `-scripts`, version `3.7.0+dfsg-2.pgdg12+1`, identical for amd64 and arm64). PGDG no longer lists 3.4 for PG16 and Debian bookworm only ships PostGIS for PG15, hence 3.7. The upstream `postgis/postgis` image is amd64-only and is no longer used.
+
+Bump the PostGIS pin: find the available versions and set `ARG POSTGIS_VERSION` in `deploy/db/Dockerfile` (a build with an unknown version fails, which is the point of the pin):
+
+```
+docker compose -f deploy/compose.yml build db   # fails with the apt error if the pinned version vanished
+docker run --rm postgres:16-bookworm sh -c 'apt-get update -qq && apt-cache madison postgresql-16-postgis-3'
+```
+
+After a PostGIS minor bump, run `ALTER EXTENSION postgis UPDATE;` once in each existing database (a fresh database needs nothing). Check that both architectures still build with `make deploy-build-arch` (buildx, creates a `gdm-multiarch` builder on first use, pushes and loads nothing).
+
+Dev DB (Apple Silicon): the shared dev volume is plain Postgres 16 data, so `make db-up` (it rebuilds the image) restarts it natively on arm64. Then run `ALTER EXTENSION postgis UPDATE;` in `macker` and each `macker_wt_*` database (`make db-psql`). If anything is off, `make db-reset` recreates only the current checkout's database.
 
 ## Local dry run
 
