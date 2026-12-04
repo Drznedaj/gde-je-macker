@@ -267,5 +267,7 @@
  "alerts.ios3": "Otvorite aplikaciju sa početnog ekrana i ovde uključite obaveštenja.",
  "alerts.err": "Nije uspela promena obaveštenja. Dodirnite da pokušate ponovo.",
  "alerts.err_429": "Previše pokušaja. Pokušajte kasnije.",
- "alerts.pick_first": "Prvo izaberite grad."
+ "alerts.pick_first": "Prvo izaberite grad.",
+ "alerts.notif_body": "Dodirnite da vidite oglas.",
+ "alerts.mock_title": "Nestao pas u blizini"
 }

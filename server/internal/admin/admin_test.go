@@ -463,9 +463,19 @@ func TestApproveAndRejectPost(t *testing.T) {
 	if e.queue().hasPost(a) != nil {
 		t.Error("approved post still in the queue")
 	}
+	var queued bool // approve hook (story 056)
+	e.pool.QueryRow(context.Background(), `SELECT alert_due_at IS NOT NULL FROM posts WHERE id = $1`, a).Scan(&queued)
+	if !queued {
+		t.Error("approval did not queue the alert job")
+	}
 
 	if w := do(e.rt, "POST", "/admin/posts/"+r+"/decision", token, `{"verdict":"reject"}`); w.Code != 200 {
 		t.Fatalf("reject: %d %s", w.Code, w.Body)
+	}
+	var rejectedQueued bool
+	e.pool.QueryRow(context.Background(), `SELECT alert_due_at IS NOT NULL FROM posts WHERE id = $1`, r).Scan(&rejectedQueued)
+	if rejectedQueued {
+		t.Error("rejection queued an alert job")
 	}
 	if s := e.state(r); s != "rejected" {
 		t.Errorf("state = %s", s)

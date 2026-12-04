@@ -267,5 +267,7 @@
  "alerts.ios3": "Open the app from the Home Screen and switch alerts on here.",
  "alerts.err": "Could not change alerts. Tap to try again.",
  "alerts.err_429": "Too many attempts. Try again later.",
- "alerts.pick_first": "Choose a city first."
+ "alerts.pick_first": "Choose a city first.",
+ "alerts.notif_body": "Tap to see the post.",
+ "alerts.mock_title": "Lost dog nearby"
 }

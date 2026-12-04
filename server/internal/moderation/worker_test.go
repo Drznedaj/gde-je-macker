@@ -179,6 +179,11 @@ func TestCleanPostApprovedAndRequestHasNoSecrets(t *testing.T) {
 		t.Fatalf("moderation = %s", s)
 	}
 	e.expectLog(id, "deterministic/pending", "llm/approved")
+	var queued bool // approve hook (story 056): the alert job is queued
+	e.pool.QueryRow(context.Background(), `SELECT alert_due_at IS NOT NULL AND alert_stage = 'none' FROM posts WHERE id = $1`, id).Scan(&queued)
+	if !queued {
+		t.Error("approval did not queue the alert job")
+	}
 	var model string
 	e.pool.QueryRow(context.Background(), `SELECT model FROM moderation_log WHERE post_id = $1 AND stage = 'llm'`, id).Scan(&model)
 	if model != "claude-haiku-5-5" {
