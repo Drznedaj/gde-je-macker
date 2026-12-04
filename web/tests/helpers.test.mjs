@@ -66,7 +66,10 @@ test('i18n files have the same keys', () => {
 
 test('areaName: only the nearest city, never a basemap neighbourhood label', () => {
   const kmil = { lat: 44.8125, lon: 20.4612 }; // Kralja Milana / Kneza Milosa
-  // Regression: the basemap has a neighbourhood "London" 100 m away; areaName takes no places index, so it can never leak in.
+  // Regression: a basemap index with a neighbourhood "London" 100 m away (old placeIndex shape) is passed as a
+  // stray extra argument; areaName must ignore it, so reintroducing label use fails this test.
+  const london = { name: 'London', lat: 44.8126, lon: 20.4613, kind: 'neighbourhood', kind_detail: 'neighbourhood' };
+  assert.equal(areaName(kmil, cities, 'sr-Latn', [london]), 'Beograd');
   assert.equal(areaName(kmil, cities, 'sr-Latn'), 'Beograd');
   assert.equal(areaName(kmil, cities, 'sr-Cyrl'), 'Београд');
   assert.equal(areaName({ lat: 45.2551, lon: 19.8452 }, cities, 'en'), 'Novi Sad');
