@@ -241,6 +241,10 @@ func pushPayload(postID string) []byte {
 	return b
 }
 
+// NotifyOwner sends the owner the "new message" push for a post (used by the admin
+// page when a held message is approved). It never carries message text.
+func (h *Handler) NotifyOwner(postID string) { h.notifyOwner(postID) }
+
 func (h *Handler) notifyOwner(postID string) {
 	if h.push == nil {
 		return

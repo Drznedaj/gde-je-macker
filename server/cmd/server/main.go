@@ -79,6 +79,9 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if adm != nil {
+		adm.SetOwnerNotifier(api.NotifyOwner) // approving a held message pushes the owner
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
