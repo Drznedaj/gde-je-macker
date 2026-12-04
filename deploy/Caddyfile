@@ -2,8 +2,8 @@
 # nothing here is tied to a provider or a hard-coded domain. With SITE_DOMAIN=localhost
 # Caddy issues a certificate from its own internal CA (used by the local dry run).
 #
-# Routes: /api/* and /healthz go to the Go server; everything else is the static web/ folder
-# (mounted read-only at /srv/web). The server has no /media route of its own: photos live at
+# Routes: /api/* and /healthz go to the Go server; /admin and /api/v1/admin/* sit behind a
+# password (see below); everything else is the static web/ folder (mounted read-only at /srv/web). The server has no /media route of its own: photos live at
 # /api/v1/media/{file}, so /api/* covers them.
 
 {
@@ -26,6 +26,16 @@
 				request>tls delete
 			}
 		}
+	}
+}
+
+(admin_lock) {
+	basic_auth {
+		{$ADMIN_BASIC_AUTH_USER:admin} {$ADMIN_BASIC_AUTH_HASH}
+	}
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		Cache-Control "no-store"
 	}
 }
 
@@ -66,6 +76,29 @@
 		#  - Outbound share/attribution links are plain <a> navigation, which CSP does not restrict.
 		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
 		-Server
+	}
+
+	# Admin review page (story 050): two locks. This is the first one, a password Caddy checks
+	# (ADMIN_BASIC_AUTH_USER / ADMIN_BASIC_AUTH_HASH, a bcrypt hash made with `caddy hash-password`;
+	# docs/deploy.md). The second is the X-Admin-Token the server checks. Both the page and its API
+	# are never indexed, never cached, and framed by nobody. The site-wide CSP above already applies
+	# (no inline scripts, frame-ancestors 'none'). Caddy fails to start with an empty hash on purpose.
+	# Both routes come before /api/* and the static fallback so nothing else can answer them.
+	# The lock itself is the (admin_lock) snippet at the top of this file.
+	handle /api/v1/admin/* {
+		import admin_lock
+		request_body {
+			max_size 8KiB
+		}
+		reverse_proxy server:8080
+	}
+
+	# Static page from web/admin/ (same web root as the app). /admin redirects to /admin/.
+	@adminpage path /admin /admin/*
+	handle @adminpage {
+		import admin_lock
+		root * /srv/web
+		file_server
 	}
 
 	# Health check for uptime monitors and verify.sh (the server serves it unversioned).

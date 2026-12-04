@@ -1,6 +1,6 @@
 # Moderation pipeline settings (story 049, ADR 0008).
 # Stage 1 (rules, no network) runs first; a post with no clear hit goes to stage 2 (Claude Haiku).
-# "action" says what a clear hit does: held (a human looks, post stays visible but no alert)
+# "action" says what a clear hit does: held (a human looks; the post is hidden until then and gets no alert)
 # or rejected (hidden). The server embeds a copy of this file
 # (server/internal/moderation/default_moderation.yaml); a test keeps the two identical.
 # MODERATION_CONFIG=<path> makes the server read a file instead.

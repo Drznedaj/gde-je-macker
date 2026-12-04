@@ -24,6 +24,9 @@ services:
       - "443:443/udp" # HTTP/3
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
+      # Admin page password (bcrypt hash from `caddy hash-password`, single-quoted in deploy/.env: docs/deploy.md).
+      ADMIN_BASIC_AUTH_USER: ${ADMIN_BASIC_AUTH_USER:-admin}
+      ADMIN_BASIC_AUTH_HASH: ${ADMIN_BASIC_AUTH_HASH:?set ADMIN_BASIC_AUTH_HASH in deploy/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../web:/srv/web:ro
@@ -66,6 +69,12 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       ALERTS_OPT_IN: ${ALERTS_OPT_IN:-false}
+      # Moderation (ADR 0008): the server refuses to start in production without the key.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in deploy/.env}
+      # Optional settings file instead of the copy built into the binary (the file must exist in the container).
+      MODERATION_CONFIG: ${MODERATION_CONFIG:-}
+      # SHA-256 (hex) of the admin token; the server refuses to start in production without it.
+      ADMIN_TOKEN_HASH: ${ADMIN_TOKEN_HASH:?set ADMIN_TOKEN_HASH in deploy/.env}
       # Believe X-Forwarded-For only from caddy (the edge subnet below).
       TRUSTED_PROXIES: 172.30.10.0/24
     user: "65532:65532"
