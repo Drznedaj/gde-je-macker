@@ -7,12 +7,13 @@ services:
     # Own multi-arch image (amd64 + arm64), same as production: deploy/db/Dockerfile.
     build: deploy/db
     image: gde-je-macker-db:local
+    pull_policy: build   # always built here, never pulled from a registry
     environment:
       POSTGRES_USER: macker
       POSTGRES_PASSWORD: macker
       POSTGRES_DB: macker
     ports:
-      - "127.0.0.1:5432:5432"   # local only
+      - "127.0.0.1:${DB_PORT:-5432}:5432"   # local only; DB_PORT lets a throwaway project use another port
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

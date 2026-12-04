@@ -69,7 +69,19 @@ apt-get install -y age awscli git netcat-openbsd
 
 (If `awscli` is not available as v2 on your release, install AWS CLI v2 from the official zip; `backup.sh` works with either.)
 
-## 6. Get the code and the secrets in place
+## 6. Production marker and database volume
+
+As root, once. The marker tells the dev `make db-*` targets (`db-nuke`, `db-rebuild`, `db-reset`, `db-drop-stale`, `db-seed`) that this machine is production, so they refuse to run here. The volume is created by hand because `deploy/compose.yml` declares it `external`: compose never creates it and `docker compose down -v` can never delete it.
+
+```
+install -d -m 755 -o root -g root /etc/gde-je-macker
+install -m 644 -o root -g root /dev/null /etc/gde-je-macker/production
+docker volume create gdm_pgdata
+```
+
+Check: `ls -l /etc/gde-je-macker/production` (owner root) and `docker volume ls | grep gdm_pgdata`.
+
+## 7. Get the code and the secrets in place
 
 As `deploy`:
 

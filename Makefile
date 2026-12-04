@@ -7,23 +7,67 @@ COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compos
 # Override with: make DB_NAME=my_db db-reset
 WT_NUM := $(patsubst wt-%,%,$(filter wt-%,$(notdir $(CURDIR))))
 DB_NAME ?= $(if $(WT_NUM),macker_wt_$(WT_NUM),macker)
-DB_URL = postgres://macker:macker@127.0.0.1:5432/$(DB_NAME)?sslmode=disable
-PSQL = $(COMPOSE) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
+# Dev compose project and host port. Override both to try db-rebuild in a throwaway project
+# without touching the shared one, e.g.:  make DB_PROJECT=gdm-throwaway DB_PORT=55432 db-rebuild
+DB_PROJECT ?= gde-je-macker
+DB_PORT ?= 5432
+DB_URL = postgres://macker:macker@127.0.0.1:$(DB_PORT)/$(DB_NAME)?sslmode=disable
+# Explicit -f and -p: COMPOSE_FILE or COMPOSE_PROJECT_NAME in the environment cannot redirect these targets.
+DC = $(COMPOSE) -f docker-compose.yml -p $(DB_PROJECT)
+PSQL = $(DC) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
-PSQL_ADMIN = $(COMPOSE) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
+PSQL_ADMIN = $(DC) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
+export DB_PORT
 
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web deploy-config deploy-migrate deploy-verify deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+# Guard for every destructive dev target (story 054). GUARD_MARKER and GUARD_ENV_FILE are variables
+# only so that db-guard-selftest can test each refusal without touching real files.
+GUARD_MARKER ?= /etc/gde-je-macker/production
+GUARD_ENV_FILE ?= deploy/.env
 
-db-up:        ## start Postgres+PostGIS and wait until it accepts connections
-	$(COMPOSE) up -d --build
+# The guard must finish before a destructive recipe starts, also under make -j.
+.NOTPARALLEL:
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+
+db-guard:     ## refuse on a production host or a remote Docker (prerequisite of every destructive db target)
+	@fail() { echo "REFUSED: $$1" >&2; echo "  This target deletes data and only runs on a local dev machine." >&2; exit 1; }; \
+	[ ! -e "$(GUARD_MARKER)" ] || fail "host marker $(GUARD_MARKER) exists (this is a production host)"; \
+	[ "$${ENV:-}" != "production" ] || fail "ENV=production"; \
+	[ ! -e "$(GUARD_ENV_FILE)" ] || fail "$(GUARD_ENV_FILE) exists in this checkout (production settings)"; \
+	[ "$(DB_PROJECT)" != "gdm" ] || fail "DB_PROJECT=gdm is the production compose project"; \
+	host="$${DOCKER_HOST:-}"; \
+	if [ -z "$$host" ]; then host=$$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || host=""; fi; \
+	case "$$host" in \
+	  unix://*|npipe://*) ;; \
+	  *) fail "Docker does not point at a local socket (DOCKER_HOST or context: '$$host')";; \
+	esac
+
+db-guard-selftest: ## prove every guard refusal fires (calls no destructive command, touches no real file)
+	@set -e; t=$$(mktemp -d); trap 'rm -rf "$$t"' EXIT; touch "$$t/marker" "$$t/envfile"; \
+	refuses() { n=$$1; shift; if out=$$(env "$$@" 2>&1); then echo "FAIL: $$n was not refused" >&2; exit 1; fi; \
+	  echo "$$out" | grep -q '^REFUSED' || { echo "FAIL: $$n failed without a REFUSED message: $$out" >&2; exit 1; }; echo "ok: $$n refused"; }; \
+	env -u ENV -u DOCKER_HOST $(MAKE) -s db-guard GUARD_MARKER=$$t/none GUARD_ENV_FILE=$$t/none || { echo "FAIL: a clean local setup was refused" >&2; exit 1; }; \
+	echo "ok: clean local setup passes"; \
+	refuses "host marker" $(MAKE) -s db-guard GUARD_MARKER=$$t/marker GUARD_ENV_FILE=$$t/none; \
+	refuses "ENV=production" ENV=production $(MAKE) -s db-guard GUARD_MARKER=$$t/none GUARD_ENV_FILE=$$t/none; \
+	refuses "deploy/.env present" $(MAKE) -s db-guard GUARD_MARKER=$$t/none GUARD_ENV_FILE=$$t/envfile; \
+	refuses "DOCKER_HOST ssh://" DOCKER_HOST=ssh://prod.example.test $(MAKE) -s db-guard GUARD_MARKER=$$t/none GUARD_ENV_FILE=$$t/none; \
+	refuses "DOCKER_HOST tcp://" DOCKER_HOST=tcp://10.0.0.1:2375 $(MAKE) -s db-guard GUARD_MARKER=$$t/none GUARD_ENV_FILE=$$t/none; \
+	refuses "project gdm" $(MAKE) -s db-guard DB_PROJECT=gdm GUARD_MARKER=$$t/none GUARD_ENV_FILE=$$t/none; \
+	for tg in db-nuke db-rebuild db-reset db-drop-stale db-seed; do \
+	  refuses "$$tg on a marked host" $(MAKE) -s $$tg GUARD_MARKER=$$t/marker GUARD_ENV_FILE=$$t/none; \
+	done; \
+	echo "OK: db guard selftest passed"
+
+db-up:        ## start Postgres+PostGIS (builds deploy/db) and wait until it accepts connections
+	$(DC) up -d --build
 	@echo "waiting for Postgres..."
 	@for i in $$(seq 1 40); do \
-	  $(COMPOSE) exec -T db pg_isready -U macker -d macker >/dev/null 2>&1 && echo "ready" && exit 0; \
+	  $(DC) exec -T db pg_isready -U macker -d macker >/dev/null 2>&1 && echo "ready" && exit 0; \
 	  sleep 2; \
 	done; echo "Postgres did not become ready" >&2; exit 1
 
 db-down:      ## stop the database (data is kept)
-	$(COMPOSE) down
+	$(DC) down
 
 db-create:    ## create $(DB_NAME) if it does not exist
 	@test -n "$(DB_NAME)" || { echo "DB_NAME is empty" >&2; exit 1; }
@@ -36,7 +80,12 @@ db-migrate: db-create  ## apply the "Up" section of every migration to $(DB_NAME
 	  sed -n '/-- +goose Up/,/-- +goose Down/p' $$f | sed '/-- +goose/d' | $(PSQL) || exit 1; \
 	done
 
-db-reset:     ## drop and re-create ONLY $(DB_NAME), then migrate
+db-seed: db-guard  ## load fake dev data (migrations/dev/seed.sql) into $(DB_NAME); safe to repeat
+	@test -n "$(DB_NAME)" || { echo "DB_NAME is empty" >&2; exit 1; }
+	@echo "seeding $(DB_NAME) from migrations/dev/seed.sql"
+	@$(PSQL) < migrations/dev/seed.sql
+
+db-reset: db-guard  ## drop and re-create ONLY $(DB_NAME), then migrate
 	@test -n "$(DB_NAME)" || { echo "refusing to drop: DB_NAME is empty" >&2; exit 1; }
 	$(MAKE) db-up
 	@echo "dropping database $(DB_NAME)"
@@ -44,21 +93,31 @@ db-reset:     ## drop and re-create ONLY $(DB_NAME), then migrate
 	$(MAKE) db-migrate
 
 db-psql:      ## open a psql shell on $(DB_NAME)
-	$(COMPOSE) exec db psql -U macker -d $(DB_NAME)
+	$(DC) exec db psql -U macker -d $(DB_NAME)
 
 db-list:      ## list the per-worktree databases (macker_wt_*)
 	@$(PSQL_ADMIN) -c "SELECT datname FROM pg_database WHERE datname LIKE 'macker\_wt\_%' ORDER BY 1"
 
-db-drop-stale: ## drop macker_wt_NNN databases whose ../wt-NNN folder no longer exists
+db-drop-stale: db-guard ## drop macker_wt_NNN databases whose ../wt-NNN folder no longer exists
 	@for d in $$($(PSQL_ADMIN) -c "SELECT datname FROM pg_database WHERE datname LIKE 'macker\_wt\_%'" | tr -d '\r'); do \
 	  n=$${d#macker_wt_}; \
 	  if [ -d "../wt-$$n" ]; then echo "keeping $$d (../wt-$$n exists)"; \
 	  else echo "dropping $$d"; $(PSQL_ADMIN) -c "DROP DATABASE IF EXISTS \"$$d\" WITH (FORCE)" || exit 1; fi; \
 	done
 
-db-nuke:      ## DANGER: delete the shared container AND volume, wiping EVERY checkout's data
-	@echo "WIPING the shared Postgres volume: all checkouts lose their data" >&2
-	$(COMPOSE) down -v
+# Kept as the low-level step (db-rebuild calls it); run it alone to wipe without rebuilding.
+db-nuke: db-guard  ## DANGER: delete the dev container AND volume of project $(DB_PROJECT), every checkout's data
+	@echo "DELETING compose project '$(DB_PROJECT)': its containers and its volume '$(DB_PROJECT)_pgdata'." >&2
+	@echo "Every checkout's database in that Postgres is lost." >&2
+	$(DC) down -v --remove-orphans
+
+db-rebuild: db-guard  ## wipe the dev DB (container + volume), rebuild the image, start, migrate $(DB_NAME), seed
+	@echo "db-rebuild: removing project '$(DB_PROJECT)' and volume '$(DB_PROJECT)_pgdata' (host port $(DB_PORT))"
+	$(MAKE) db-nuke
+	$(MAKE) db-up
+	$(MAKE) db-migrate
+	$(MAKE) db-seed
+	@echo "db-rebuild done: '$(DB_NAME)' is migrated and seeded. In other checkouts run: make db-migrate db-seed"
 
 # nodynamic drops purego and the host-libwebp loader of gen2brain/webp (ADR 0004).
 run:          ## run the API server locally against $(DB_NAME) (needs make db-up)
@@ -137,12 +196,32 @@ deploy-build-arch: ## check that deploy/db and server build for amd64 and arm64 
 	docker buildx build --builder $(ARCH_BUILDER) --platform linux/amd64,linux/arm64 deploy/db
 	docker buildx build --builder $(ARCH_BUILDER) --platform linux/amd64,linux/arm64 -f server/Dockerfile .
 
-CADDY_IMAGE =$(shell sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' deploy/compose.yml | head -n 1)
+CADDY_IMAGE = $(shell sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' deploy/compose.yml | head -n 1)
 
-deploy-selftest: ## self-test the log IP detector and run `caddy validate` on deploy/Caddyfile (pinned image, dummy env)
+# Dummy values only, so `compose config` can render the file without a real deploy/.env.
+DEPLOY_DUMMY_ENV = SITE_DOMAIN=example.test ADMIN_BASIC_AUTH_HASH=x POSTGRES_PASSWORD=x CHIP_HMAC_KEY=x ANTHROPIC_API_KEY=x ADMIN_TOKEN_HASH=x
+
+deploy-volumes: ## show the rendered volumes of the production stack and of the gdm-dry dry run (dummy env)
+	@echo "--- production (deploy/compose.yml)"; env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | sed -n '/^volumes:/,$$p'
+	@echo "--- dry run (+ deploy/compose.dev.yml)"; env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml -f deploy/compose.dev.yml config 2>&1 | sed -n '/^volumes:/,$$p'
+
+deploy-selftest: ## self-test the log IP detector, caddy config, DB-wipe protections (volume, scripts) and the db guard
 	bash deploy/count-log-ips.sh --selftest
 	@test -n "$(CADDY_IMAGE)" || { echo "caddy image not found in deploy/compose.yml" >&2; exit 1; }
 	docker run --rm -v "$(CURDIR)/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
 	  -e SITE_DOMAIN=example.test -e ADMIN_BASIC_AUTH_USER=admin \
 	  -e 'ADMIN_BASIC_AUTH_HASH=$$2a$$14$$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' \
 	  $(CADDY_IMAGE) caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+	@# The production DB volume is external (down -v cannot delete it); the dry run overrides it with a throwaway one.
+	@env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | grep -q 'external: true' \
+	  || { echo "FAIL: deploy/compose.yml must declare the db volume external: true" >&2; exit 1; }
+	@env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | grep -q 'name: gdm_pgdata' \
+	  || { echo "FAIL: the production db volume must be named gdm_pgdata" >&2; exit 1; }
+	@if env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml -f deploy/compose.dev.yml config 2>&1 | grep -q 'external: true'; then \
+	  echo "FAIL: the dry-run override must make the db volume a normal throwaway volume" >&2; exit 1; fi
+	@# No deploy script may delete a database or volume, except restore-test.sh dropping restore_test_* names.
+	@if grep -nE 'down -v|down --volumes|volume (rm|prune)|system prune|DROP (DATABASE|SCHEMA|TABLE)|TRUNCATE' deploy/*.sh deploy/systemd/* | grep -v 'deploy/restore-test.sh:.*DROP DATABASE IF EXISTS'; then \
+	  echo "FAIL: a deploy script contains a destructive command (see above)" >&2; exit 1; fi
+	@grep -q 'restore_test_\[0-9\]' deploy/restore-test.sh || { echo "FAIL: restore-test.sh must assert the restore_test_ name before DROP" >&2; exit 1; }
+	@echo "OK: no destructive command in deploy scripts"
+	$(MAKE) db-guard-selftest

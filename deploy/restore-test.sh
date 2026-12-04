@@ -44,6 +44,11 @@ tmp=$(mktemp -d)
 chmod 700 "$tmp"
 cleanup() {
   rm -rf "$tmp"
+  # The only database drop in the deploy scripts: refuses any name that is not a throwaway restore_test_<digits>.
+  case "$dbname" in
+    restore_test_[0-9]*) ;;
+    *) echo "FAIL: refusing to drop '$dbname': only restore_test_* databases may be dropped" >&2; return 1 ;;
+  esac
   "${DC[@]}" exec -T db psql -U macker -d postgres -q -c "DROP DATABASE IF EXISTS \"$dbname\" WITH (FORCE)" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
