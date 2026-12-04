@@ -12,10 +12,10 @@ PSQL = $(COMPOSE) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
 PSQL_ADMIN = $(COMPOSE) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
 
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web deploy-config deploy-migrate deploy-verify deploy-backup deploy-restore-test deploy-selftest
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke tiles vendor test-web deploy-config deploy-migrate deploy-verify deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
 
 db-up:        ## start Postgres+PostGIS and wait until it accepts connections
-	$(COMPOSE) up -d
+	$(COMPOSE) up -d --build
 	@echo "waiting for Postgres..."
 	@for i in $$(seq 1 40); do \
 	  $(COMPOSE) exec -T db pg_isready -U macker -d macker >/dev/null 2>&1 && echo "ready" && exit 0; \
@@ -129,7 +129,15 @@ deploy-restore-test: ## restore the latest backup into a throwaway DB: make depl
 	@test -n "$(AGE_IDENTITY)" || { echo "usage: make deploy-restore-test AGE_IDENTITY=/path/to/age-key.txt" >&2; exit 1; }
 	bash deploy/restore-test.sh
 
-CADDY_IMAGE = $(shell sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' deploy/compose.yml | head -n 1)
+# The default "docker" driver cannot build several platforms at once, so this uses (and creates once)
+# a docker-container builder. Nothing is pushed or loaded; the build only has to succeed.
+ARCH_BUILDER ?= gdm-multiarch
+deploy-build-arch: ## check that deploy/db and server build for amd64 and arm64 (buildx, no push, no load)
+	@docker buildx inspect $(ARCH_BUILDER) >/dev/null 2>&1 || docker buildx create --name $(ARCH_BUILDER) --driver docker-container
+	docker buildx build --builder $(ARCH_BUILDER) --platform linux/amd64,linux/arm64 deploy/db
+	docker buildx build --builder $(ARCH_BUILDER) --platform linux/amd64,linux/arm64 -f server/Dockerfile .
+
+CADDY_IMAGE =$(shell sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' deploy/compose.yml | head -n 1)
 
 deploy-selftest: ## self-test the log IP detector and run `caddy validate` on deploy/Caddyfile (pinned image, dummy env)
 	bash deploy/count-log-ips.sh --selftest

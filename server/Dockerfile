@@ -9,7 +9,8 @@ COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 # nodynamic: no purego / host-libwebp loader (ADR 0004), so the binary is fully static.
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -tags nodynamic -ldflags="-s -w" -o /out/server ./cmd/server
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -tags nodynamic -ldflags="-s -w" -o /out/server ./cmd/server
 
 # No shell, no package manager, no build tools. Runs as uid 65532 (nonroot).
 # tag: gcr.io/distroless/static-debian12:nonroot

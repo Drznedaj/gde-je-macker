@@ -4,7 +4,9 @@
 name: gde-je-macker
 services:
   db:
-    image: postgis/postgis:16-3.4
+    # Own multi-arch image (amd64 + arm64), same as production: deploy/db/Dockerfile.
+    build: deploy/db
+    image: gde-je-macker-db:local
     environment:
       POSTGRES_USER: macker
       POSTGRES_PASSWORD: macker
