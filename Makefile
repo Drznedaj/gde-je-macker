@@ -13,7 +13,9 @@ DB_PROJECT ?= gde-je-macker
 DB_PORT ?= 5432
 DB_URL = postgres://macker:macker@127.0.0.1:$(DB_PORT)/$(DB_NAME)?sslmode=disable
 # Explicit -f and -p: COMPOSE_FILE or COMPOSE_PROJECT_NAME in the environment cannot redirect these targets.
-DC = $(COMPOSE) -f docker-compose.yml -p $(DB_PROJECT)
+# DB_PROJECT is shell-quoted (a single quote inside it becomes '\''), so it can never add compose arguments.
+DB_PROJECT_Q = '$(subst ','\'',$(DB_PROJECT))'
+DC = $(COMPOSE) -f docker-compose.yml -p $(DB_PROJECT_Q)
 PSQL = $(DC) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
 PSQL_ADMIN = $(DC) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
@@ -33,59 +35,84 @@ override GUARD_ENV_FILE := deploy/.env
 # Project rule (allow-list, case-insensitive; compose lower-cases names too): only "gde-je-macker" or a throwaway
 # project matching gdm-t* / gdm-qa*. Everything else is refused, so "gdm" (production), "gdm-dry" and any other
 # name starting with gdm are blocked.
-db-guard:     ## refuse on a production host, a remote Docker or a non-dev compose project (prerequisite of every destructive db target)
-	@fail() { echo "REFUSED: $$1" >&2; echo "  This target deletes data and only runs on a local dev machine." >&2; exit 1; }; \
+# The guard is ONE shell group, and every destructive recipe starts its (single, joined) line with
+# "$(GUARD) && <destructive command>". So make -i (error ignored), -o db-guard (prerequisite skipped),
+# -W, -k or MAKEFLAGS=... cannot get past it: when the group fails, the destructive part of the same line never runs.
+# The user-supplied project name only reaches the shell single-quoted, as $$raw.
+# The project is checked first, then the host marker, ENV, Docker host and deploy/.env (the selftest relies on this order).
+override GUARD = { fail() { echo "REFUSED: $$1" >&2; echo "  This target deletes data and only runs on a local dev machine." >&2; exit 1; }; \
+	raw=$(DB_PROJECT_Q); \
+	proj=$$(printf '%s' "$$raw" | tr '[:upper:]' '[:lower:]'); \
+	case "$$proj" in \
+	  "") fail "DB_PROJECT is empty (project rule)";; \
+	  *[!a-z0-9_-]*) fail "DB_PROJECT='$$raw' has a character outside a-z 0-9 _ - (project rule)";; \
+	  gde-je-macker) ;; \
+	  gdm) fail "DB_PROJECT=$$raw is the production compose project (project rule)";; \
+	  gdm-t|gdm-t[a-z0-9_-]*|gdm-qa|gdm-qa[a-z0-9_-]*) ;; \
+	  *) fail "DB_PROJECT=$$raw is not allowed: only gde-je-macker, gdm-t*, gdm-qa* (project rule)";; \
+	esac; \
 	[ ! -e "$(GUARD_MARKER)" ] || fail "host marker $(GUARD_MARKER) exists (this is a production host)"; \
 	[ ! -e "$(GUARD_TEST_MARKER)" ] || fail "test marker $(GUARD_TEST_MARKER) exists"; \
 	[ "$${ENV:-}" != "production" ] || fail "ENV=production"; \
-	[ ! -e "$(GUARD_ENV_FILE)" ] || fail "$(GUARD_ENV_FILE) exists in this checkout (production settings)"; \
-	proj=$$(printf '%s' "$(DB_PROJECT)" | tr '[:upper:]' '[:lower:]'); \
-	case "$$proj" in \
-	  gde-je-macker) ;; \
-	  gdm) fail "DB_PROJECT=$(DB_PROJECT) is the production compose project";; \
-	  gdm-t[a-z0-9_-]*|gdm-qa[a-z0-9_-]*|gdm-t|gdm-qa) ;; \
-	  *) fail "DB_PROJECT=$(DB_PROJECT) is not allowed (only gde-je-macker, gdm-t*, gdm-qa*)";; \
-	esac; \
 	host="$${DOCKER_HOST:-}"; \
 	if [ -z "$$host" ]; then host=$$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || host=""; fi; \
 	case "$$host" in \
 	  unix://*|npipe://*) ;; \
 	  *) fail "Docker does not point at a local socket (DOCKER_HOST or context: '$$host')";; \
-	esac
+	esac; \
+	[ ! -e "$(GUARD_ENV_FILE)" ] || fail "$(GUARD_ENV_FILE) exists in this checkout (production settings)"; }
+
+db-guard:     ## refuse on a production host, a remote Docker or a non-dev compose project (also runs inline in every destructive target)
+	@$(GUARD)
 
 # Runs only against the throwaway project gdm-t-guardselftest with COMPOSE=false, so even a guard that
 # wrongly lets a target through cannot run a docker command. Never touches gde-je-macker or its volume.
 db-guard-selftest: ## prove every guard refusal fires (no docker command runs, no real dev project is named)
-	@set -e; t=gdm-t-guardselftest; tm="$(GUARD_TEST_MARKER)"; made_env=0; \
+	@set -e; t=gdm-t-guardselftest; tm="$(GUARD_TEST_MARKER)"; made_env=0; have_env=0; \
 	cleanup() { rm -f "$$tm"; if [ "$$made_env" = 1 ]; then rm -f "$(GUARD_ENV_FILE)"; fi; }; trap cleanup EXIT; \
-	refuses() { n=$$1; shift; if out=$$("$$@" 2>&1); then echo "FAIL: $$n was not refused" >&2; exit 1; fi; \
-	  echo "$$out" | grep -q '^REFUSED' || { echo "FAIL: $$n failed without a REFUSED message: $$out" >&2; exit 1; }; echo "ok: $$n refused"; }; \
-	passes() { n=$$1; shift; "$$@" >/dev/null 2>&1 || { echo "FAIL: $$n was refused" >&2; exit 1; }; echo "ok: $$n passes"; }; \
+	refuses() { n=$$1; pat=$$2; shift; shift; if out=$$("$$@" 2>&1); then echo "FAIL: $$n was not refused" >&2; exit 1; fi; \
+	  echo "$$out" | grep -q '^REFUSED' || { echo "FAIL: $$n failed without a REFUSED message: $$out" >&2; exit 1; }; \
+	  echo "$$out" | grep -qF -- "$$pat" || { echo "FAIL: $$n was refused for another reason (want '$$pat'): $$out" >&2; exit 1; }; echo "ok: $$n refused"; }; \
+	passes() { n=$$1; shift; if [ "$$have_env" = 1 ]; then echo "skip: $$n passes (deploy/.env exists, the guard rightly refuses)"; return 0; fi; \
+	  "$$@" >/dev/null 2>&1 || { echo "FAIL: $$n was refused" >&2; exit 1; }; echo "ok: $$n passes"; }; \
+	noleak() { n=$$1; shift; out=$$("$$@" 2>&1) || true; \
+	  case "$$out" in *SENTINEL*) echo "FAIL: $$n reached the destructive command: $$out" >&2; exit 1;; esac; \
+	  echo "$$out" | grep -q '^REFUSED' || { echo "FAIL: $$n was not refused: $$out" >&2; exit 1; }; echo "ok: $$n refused, destructive command not reached"; }; \
 	g="$(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$t"; \
 	[ ! -e "$$tm" ] || { echo "FAIL: stale $$tm exists" >&2; exit 1; }; \
 	[ ! -e "$(GUARD_MARKER)" ] || { echo "SKIP: this is a production host (marker exists); the guard is already refusing here" >&2; exit 0; }; \
-	if [ -e "$(GUARD_ENV_FILE)" ]; then echo "note: $(GUARD_ENV_FILE) exists, so the clean-setup check is skipped"; else made_env=0; \
-	  env -u ENV -u DOCKER_HOST $$g || { echo "FAIL: a clean local setup was refused" >&2; exit 1; }; echo "ok: clean local setup passes"; fi; \
-	passes "project gde-je-macker" env -u ENV -u DOCKER_HOST $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=gde-je-macker GUARD_ENV_FILE=none; \
+	if [ -e "$(GUARD_ENV_FILE)" ]; then have_env=1; echo "note: $(GUARD_ENV_FILE) exists, so the checks that expect a pass are skipped"; fi; \
+	passes "clean local setup" env -u ENV -u DOCKER_HOST $$g; \
+	passes "project gde-je-macker" env -u ENV -u DOCKER_HOST $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=gde-je-macker; \
+	passes "project gdm-qa1" env -u ENV -u DOCKER_HOST $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=gdm-qa1; \
 	for p in gdm GDM Gdm gdm-dry GDM-DRY gdm-prod gdmx other; do \
-	  refuses "project $$p" $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$p; \
+	  refuses "project $$p" "(project rule)" $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$p; \
 	done; \
-	passes "project gdm-qa1" env -u ENV -u DOCKER_HOST $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=gdm-qa1 GUARD_ENV_FILE=none; \
-	refuses "ENV=production" env ENV=production $$g; \
-	refuses "DOCKER_HOST ssh://" env DOCKER_HOST=ssh://prod.example.test $$g; \
-	refuses "DOCKER_HOST tcp://" env DOCKER_HOST=tcp://10.0.0.1:2375 $$g; \
+	refuses "project with a space (gdm-t1 -p gdm)" "(project rule)" $(MAKE) -s db-guard COMPOSE=false "DB_PROJECT=gdm-t1 -p gdm"; \
+	refuses "project with a double quote" "(project rule)" $(MAKE) -s db-guard COMPOSE=false 'DB_PROJECT=gdm-t1"x'; \
+	refuses "project with a single quote" "(project rule)" $(MAKE) -s db-guard COMPOSE=false "DB_PROJECT=gdm-t1'x"; \
+	refuses "project with a semicolon" "(project rule)" $(MAKE) -s db-guard COMPOSE=false 'DB_PROJECT=gdm-t1;touch x'; \
+	refuses "ENV=production" "ENV=production" env ENV=production $$g; \
+	refuses "DOCKER_HOST ssh://" "local socket" env DOCKER_HOST=ssh://prod.example.test $$g; \
+	refuses "DOCKER_HOST tcp://" "local socket" env DOCKER_HOST=tcp://10.0.0.1:2375 $$g; \
 	if [ ! -e "$(GUARD_ENV_FILE)" ]; then touch "$(GUARD_ENV_FILE)"; made_env=1; fi; \
-	refuses "deploy/.env present" $$g; \
-	refuses "GUARD_ENV_FILE=none cannot skip deploy/.env (argument)" $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$t GUARD_ENV_FILE=/nonexistent; \
-	refuses "GUARD_ENV_FILE=none cannot skip deploy/.env (env)" env GUARD_ENV_FILE=/nonexistent $$g; \
+	refuses "deploy/.env present" "deploy/.env" env -u ENV -u DOCKER_HOST $$g; \
+	refuses "GUARD_ENV_FILE=/nonexistent cannot skip deploy/.env (argument)" "deploy/.env" env -u ENV -u DOCKER_HOST $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$t GUARD_ENV_FILE=/nonexistent; \
+	refuses "GUARD_ENV_FILE=/nonexistent cannot skip deploy/.env (env)" "deploy/.env" env -u ENV -u DOCKER_HOST GUARD_ENV_FILE=/nonexistent $$g; \
 	if [ "$$made_env" = 1 ]; then rm -f "$(GUARD_ENV_FILE)"; made_env=0; fi; \
 	touch "$$tm"; \
-	refuses "marker present" $$g; \
-	refuses "GUARD_MARKER=/nonexistent cannot skip the marker (env)" env GUARD_MARKER=/nonexistent GUARD_TEST_MARKER=/nonexistent $$g; \
-	refuses "GUARD_MARKER=/nonexistent cannot skip the marker (argument)" $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$t GUARD_MARKER=/nonexistent GUARD_TEST_MARKER=/nonexistent; \
+	refuses "marker present" "test marker" $$g; \
+	refuses "GUARD_MARKER=/nonexistent cannot skip the marker (env)" "test marker" env GUARD_MARKER=/nonexistent $$g; \
+	refuses "GUARD_MARKER=/nonexistent cannot skip the marker (argument)" "test marker" $(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$t GUARD_MARKER=/nonexistent; \
 	for tg in db-nuke db-rebuild db-reset db-drop-stale db-seed; do \
-	  refuses "$$tg on a marked host (env)" env GUARD_MARKER=/nonexistent $(MAKE) -s $$tg COMPOSE=false DB_PROJECT=$$t; \
-	  refuses "$$tg on a marked host (argument)" $(MAKE) -s $$tg COMPOSE=false DB_PROJECT=$$t GUARD_MARKER=/nonexistent; \
+	  refuses "$$tg on a marked host (env)" "test marker" env GUARD_MARKER=/nonexistent $(MAKE) -s $$tg COMPOSE=false DB_PROJECT=$$t; \
+	  refuses "$$tg on a marked host (argument)" "test marker" $(MAKE) -s $$tg COMPOSE=false DB_PROJECT=$$t GUARD_MARKER=/nonexistent; \
+	  noleak "make -i $$tg" $(MAKE) -s -i $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
+	  noleak "make -k $$tg" $(MAKE) -s -k $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
+	  noleak "make -o db-guard $$tg" $(MAKE) -s -o db-guard $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
+	  noleak "make -W db-guard $$tg" $(MAKE) -s -W db-guard $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
+	  noleak "MAKEFLAGS=-i $$tg" env MAKEFLAGS=-i $(MAKE) -s $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
+	  noleak "MAKEFLAGS=-io db-guard $$tg" env 'MAKEFLAGS=-i -o db-guard' $(MAKE) -s $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
 	done; \
 	echo "OK: db guard selftest passed"
 
@@ -112,16 +139,16 @@ db-migrate: db-create  ## apply the "Up" section of every migration to $(DB_NAME
 	done
 
 db-seed: db-guard  ## load fake dev data (migrations/dev/seed.sql) into $(DB_NAME); safe to repeat
-	@test -n "$(DB_NAME)" || { echo "DB_NAME is empty" >&2; exit 1; }
-	@echo "seeding $(DB_NAME) from migrations/dev/seed.sql"
-	@$(PSQL) < migrations/dev/seed.sql
+	@$(GUARD) && { test -n "$(DB_NAME)" || { echo "DB_NAME is empty" >&2; exit 1; }; } && \
+	  echo "seeding $(DB_NAME) from migrations/dev/seed.sql" && \
+	  $(PSQL) < migrations/dev/seed.sql
 
 db-reset: db-guard  ## drop and re-create ONLY $(DB_NAME), then migrate
-	@test -n "$(DB_NAME)" || { echo "refusing to drop: DB_NAME is empty" >&2; exit 1; }
-	$(MAKE) db-up
-	@echo "dropping database $(DB_NAME)"
-	@$(PSQL_ADMIN) -c 'DROP DATABASE IF EXISTS "$(DB_NAME)" WITH (FORCE)'
-	$(MAKE) db-migrate
+	@$(GUARD) && { test -n "$(DB_NAME)" || { echo "refusing to drop: DB_NAME is empty" >&2; exit 1; }; } && \
+	  $(MAKE) db-up && \
+	  echo "dropping database $(DB_NAME)" && \
+	  $(PSQL_ADMIN) -c 'DROP DATABASE IF EXISTS "$(DB_NAME)" WITH (FORCE)' && \
+	  $(MAKE) db-migrate
 
 db-psql:      ## open a psql shell on $(DB_NAME)
 	$(DC) exec db psql -U macker -d $(DB_NAME)
@@ -130,7 +157,7 @@ db-list:      ## list the per-worktree databases (macker_wt_*)
 	@$(PSQL_ADMIN) -c "SELECT datname FROM pg_database WHERE datname LIKE 'macker\_wt\_%' ORDER BY 1"
 
 db-drop-stale: db-guard ## drop macker_wt_NNN databases whose ../wt-NNN folder no longer exists
-	@for d in $$($(PSQL_ADMIN) -c "SELECT datname FROM pg_database WHERE datname LIKE 'macker\_wt\_%'" | tr -d '\r'); do \
+	@$(GUARD) && for d in $$($(PSQL_ADMIN) -c "SELECT datname FROM pg_database WHERE datname LIKE 'macker\_wt\_%'" | tr -d '\r'); do \
 	  n=$${d#macker_wt_}; \
 	  if [ -d "../wt-$$n" ]; then echo "keeping $$d (../wt-$$n exists)"; \
 	  else echo "dropping $$d"; $(PSQL_ADMIN) -c "DROP DATABASE IF EXISTS \"$$d\" WITH (FORCE)" || exit 1; fi; \
@@ -138,17 +165,19 @@ db-drop-stale: db-guard ## drop macker_wt_NNN databases whose ../wt-NNN folder n
 
 # Kept as the low-level step (db-rebuild calls it); run it alone to wipe without rebuilding.
 db-nuke: db-guard  ## DANGER: delete the dev container AND volume of project $(DB_PROJECT), every checkout's data
-	@echo "DELETING compose project '$(DB_PROJECT)': its containers and its volume '$(DB_PROJECT)_pgdata'." >&2
-	@echo "Every checkout's database in that Postgres is lost." >&2
-	$(DC) down -v --remove-orphans
+	@$(GUARD) && \
+	  echo "DELETING compose project $(DB_PROJECT_Q): its containers and its volume." >&2 && \
+	  echo "Every checkout's database in that Postgres is lost." >&2 && \
+	  $(DC) down -v --remove-orphans
 
 db-rebuild: db-guard  ## wipe the dev DB (container + volume), rebuild the image, start, migrate $(DB_NAME), seed
-	@echo "db-rebuild: removing project '$(DB_PROJECT)' and volume '$(DB_PROJECT)_pgdata' (host port $(DB_PORT))"
-	$(MAKE) db-nuke
-	$(MAKE) db-up
-	$(MAKE) db-migrate
-	$(MAKE) db-seed
-	@echo "db-rebuild done: '$(DB_NAME)' is migrated and seeded. In other checkouts run: make db-migrate db-seed"
+	@$(GUARD) && \
+	  echo "db-rebuild: removing project $(DB_PROJECT_Q) and its volume (host port $(DB_PORT))" && \
+	  $(MAKE) db-nuke && \
+	  $(MAKE) db-up && \
+	  $(MAKE) db-migrate && \
+	  $(MAKE) db-seed && \
+	  echo "db-rebuild done: '$(DB_NAME)' is migrated and seeded. In other checkouts run: make db-migrate db-seed"
 
 # nodynamic drops purego and the host-libwebp loader of gen2brain/webp (ADR 0004).
 run:          ## run the API server locally against $(DB_NAME) (needs make db-up)
