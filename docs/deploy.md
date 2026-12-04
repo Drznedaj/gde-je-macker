@@ -21,18 +21,31 @@ Copy the top-level `Digest:` line (the one under `MediaType: ...index...`, not a
 
 ### Architectures: CX (x86) and CAX (ARM)
 
-Both Hetzner CX (x86) and CAX (ARM) work, and so does the dev DB on Apple Silicon. Every image is multi-arch, and the db and server images are built on the host by compose, so each machine builds natively. The database is our own image, `deploy/db/Dockerfile`: the official `postgres:16-bookworm` plus PostGIS from the PGDG apt repository (`postgresql-16-postgis-3` and `-scripts`, version `3.7.0+dfsg-2.pgdg12+1`, identical for amd64 and arm64). PGDG no longer lists 3.4 for PG16 and Debian bookworm only ships PostGIS for PG15, hence 3.7. The upstream `postgis/postgis` image is amd64-only and is no longer used.
+Both Hetzner CX (x86) and CAX (ARM) work, and so does the dev DB on Apple Silicon. Every image is multi-arch, and the db and server images are built on the host by compose, so each machine builds natively. The database is our own image, `deploy/db/Dockerfile`: the official `postgres:16-bookworm` plus PostGIS from the PGDG apt repository (`postgresql-16-postgis-3` and `-scripts`, pinned to the minor line `3.7.*`, identical for amd64 and arm64). PGDG no longer lists 3.4 for PG16 and Debian bookworm only ships PostGIS for PG15, hence 3.7. The upstream `postgis/postgis` image is amd64-only and is no longer used.
 
-Bump the PostGIS pin: find the available versions and set `ARG POSTGIS_VERSION` in `deploy/db/Dockerfile` (a build with an unknown version fails, which is the point of the pin):
+Why `3.7.*` and not one exact build: PGDG removes old builds from its repository, and an exact pin (`3.7.0+dfsg-2.pgdg12+1`) then breaks every rebuild. The apt glob `3.7.*` keeps matching whatever 3.7 build PGDG still carries, and it cannot match 3.8 or 4.x, so a rebuild never jumps a PostGIS minor or major version. It does pick up 3.7 patch builds; after one of those, run `ALTER EXTENSION postgis UPDATE;` once in the production database.
+
+Bump to a new PostGIS minor on purpose: find the available versions and set `ARG POSTGIS_VERSION` in `deploy/db/Dockerfile` (a glob that matches nothing fails the build):
 
 ```
-docker compose -f deploy/compose.yml build db   # fails with the apt error if the pinned version vanished
+docker compose -f deploy/compose.yml build db   # fails with the apt error if nothing matches
 docker run --rm postgres:16-bookworm sh -c 'apt-get update -qq && apt-cache madison postgresql-16-postgis-3'
 ```
 
-After a PostGIS minor bump, run `ALTER EXTENSION postgis UPDATE;` once in each existing database (a fresh database needs nothing). Check that both architectures still build with `make deploy-build-arch` (buildx, creates a `gdm-multiarch` builder on first use, pushes and loads nothing).
+After a minor bump, run `ALTER EXTENSION postgis UPDATE;` once in each existing database (a fresh database needs nothing). Check that both architectures still build with `make deploy-build-arch` (buildx, creates a `gdm-multiarch` builder on first use, pushes and loads nothing). Both compose files set `pull_policy: build` on `db`, so an image named `gdm-db` is never pulled from a registry.
 
-Dev DB (Apple Silicon): the shared dev volume is plain Postgres 16 data, so `make db-up` (it rebuilds the image) restarts it natively on arm64. Then run `ALTER EXTENSION postgis UPDATE;` in `macker` and each `macker_wt_*` database (`make db-psql`). If anything is off, `make db-reset` recreates only the current checkout's database.
+Dev DB: rebuilding is the normal path now. `make db-rebuild` deletes the dev container and volume, rebuilds the image for your architecture, migrates your database and loads the fake seed (`migrations/dev/seed.sql`); see "Dev database" in the README.
+
+## The live DB cannot be wiped by accident
+
+Layers, from the outside in:
+
+1. **External volume.** `deploy/compose.yml` declares the db volume `external: true`, named `gdm_pgdata`, created once by hand (`docker volume create gdm_pgdata`, host-setup.md step 6). `docker compose -f deploy/compose.yml down -v` leaves it alone. The local dry run (`compose.dev.yml`, project `gdm-dry`) turns it into an ordinary volume `gdm-dry_db_data`, so `down -v` still cleans a dry run.
+2. **Host marker.** host-setup.md creates `/etc/gde-je-macker/production` (root-owned). The destructive dev targets `db-nuke`, `db-rebuild`, `db-reset`, `db-drop-stale` and `db-seed` refuse to run when that file exists, when `ENV=production`, when `deploy/.env` exists in the checkout, when `DOCKER_HOST` or the current Docker context is not a local socket, or when the compose project is `gdm`. `make db-guard-selftest` proves each refusal (part of `make deploy-selftest`).
+3. **Script guards.** `deploy/migrate.sh` only creates the schema in an empty database and never drops anything. `deploy/restore-test.sh` may drop only databases named `restore_test_<pid>` (it checks the name before the DROP). `make deploy-selftest` greps `deploy/*.sh` and fails if any script contains `down -v`, `volume rm`, `DROP DATABASE` (other than that one line), `TRUNCATE` and similar.
+4. **Backups.** Nightly encrypted `pg_dump` off the VM, with a monthly restore test (see Backups).
+
+The one deliberate way to delete the live database, if it is ever needed: take a fresh backup and run a restore test, stop the stack (`docker compose -f deploy/compose.yml down`), then remove the volume by hand with `docker volume rm gdm_pgdata`, typing the name yourself on the VM. No script or make target does this.
 
 ## Local dry run
 
@@ -41,7 +54,7 @@ Run this before renting a VM. Never run it against the shared dev database conta
 Artifacts: the throwaway `deploy/.env` is gitignored (`.env`). Put everything else in a temp dir (`D=$(mktemp -d)`; use `$D/root.crt` and `$D/key.txt` below) and delete it at the end. `*.key`, `key.txt` and `root.crt` in the repo root are gitignored as a safety net.
 
 1. Create a throwaway `deploy/.env` (gitignored; delete it afterwards): `ENV=dryrun` (the scripts accept `COMPOSE_OVERRIDE` only when `ENV=dryrun` is set explicitly; `compose.dev.yml` still runs the server in production mode), `SITE_DOMAIN=localhost`, `POSTGRES_PASSWORD`, `CHIP_HMAC_KEY` (`openssl rand -hex 32`), a real VAPID pair (`cd server && go run ./cmd/vapid-keygen`; the server will not start without it), dummy `S3_*` values, and `COMPOSE_OVERRIDE=deploy/compose.dev.yml` (makes the scripts use the dev override too).
-2. `deploy/compose.dev.yml` is a dev-only override: it renames the project to `gdm-dry` (so volumes never collide) and publishes ports on 127.0.0.1 from `DEV_HTTP_PORT`/`DEV_HTTPS_PORT` (default 8080/8443; set 80/443 if free, because Caddy's http->https redirect assumes the standard ports). Start: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml up -d --build`, then `make deploy-migrate`. A second `make deploy-migrate` must fail with "schema already exists" and change nothing.
+2. `deploy/compose.dev.yml` is a dev-only override: it renames the project to `gdm-dry` (so volumes never collide), makes the db volume an ordinary throwaway one (production's `gdm_pgdata` is external and needs no creating here) and publishes ports on 127.0.0.1 from `DEV_HTTP_PORT`/`DEV_HTTPS_PORT` (default 8080/8443; set 80/443 if free, because Caddy's http->https redirect assumes the standard ports). Start: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml up -d --build`, then `make deploy-migrate`. A second `make deploy-migrate` must fail with "schema already exists" and change nothing.
 3. Copy Caddy's local root: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml cp caddy:/data/caddy/pki/authorities/local/root.crt "$D/root.crt"`, then `make deploy-verify URL=https://localhost CACERT="$D/root.crt" SKIP_PORT_CHECKS=1`.
 4. Backup and restore: create an age pair (`age-keygen -o "$D/key.txt"`), put the public key in `BACKUP_AGE_RECIPIENT`, point `BACKUP_S3_*` at a local S3 (MinIO, or any stand-in; set `AWS_BIN`/`AGE_BIN` if `aws`/`age` are not on PATH), then `make deploy-backup` and `make deploy-restore-test AGE_IDENTITY="$D/key.txt"`.
 5. Check the logs of the dry-run stack hold no client IPs: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml logs --no-log-prefix caddy | bash deploy/count-log-ips.sh` must print 0 (the project is `gdm-dry` through `compose.dev.yml`; the plain `-f deploy/compose.yml` would read a different, empty project). First run `make deploy-selftest` once: it feeds IPv4 and IPv6 samples (`fe80::1`, `::1`, `2001:db8::5`) to the same pattern and must print OK, so a 0 is not a vacuous pass. The script also exits 1 with a warning when it reads no lines at all (for example when `docker compose logs` failed), so an empty result is never a pass. Then clean up: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml down -v`, delete `deploy/.env` and `rm -rf "$D"`.
@@ -91,7 +104,7 @@ To rotate either secret, change the value in `deploy/.env` and run `docker compo
 
 1. DNS: point an A/AAAA record for `SITE_DOMAIN` at the VM. Ports 80 and 443 must be open (certificate issuance uses them).
 2. Basemap: the map needs `web/tiles/serbia.pmtiles` (not in git). Build it with `make tiles` on your machine and copy it to `/opt/gde-je-macker/web/tiles/` on the VM (for example with `scp`). Without it the map shows its "tiles not built" message; everything else works.
-3. Build and start the database first:
+3. Create the database volume, once (the compose file declares it `external`, so `up` fails with "volume gdm_pgdata declared as external, but could not be found" without this; host-setup.md step 6 already does it): `docker volume create gdm_pgdata`. Then build and start the database first:
    ```
    docker compose -f deploy/compose.yml build server
    docker compose -f deploy/compose.yml up -d db

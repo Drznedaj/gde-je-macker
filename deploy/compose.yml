@@ -93,6 +93,7 @@ services:
     build:
       context: db
     image: gdm-db:${DB_TAG:-local}
+    pull_policy: build   # always built here, never pulled from a registry
     restart: unless-stopped
     environment:
       POSTGRES_USER: macker
@@ -133,6 +134,11 @@ networks:
     internal: true
 
 volumes:
+  # External on purpose: `docker compose down -v` never deletes it. Create it once, by hand, before
+  # the first start (docs/deploy.md, "First deploy"): docker volume create gdm_pgdata
+  # compose.dev.yml turns it back into a normal throwaway volume for the local dry run.
   db_data:
+    external: true
+    name: gdm_pgdata
   caddy_data:
   caddy_config:

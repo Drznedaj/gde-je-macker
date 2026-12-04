@@ -16,3 +16,8 @@ services:
     ports: !override
       - "127.0.0.1:${DEV_HTTP_PORT:-8080}:80"
       - "127.0.0.1:${DEV_HTTPS_PORT:-8443}:443"
+
+# compose.yml makes the db volume external (named gdm_pgdata). For the dry run it is an ordinary
+# volume of the gdm-dry project (gdm-dry_db_data), so `down -v` cleans it up.
+volumes:
+  db_data: !override {}

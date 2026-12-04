@@ -34,6 +34,9 @@ make db-up        # Postgres 16 + PostGIS in Docker (127.0.0.1:5432, user/passwo
 make db-migrate   # create your database if missing, apply migrations
 make db-reset     # drop and re-create only your database, then migrate
 make db-psql      # shell
+make db-seed      # fake dev data (about 10 posts around Beograd, Novi Sad, Nis); safe to repeat
+make db-rebuild   # wipe the whole dev DB (container + volume), rebuild, start, migrate, seed
 make test         # go vet + go test against your database
 ```
+`db-rebuild` deletes the shared `gde-je-macker` project and its `gde-je-macker_pgdata` volume, so every checkout loses its data; run `make db-migrate db-seed` in the other checkouts afterwards. `db-nuke` is the wipe step on its own. The destructive targets (`db-nuke`, `db-rebuild`, `db-reset`, `db-drop-stale`, `db-seed`) refuse to run on a production host or against a remote Docker (`make db-guard-selftest`). Seed manage tokens are listed at the top of `migrations/dev/seed.sql`.
 Connection string (main checkout): `postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable` (local only).
