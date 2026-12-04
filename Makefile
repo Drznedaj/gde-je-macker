@@ -15,17 +15,20 @@ DB_URL = postgres://macker:macker@127.0.0.1:$(DB_PORT)/$(DB_NAME)?sslmode=disabl
 # Explicit -f and -p: COMPOSE_FILE or COMPOSE_PROJECT_NAME in the environment cannot redirect these targets.
 # DB_PROJECT is shell-quoted (a single quote inside it becomes '\''), so it can never add compose arguments.
 DB_PROJECT_Q = '$(subst ','\'',$(DB_PROJECT))'
-DC = $(COMPOSE) -f docker-compose.yml -p $(DB_PROJECT_Q)
-PSQL = $(DC) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
+# COMPOSE is shell-quoted the same way for the guard, which accepts only exact allow-listed values.
+COMPOSE_Q = '$(subst ','\'',$(COMPOSE))'
+# DC, PSQL, PSQL_ADMIN are "override": neither the environment nor a make argument can replace them.
+override DC = $(COMPOSE) -f docker-compose.yml -p $(DB_PROJECT_Q)
+override PSQL = $(DC) exec -T db psql -U macker -d $(DB_NAME) -v ON_ERROR_STOP=1 -q
 # Maintenance connection (never a checkout database) for CREATE/DROP DATABASE.
-PSQL_ADMIN = $(DC) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
+override PSQL_ADMIN = $(DC) exec -T db psql -U macker -d postgres -v ON_ERROR_STOP=1 -q -t -A
 export DB_PORT
 
 # Guard for every destructive dev target (stories 054, 055). These paths are fixed with "override":
 # no environment variable and no make argument (GUARD_MARKER=..., GUARD_ENV_FILE=...) can change or skip them.
-# The second marker is a test-only file that db-guard-selftest creates (and removes) in this checkout.
+# The second marker is a test-only file that db-guard-selftest creates (and removes) under /tmp, outside the repo tree.
 override GUARD_MARKER := /etc/gde-je-macker/production
-override GUARD_TEST_MARKER := $(CURDIR)/.guard-selftest-marker
+override GUARD_TEST_MARKER := /tmp/gde-je-macker-guard-selftest-$(notdir $(CURDIR))
 override GUARD_ENV_FILE := deploy/.env
 
 # The guard must finish before a destructive recipe starts, also under make -j.
@@ -39,8 +42,13 @@ override GUARD_ENV_FILE := deploy/.env
 # "$(GUARD) && <destructive command>". So make -i (error ignored), -o db-guard (prerequisite skipped),
 # -W, -k or MAKEFLAGS=... cannot get past it: when the group fails, the destructive part of the same line never runs.
 # The user-supplied project name only reaches the shell single-quoted, as $$raw.
-# The project is checked first, then the host marker, ENV, Docker host and deploy/.env (the selftest relies on this order).
+# COMPOSE is checked first against an exact allow-list ("false" and "echo SENTINEL" exist only for the selftest and never reach docker).
+# The recipe expands the same $(COMPOSE) text, so guard and command see one value.
+# The project is checked next, then the host marker, ENV, Docker host and deploy/.env (the selftest relies on this order).
 override GUARD = { fail() { echo "REFUSED: $$1" >&2; echo "  This target deletes data and only runs on a local dev machine." >&2; exit 1; }; \
+	comp=$(COMPOSE_Q); \
+	case "$$comp" in "docker compose"|"docker-compose"|"false"|"echo SENTINEL") ;; \
+	  *) fail "COMPOSE='$$comp' is not allowed: only 'docker compose' or 'docker-compose' (compose rule)";; esac; \
 	raw=$(DB_PROJECT_Q); \
 	proj=$$(printf '%s' "$$raw" | tr '[:upper:]' '[:lower:]'); \
 	case "$$proj" in \
@@ -76,7 +84,8 @@ db-guard-selftest: ## prove every guard refusal fires (no docker command runs, n
 	passes() { n=$$1; shift; if [ "$$have_env" = 1 ]; then echo "skip: $$n passes (deploy/.env exists, the guard rightly refuses)"; return 0; fi; \
 	  "$$@" >/dev/null 2>&1 || { echo "FAIL: $$n was refused" >&2; exit 1; }; echo "ok: $$n passes"; }; \
 	noleak() { n=$$1; shift; out=$$("$$@" 2>&1) || true; \
-	  case "$$out" in *SENTINEL*) echo "FAIL: $$n reached the destructive command: $$out" >&2; exit 1;; esac; \
+	  rest=$$(echo "$$out" | grep -v '^REFUSED' || true); \
+	  case "$$rest" in *SENTINEL*) echo "FAIL: $$n reached the destructive command: $$out" >&2; exit 1;; esac; \
 	  echo "$$out" | grep -q '^REFUSED' || { echo "FAIL: $$n was not refused: $$out" >&2; exit 1; }; echo "ok: $$n refused, destructive command not reached"; }; \
 	g="$(MAKE) -s db-guard COMPOSE=false DB_PROJECT=$$t"; \
 	[ ! -e "$$tm" ] || { echo "FAIL: stale $$tm exists" >&2; exit 1; }; \
@@ -113,6 +122,20 @@ db-guard-selftest: ## prove every guard refusal fires (no docker command runs, n
 	  noleak "make -W db-guard $$tg" $(MAKE) -s -W db-guard $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
 	  noleak "MAKEFLAGS=-i $$tg" env MAKEFLAGS=-i $(MAKE) -s $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
 	  noleak "MAKEFLAGS=-io db-guard $$tg" env 'MAKEFLAGS=-i -o db-guard' $(MAKE) -s $$tg COMPOSE='echo SENTINEL' DB_PROJECT=$$t; \
+	done; \
+	for c in 'docker --context x compose' 'docker -H ssh://vm compose' 'echo SENTINEL; docker compose' 'docker compose -p gdm'; do \
+	  refuses "COMPOSE='$$c' (argument)" "(compose rule)" $(MAKE) -s db-guard "COMPOSE=$$c" DB_PROJECT=$$t; \
+	  refuses "COMPOSE='$$c' (env)" "(compose rule)" env "COMPOSE=$$c" $(MAKE) -s db-guard DB_PROJECT=$$t; \
+	  for tg in db-nuke db-rebuild db-reset db-drop-stale db-seed; do \
+	    noleak "COMPOSE='$$c' $$tg (argument)" $(MAKE) -s $$tg "COMPOSE=$$c" DB_PROJECT=$$t; \
+	    noleak "COMPOSE='$$c' $$tg (env)" env "COMPOSE=$$c" $(MAKE) -s $$tg DB_PROJECT=$$t; \
+	  done; \
+	done; \
+	for tg in db-nuke db-rebuild db-reset db-drop-stale db-seed; do \
+	  for v in DC PSQL PSQL_ADMIN; do \
+	    noleak "$$v override ignored by $$tg (argument)" $(MAKE) -s $$tg "$$v=echo SENTINEL -p gdm" COMPOSE='echo SENTINEL' DB_PROJECT=gdm; \
+	    noleak "$$v override ignored by $$tg (env)" env "$$v=echo SENTINEL -p gdm" $(MAKE) -s $$tg COMPOSE='echo SENTINEL' DB_PROJECT=gdm; \
+	  done; \
 	done; \
 	echo "OK: db guard selftest passed"
 
