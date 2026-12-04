@@ -37,5 +37,5 @@ export function errorMessage(status, code) {
   return 'Greška, pokušaj ponovo.';
 }
 
-export const STAGE = { rules: 'Pravila', ai: 'AI', human: 'Ručno', report: 'Prijava' };
-export const VERDICT = { approve: 'odobreno', reject: 'odbijeno', hold: 'zadržano', pass: 'u redu' };
+export const STAGE = { deterministic: 'Pravila', llm: 'AI', report: 'Prijava', human: 'Ručno' };
+export const VERDICT = { held: 'zadržano', approved: 'odobreno', rejected: 'odbijeno' };

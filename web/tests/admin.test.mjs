@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createUndo, errorMessage } from '../admin/logic.js';
 import { mockQueue, mockDecide } from '../admin/mock.js';
 
@@ -37,6 +38,14 @@ test('mock queue has no contact fields and a multi-photo reported post', () => {
   assert.equal(q.messages.length, 1);
   assert.equal(q.waiting_for_ai.length, 1);
   assert.ok(!/contact|phone|email/i.test(JSON.stringify(q)));
+});
+
+test('admin.js only uses mock exports that exist; mock labels are known', async () => {
+  const mod = await import('../admin/mock.js');
+  const { STAGE, VERDICT } = await import('../admin/logic.js');
+  const src = readFileSync(new URL('../admin/admin.js', import.meta.url), 'utf8');
+  for (const [, name] of src.matchAll(/\bmock\.(\w+)\(/g)) assert.equal(typeof mod[name], 'function', name);
+  for (const r of mockQueue().posts.flatMap((p) => p.reasons)) assert.ok(STAGE[r.stage] && VERDICT[r.verdict]);
 });
 
 test('mock decision returns the new state', async () => {

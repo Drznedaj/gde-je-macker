@@ -26,7 +26,7 @@ async function api(method, path, body) {
   if (res.status === 401) sessionStorage.removeItem(KEY);
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
-    throw { status: res.status, code: j.error?.code ?? j.code };
+    throw { status: res.status, code: typeof j.error === 'string' ? j.error : j.error?.code ?? j.code };
   }
   return res;
 }
@@ -151,7 +151,7 @@ function decide(kind, id, verdict, card) {
   undo.schedule(key, async () => {
     $('toast').hidden = true;
     try {
-      if (MOCK) await mock.decide(kind === 'posts' ? 'post' : 'message', id, verdict);
+      if (MOCK) await mock.mockDecide(kind === 'posts' ? 'post' : 'message', id, verdict);
       else await api('POST', `/${kind === 'posts' ? 'posts' : 'messages'}/${id}/decision`, { verdict });
       release(card);
       const box = card.parentElement;

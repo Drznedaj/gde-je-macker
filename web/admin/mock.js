@@ -11,11 +11,11 @@ export function mockQueue() {
     posts: [
       { id: 'p1', moderation: 'held', kind: 'lost', species: 'cat', name: 'Mica', description: 'Siva mačka, nestala kod pijace.',
         created_at: ago(90), photos: [{ id: 'm1', url: svg('#6b7280', 'Mačka 1') }, { id: 'm2', url: svg('#4b5563', 'Mačka 2') }],
-        reasons: [{ stage: 'ai', verdict: 'hold', reason: 'Slika nije jasna.', created_at: ago(89) }],
+        reasons: [{ stage: 'llm', verdict: 'held', reason: 'Slika nije jasna.', created_at: ago(89) }],
         report_count: 2, reports: [{ reason: 'Lažan oglas', created_at: ago(30) }, { reason: 'Spam', created_at: ago(10) }] },
       { id: 'p2', moderation: 'held', kind: 'found', species: 'dog', name: '', description: 'Pronađen pas sa crvenom ogrlicom.',
         created_at: ago(40), photos: [{ id: 'm3', url: svg('#b45309', 'Pas') }],
-        reasons: [{ stage: 'rules', verdict: 'hold', reason: 'Sadrži link.', created_at: ago(39) }], report_count: 0, reports: [] },
+        reasons: [{ stage: 'deterministic', verdict: 'held', reason: 'Sadrži link.', created_at: ago(39) }], report_count: 0, reports: [] },
     ],
     messages: [{ id: 'msg1', post_id: 'p1', body: 'Videla sam vašu mačku kod škole.', created_at: ago(20) }],
     waiting_for_ai: [
