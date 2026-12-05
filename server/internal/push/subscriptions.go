@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -71,6 +72,8 @@ type SubStore interface {
 // Execer is the part of pgxpool.Pool the store needs.
 type Execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Begin(ctx context.Context) (pgx.Tx, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
 type pgSubStore struct{ db Execer }
@@ -81,8 +84,20 @@ func NewSubStore(db Execer) SubStore { return pgSubStore{db} }
 // Upsert stores the subscription. A subscription that is not yet in the cell is
 // refused with ErrCellFull once the cell holds MaxPerCell rows; existing rows
 // are never evicted, and one that is already in the cell may always refresh.
+// The count and the insert run in one transaction under an advisory lock on the
+// cell, so parallel registrations cannot overshoot the cap (story 062).
 func (p pgSubStore) Upsert(ctx context.Context, s Subscription) error {
-	tag, err := p.db.Exec(ctx, `
+	tx, err := p.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Each statement of a READ COMMITTED transaction takes a fresh snapshot, so the
+	// count below sees every registration that committed while we waited for the lock.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('alert-cell:' || $1::text, 0))`, s.Cell); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `
 INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, cells, lang, species_filter)
 SELECT 'webpush', $1::text, $2::text, $3::text, ARRAY[$4::text], $5::text, $6::text[]::species[]
 WHERE EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = $1::text AND cells @> ARRAY[$4::text])
@@ -97,7 +112,38 @@ ON CONFLICT (endpoint) DO UPDATE SET
 	if tag.RowsAffected() == 0 {
 		return ErrCellFull
 	}
-	return nil
+	return tx.Commit(ctx)
+}
+
+// SweepDisallowedSubscriptions deletes alert subscriptions whose endpoint is not
+// allowed by allow, and returns how many were removed. endpointPrefix limits the
+// scan ("" = every row; tests pass their own prefix). It reads each endpoint
+// once and never logs one.
+func SweepDisallowedSubscriptions(ctx context.Context, db Execer, allow func(string) bool, endpointPrefix string) (int64, error) {
+	rows, err := db.Query(ctx, `SELECT id, endpoint FROM push_subscriptions WHERE transport = 'webpush' AND starts_with(endpoint, $1)`, endpointPrefix)
+	if err != nil {
+		return 0, err
+	}
+	var bad []string
+	for rows.Next() {
+		var id, ep string
+		if err := rows.Scan(&id, &ep); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if !allow(ep) {
+			bad = append(bad, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(bad) == 0 {
+		return 0, nil
+	}
+	tag, err := db.Exec(ctx, `DELETE FROM push_subscriptions WHERE id = ANY($1::uuid[])`, bad)
+	return tag.RowsAffected(), err
 }
 
 func (p pgSubStore) Delete(ctx context.Context, endpoint string) error {

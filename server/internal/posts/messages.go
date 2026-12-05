@@ -52,7 +52,7 @@ type msgLimits struct {
 	salt               [16]byte
 	post, client       map[string][]time.Time
 	client48           map[string][]time.Time // shared bucket per IPv6 /48
-	lastPrune         time.Time
+	lastPrune          time.Time
 }
 
 func newMsgLimits() *msgLimits {
@@ -455,6 +455,34 @@ func (s *Store) SetOwnerPush(ctx context.Context, postID string, p OwnerPush) er
 	return err
 }
 
+// sweepOwnerPush deletes webpush endpoints (whose URL starts with prefix; "" = all) that allow refuses.
+func (s *Store) sweepOwnerPush(ctx context.Context, allow func(string) bool, prefix string) (int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT post_id::text, endpoint FROM post_owner_push WHERE transport = 'webpush' AND starts_with(endpoint, $1)`, prefix)
+	if err != nil {
+		return 0, err
+	}
+	var bad []string
+	for rows.Next() {
+		var id, ep string
+		if err := rows.Scan(&id, &ep); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if !allow(ep) {
+			bad = append(bad, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(bad) == 0 {
+		return 0, nil
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM post_owner_push WHERE post_id = ANY($1::uuid[])`, bad)
+	return tag.RowsAffected(), err
+}
+
 func (s *Store) DeleteOwnerPush(ctx context.Context, postID string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM post_owner_push WHERE post_id = $1`, postID)
 	return err
@@ -698,6 +726,11 @@ func (h *Handler) putOwnerPush(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(errs) > 0 {
 		writeValidation(w, errs)
+		return
+	}
+	// A well-formed endpoint on a host that is not on the push allowlist: 400, and the value is not echoed.
+	if in.Transport == "webpush" && h.endpointOK != nil && !h.endpointOK(in.Endpoint) {
+		writeErr(w, http.StatusBadRequest, "invalid_endpoint")
 		return
 	}
 	err := h.store.SetOwnerPush(r.Context(), id, OwnerPush{in.Transport, in.Endpoint, in.P256dh, in.Auth})

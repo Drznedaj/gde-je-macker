@@ -75,7 +75,9 @@ test('a new working token replaces an old one; a check that throws counts as fai
 
 test('admin photo urls must be /api/v1/admin/ paths', () => {
   assert.equal(adminPhotoPath('/api/v1/admin/photos/abc'), '/photos/abc');
-  for (const u of ['https://evil.example/api/v1/admin/photos/a', '/other/admin/photos/a', '/api/v1/admin/../x', '//evil/api/v1/admin/x', '/api/v1/admin', null, undefined]) {
+  for (const u of ['https://evil.example/api/v1/admin/photos/a', '/other/admin/photos/a', '/api/v1/admin/../x', '//evil/api/v1/admin/x', '/api/v1/admin', null, undefined,
+    '/api/v1/admin/%2e%2e/x', '/api/v1/admin/%2E%2E/x', '/api/v1/admin/photos%2f..%2fx', '/api/v1/admin/photos%2f%2fx',
+    '/api/v1/admin/a\\b', '/api/v1/admin/a%5Cb', '/api/v1/admin/%E0%A4%A']) {
     assert.equal(adminPhotoPath(u), null, String(u));
   }
 });

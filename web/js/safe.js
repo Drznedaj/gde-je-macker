@@ -31,6 +31,11 @@ export async function acceptLinkToken(id, token, { getSaved, check, save }) {
 /** Admin photo URL -> path below /api/v1/admin, or null when the URL is not an admin API path. */
 export function adminPhotoPath(url) {
   const base = '/api/v1/admin';
-  if (typeof url !== 'string' || !url.startsWith(`${base}/`) || url.includes('..') || url.includes('//')) return null;
+  if (typeof url !== 'string' || /%2f/i.test(url)) return null;
+  let decoded;
+  try { decoded = decodeURIComponent(url); } catch { return null; }
+  for (const s of [url, decoded]) {
+    if (!s.startsWith(`${base}/`) || s.includes('..') || s.includes('\\') || s.includes('//')) return null;
+  }
   return url.slice(base.length);
 }

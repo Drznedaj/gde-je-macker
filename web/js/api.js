@@ -263,6 +263,13 @@ export async function sendMessage(id, body, chipNumber) {
   return res.json();
 }
 
+/** Resolves when the manage token is valid (204); throws ApiError (401 wrong token, 429 rate limited). No side effects. */
+export async function checkManage(id, token) {
+  if (MOCK) { await mockManage(id, token); return; }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/manage`, jsonReq(token, undefined, 'GET'));
+  if (res.status !== 204) throw new ApiError(res.status);
+}
+
 /** Newest first. `read_at` is the state before this request. */
 export async function listMessages(id, token) {
   if (MOCK) {
