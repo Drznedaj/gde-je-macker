@@ -2,7 +2,7 @@
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
-import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, listMessages, ApiError } from './api.js';
+import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, checkManage, ApiError } from './api.js';
 import { acceptLinkToken } from './safe.js';
 import { ownerInbox } from './messages.js';
 import { t, formatDate, getLang } from './i18n.js';
@@ -484,11 +484,10 @@ function handleHash() {
   acceptLinkToken(id, token, { getSaved: getToken, check: tokenWorks, save: saveToken }).then((r) => openManage(id, r !== 'saved' && r));
 }
 
-// A token works when the owner-only messages call accepts it (GET /posts/{id}/messages gives 401 otherwise;
-// getPost can't tell, it answers 200 with the public view for a wrong token).
+// A token works when GET /posts/{id}/manage answers 204 (401 otherwise). It has no side effects, so messages stay unread.
 async function tokenWorks(id, token) {
   if (!token) return false;
-  await listMessages(id, token);
+  await checkManage(id, token);
   return true;
 }
 
@@ -574,7 +573,7 @@ async function openManage(id, linkResult) {
   forget.addEventListener('click', () => { forgetToken(id); dlg.close(); });
   dlg.replaceChildren(
     el('h2', { id: 'mg-title' }, `${t('manage.title')}: `, p.name || t('unnamed'), ' ', p.kind ? el('span', { className: `tag ${p.kind}` }, p.status === 'reunited' ? t('status.reunited') : t('kind.' + p.kind)) : null),
-    matchBox,
+    ...(matchBox ? [matchBox] : []), // replaceChildren(null) would render the text "null"
     el('p', {}, `${t('last_seen')}: ${formatDate(p.last_seen_at)} · ${t('manage.expires')}: ${formatDate(p.expires_at)}`),
     el('p', {}, el('small', {}, t('manage.photos_note'))),
     el('label', { htmlFor: 'mg-desc' }, t('description')), desc,
@@ -587,6 +586,7 @@ async function openManage(id, linkResult) {
     ownerInbox(id, token, () => { forgetToken(id); say('manage.bad_token'); }),
     el('div', { className: 'row' }, forget, closeBtn(dlg)));
   if (!dlg.open) dlg.showModal();
+  if (linkResult) msg.scrollIntoView({ block: 'center' });
 }
 
 function closeBtn(dlg) {
