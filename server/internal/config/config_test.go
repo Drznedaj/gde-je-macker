@@ -6,8 +6,54 @@ import (
 	"time"
 )
 
+// rawEnv serves m, plus a valid PUSH_TOPIC_KEY unless m sets one (use "" to
+// leave it unset; TestTopicKey covers those rules).
 func rawEnv(m map[string]string) func(string) (string, bool) {
-	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
+	return func(k string) (string, bool) {
+		if k == "PUSH_TOPIC_KEY" {
+			if v, ok := m[k]; ok {
+				return v, true
+			}
+			return strings.Repeat("t", MinTopicKeyBytes), true
+		}
+		v, ok := m[k]
+		return v, ok
+	}
+}
+
+func TestTopicKey(t *testing.T) {
+	key := strings.Repeat("t", MinTopicKeyBytes)
+	for _, e := range []string{"development", "test"} {
+		c, err := Load(rawEnv(map[string]string{"ENV": e, "PUSH_TOPIC_KEY": ""}))
+		if err != nil || string(c.PushTopicKey) != devTopicKey || len(c.PushTopicKey) < MinTopicKeyBytes {
+			t.Fatalf("ENV=%s must get the dev topic key: %v", e, err)
+		}
+	}
+	prod := map[string]string{"ENV": "production", "DATABASE_URL": "postgres://x", "CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes),
+		"VAPID_PUBLIC_KEY": "p", "VAPID_PRIVATE_KEY": "k", "VAPID_SUBJECT": "https://x.rs", "PUSH_TOPIC_KEY": ""}
+	if _, err := Load(rawEnv(prod)); err == nil {
+		t.Fatal("production without PUSH_TOPIC_KEY must fail")
+	}
+	prod["PUSH_TOPIC_KEY"] = devTopicKey
+	if _, err := Load(rawEnv(prod)); err == nil {
+		t.Fatal("production must refuse the dev topic key")
+	}
+	prod["PUSH_TOPIC_KEY"] = key[:MinTopicKeyBytes-1]
+	if _, err := Load(rawEnv(prod)); err == nil {
+		t.Fatal("a short topic key must fail")
+	}
+	prod["PUSH_TOPIC_KEY"] = key
+	if c, err := Load(rawEnv(prod)); err != nil || string(c.PushTopicKey) != key {
+		t.Fatalf("valid topic key rejected: %v", err)
+	}
+	if _, err := Load(rawEnv(map[string]string{"ENV": "development", "PUSH_TOPIC_KEY": "short"})); err == nil {
+		t.Fatal("a short topic key must fail in development too")
+	}
+	// An unset ENV (assumed development) does not get the dev key.
+	if _, err := Load(rawEnv(map[string]string{"CHIP_HMAC_KEY": strings.Repeat("k", MinChipKeyBytes),
+		"VAPID_PUBLIC_KEY": "p", "VAPID_PRIVATE_KEY": "k", "VAPID_SUBJECT": "https://x.rs", "PUSH_TOPIC_KEY": ""})); err == nil {
+		t.Fatal("unset ENV without PUSH_TOPIC_KEY must fail")
+	}
 }
 
 // env adds a valid CHIP_HMAC_KEY unless the test sets one, so tests about other

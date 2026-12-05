@@ -62,6 +62,7 @@ services:
       # (POSTGRES_PASSWORD) stays with the db container and the migrate/backup/restore scripts.
       DATABASE_URL: postgres://macker_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in deploy/.env}@db:5432/macker?sslmode=disable
       CHIP_HMAC_KEY: ${CHIP_HMAC_KEY:?set CHIP_HMAC_KEY in deploy/.env}
+      PUSH_TOPIC_KEY: ${PUSH_TOPIC_KEY:?set PUSH_TOPIC_KEY in deploy/.env}
       PHOTO_STORAGE: ${PHOTO_STORAGE:-s3}
       S3_ENDPOINT: ${S3_ENDPOINT:-}
       S3_REGION: ${S3_REGION:-}

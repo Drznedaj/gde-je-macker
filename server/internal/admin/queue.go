@@ -298,15 +298,15 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request, action string, 
 	}
 	switch err := do(r.Context(), id, state, note); {
 	case errors.Is(err, errNotFound):
-		h.log.Warn("admin decision refused", "action", action, "id", id, "reason", "not_found")
+		h.log.Warn("admin decision refused", "action", action, "reason", "not_found")
 		writeErr(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, errDecided):
-		h.log.Warn("admin decision refused", "action", action, "id", id, "reason", "already_decided")
+		h.log.Warn("admin decision refused", "action", action, "reason", "already_decided")
 		writeErr(w, http.StatusConflict, "already_decided")
 	case err != nil:
 		h.internal(w, action, err)
 	default:
-		h.log.Info("admin decision", "action", action, "id", id, "verdict", state)
+		h.log.Info("admin decision", "action", action, "verdict", state)
 		writeJSON(w, http.StatusOK, map[string]string{"id": id, "moderation": state})
 	}
 }

@@ -237,20 +237,28 @@ tiles:        ## extract Serbia from a pinned Protomaps build into web/tiles/ser
 	@ls -l web/tiles/serbia.pmtiles
 
 vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/vendor/SHA256SUMS
-	@mkdir -p web/vendor
-	curl -fsSL -o web/vendor/maplibre-gl.js  https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.js
-	curl -fsSL -o web/vendor/maplibre-gl.css https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.css
-	curl -fsSL -o web/vendor/pmtiles.js      https://unpkg.com/pmtiles@$(PMTILES_JS_VERSION)/dist/pmtiles.js
-	@mkdir -p web/vendor/qrcode
-	curl -fsSL -o web/vendor/qrcode/qrcode.mjs https://unpkg.com/qrcode-generator@$(QRCODE_VERSION)/dist/qrcode.mjs
-	@for f in $(GLYPH_FONTS); do n=$$(echo $$f | tr _ ' '); u=$$(echo $$f | sed 's/_/%20/g'); mkdir -p "web/assets/fonts/$$n"; \
+	@# Download into a temp folder shaped like web/, verify there, and only then move the files into web/.
+	@set -e; T=$$(mktemp -d); trap 'rm -rf "$$T"' EXIT; \
+	mkdir -p "$$T/vendor/qrcode" "$$T/assets/fonts"; \
+	curl -fsSL -o "$$T/vendor/maplibre-gl.js"  https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.js; \
+	curl -fsSL -o "$$T/vendor/maplibre-gl.css" https://unpkg.com/maplibre-gl@$(MAPLIBRE_VERSION)/dist/maplibre-gl.css; \
+	curl -fsSL -o "$$T/vendor/pmtiles.js"      https://unpkg.com/pmtiles@$(PMTILES_JS_VERSION)/dist/pmtiles.js; \
+	curl -fsSL -o "$$T/vendor/qrcode/qrcode.mjs" https://unpkg.com/qrcode-generator@$(QRCODE_VERSION)/dist/qrcode.mjs; \
+	for f in $(GLYPH_FONTS); do n=$$(echo $$f | tr _ ' '); u=$$(echo $$f | sed 's/_/%20/g'); mkdir -p "$$T/assets/fonts/$$n"; \
 	  for r in $(GLYPH_RANGES); do \
-	    curl -fsSL -o "web/assets/fonts/$$n/$$r.pbf" "$(ASSETS_URL)/fonts/$$u/$$r.pbf" || exit 1; \
+	    curl -fsSL -o "$$T/assets/fonts/$$n/$$r.pbf" "$(ASSETS_URL)/fonts/$$u/$$r.pbf"; \
 	  done; \
-	done
-	@cd web && if [ -s vendor/SHA256SUMS ]; then shasum -a 256 -c vendor/SHA256SUMS; \
-	else { ls vendor/*.js vendor/*.css; find assets -name '*.pbf' | sort; } | tr '\n' '\0' | xargs -0 shasum -a 256 > vendor/SHA256SUMS; \
-	echo "recorded vendor/SHA256SUMS (first run): review and commit it"; fi
+	done; \
+	if [ -s web/vendor/SHA256SUMS ]; then \
+	  cp web/vendor/SHA256SUMS "$$T/vendor/SHA256SUMS"; \
+	  (cd "$$T" && shasum -a 256 -c vendor/SHA256SUMS); \
+	else \
+	  (cd "$$T" && { find vendor -type f ! -name SHA256SUMS; find assets -name '*.pbf'; } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 > vendor/SHA256SUMS); \
+	  echo "recorded vendor/SHA256SUMS (first run): review and commit it"; \
+	fi; \
+	mkdir -p web/vendor web/assets; \
+	cp -R "$$T/vendor/." web/vendor/; \
+	cp -R "$$T/assets/." web/assets/
 
 test-web:     ## JS unit tests (node:test, no npm packages)
 	node web/tools/run-tests.mjs
@@ -284,7 +292,7 @@ deploy-build-arch: ## check that deploy/db and server build for amd64 and arm64 
 CADDY_IMAGE = $(shell sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' deploy/compose.yml | head -n 1)
 
 # Dummy values only, so `compose config` can render the file without a real deploy/.env.
-DEPLOY_DUMMY_ENV = SITE_DOMAIN=example.test ADMIN_BASIC_AUTH_HASH=x POSTGRES_PASSWORD=x POSTGRES_APP_PASSWORD=x CHIP_HMAC_KEY=x ANTHROPIC_API_KEY=x ADMIN_TOKEN_HASH=x
+DEPLOY_DUMMY_ENV = SITE_DOMAIN=example.test ADMIN_BASIC_AUTH_HASH=x POSTGRES_PASSWORD=x POSTGRES_APP_PASSWORD=x CHIP_HMAC_KEY=x PUSH_TOPIC_KEY=x ANTHROPIC_API_KEY=x ADMIN_TOKEN_HASH=x
 
 deploy-volumes: ## show the rendered volumes of the production stack and of the gdm-dry dry run (dummy env)
 	@echo "--- production (deploy/compose.yml)"; env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | sed -n '/^volumes:/,$$p'
