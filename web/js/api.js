@@ -1,8 +1,10 @@
 // API client for docs/api/openapi.yaml. `?mock=1` (or localStorage mock=1) serves fixtures instead.
 import { API_BASE } from './config.js';
+import { mockEnabled, roundBbox } from './safe.js';
 
 const params = new URLSearchParams(location.search);
-export const MOCK = params.get('mock') === '1';
+// Mock mode works only on local hosts (localhost, 127.0.0.1, *.localhost, *.test); elsewhere the flag is ignored.
+export const MOCK = mockEnabled(location.search, location.hostname);
 
 let fixtureCache;
 async function fixtures() {
@@ -24,7 +26,8 @@ async function fixtures() {
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** @param {{bbox:number[], kind?:string, species?:string, sinceDays?:number, limit?:number}} q */
-export async function listPosts({ bbox, kind, species, sinceDays, limit = 200 }, signal) {
+export async function listPosts({ bbox: rawBbox, kind, species, sinceDays, limit = 200 }, signal) {
+  const bbox = roundBbox(rawBbox); // never send the exact device position (edges widen to 0.01 degree)
   const since = sinceDays ? new Date(Date.now() - sinceDays * 864e5) : null;
   if (MOCK) {
     const [w, s, e, n] = bbox;
@@ -330,7 +333,7 @@ export async function getPushConfig() {
 function mockLogAlert(method, body) {
   let host = '';
   try { host = new URL(body.endpoint).host; } catch { /* keep empty */ }
-  console.log(`[mock] ${method} /api/v1/alerts/subscriptions 204`, JSON.stringify({ ...body, endpoint: host }));
+  console.log(`[mock] ${method} /api/v1/alerts/subscriptions 204`, JSON.stringify({ ...body, p256dh: undefined, auth: undefined, keys: undefined, endpoint: host }));
 }
 
 /** Upsert by endpoint. Exactly one precision-6 cell; never coordinates. */

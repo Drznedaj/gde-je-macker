@@ -2,7 +2,8 @@
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
-import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, ApiError } from './api.js';
+import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, listMessages, ApiError } from './api.js';
+import { acceptLinkToken } from './safe.js';
 import { ownerInbox } from './messages.js';
 import { t, formatDate, getLang } from './i18n.js';
 
@@ -96,7 +97,6 @@ const DRAFT_KEY = 'gjm.draft';
 const DRAFT_FIELDS = ['kind', 'species', 'name', 'sex', 'neutered', 'goes_outside', 'description', 'contact', 'last_seen_at'];
 const STEP_OF = { pin: 2, when: 2, name: 3, description: 3, contact: 3, chip: 3 };
 export const isPicking = () => false; // kept for main.js: the pin is now placed inside the form, never on the main map
-const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 const nowLocalInput = () => {
   const d = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4);
@@ -458,9 +458,6 @@ function showDone(id, token) {
   for (const b of ['wz-back', 'wz-next', 'pf-submit']) $(b).hidden = true;
   $('tk-done').hidden = false;
   $('tk-link').value = link;
-  const viber = $('tk-viber');
-  viber.hidden = !isMobile();
-  viber.href = `viber://forward?text=${encodeURIComponent(link)}`;
   paint();
   $('post-dlg').querySelector('.wz-body').scrollTop = 0;
   $('tk-link').select();
@@ -477,11 +474,22 @@ function handleHash() {
   const m = /^#manage=([^.]+)(?:\.(.+))?$/.exec(location.hash);
   if (!m) return;
   const id = decodeURIComponent(m[1]);
-  if (m[2]) saveToken(id, decodeURIComponent(m[2]));
   // Drop the token from the URL bar but keep the post id, so a reload reopens the manage view
   // (token comes from localStorage; the fragment is never sent to the server).
   history.replaceState(null, '', `${location.pathname}${location.search}#manage=${encodeURIComponent(id)}`);
-  openManage(id);
+  if (!m[2]) { openManage(id); return; }
+  // The link token stays in memory until the server accepts it; a failing one never replaces a saved token.
+  let token;
+  try { token = decodeURIComponent(m[2]); } catch { token = ''; }
+  acceptLinkToken(id, token, { getSaved: getToken, check: tokenWorks, save: saveToken }).then((r) => openManage(id, r !== 'saved' && r));
+}
+
+// A token works when the owner-only messages call accepts it (GET /posts/{id}/messages gives 401 otherwise;
+// getPost can't tell, it answers 200 with the public view for a wrong token).
+async function tokenWorks(id, token) {
+  if (!token) return false;
+  await listMessages(id, token);
+  return true;
 }
 
 /** Returns a "Manage this post" button when this device holds the token, else null. */
@@ -492,18 +500,21 @@ export function manageButton(id, closeFirst) {
   return b;
 }
 
-async function openManage(id) {
+// `linkResult` is 'kept' or 'rejected' when a link token failed the server check: show "this link doesn't work",
+// and for 'kept' still open the manage view with the saved token.
+async function openManage(id, linkResult) {
   const dlg = $('manage-dlg');
   const token = getToken(id);
   let p;
   try { p = await getPost(id, token); } catch { p = null; }
   if (!p || !token) {
-    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t('manage.gone')), closeBtn(dlg));
+    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(linkResult ? 'manage.link_bad' : 'manage.gone')), closeBtn(dlg));
     if (!dlg.open) dlg.showModal();
     return;
   }
   const msg = el('p', { role: 'status', ariaLive: 'polite' });
   const say = (k, vars) => { msg.textContent = t(k, vars); };
+  if (linkResult) say('manage.link_bad');
   const desc = el('textarea', { id: 'mg-desc', rows: 4, maxLength: LIMITS.description, value: p.description ?? '' });
   const contact = el('input', { id: 'mg-contact', maxLength: LIMITS.contact, value: p.contact ?? '', autocomplete: 'off' });
   const guard = async (fn, okKey, errKeys = {}) => {
