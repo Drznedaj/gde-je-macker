@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,17 @@ func TestAppRoleCannotEscapeTheApp(t *testing.T) {
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// This test sets a public dev password on a cluster-wide role, so it never runs against anything
+	// that is not clearly a local dev/test database.
+	name := strings.TrimPrefix(u.Path, "/")
+	switch u.Hostname() {
+	case "127.0.0.1", "localhost", "::1":
+	default:
+		t.Skipf("refusing to run: host %q is not local", u.Hostname())
+	}
+	if os.Getenv("ENV") == "production" || (name != "macker" && !strings.HasPrefix(name, "macker_wt_") && !strings.HasPrefix(name, "macker_test")) {
+		t.Skipf("refusing to run: ENV or database name %q is not a dev/test setup", name)
 	}
 	u.User = url.UserPassword("macker_app", "macker_app")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -56,6 +68,16 @@ func TestAppRoleCannotEscapeTheApp(t *testing.T) {
 	}
 	if super || createdb || createrole {
 		t.Fatalf("macker_app is too powerful: super=%v createdb=%v createrole=%v", super, createdb, createrole)
+	}
+
+	var privileged int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_roles WHERE rolname IN ('pg_read_server_files', 'pg_write_server_files', 'pg_execute_server_program') AND pg_has_role(current_user, oid, 'MEMBER')").
+		Scan(&privileged); err != nil || privileged != 0 {
+		t.Fatalf("macker_app is a member of %d server-file/program roles (%v)", privileged, err)
+	}
+	var temp bool
+	if err := conn.QueryRow(ctx, "SELECT has_database_privilege(current_user, current_database(), 'TEMPORARY')").Scan(&temp); err != nil || temp {
+		t.Errorf("macker_app can create temporary tables (%v)", err)
 	}
 
 	// Normal work still works.

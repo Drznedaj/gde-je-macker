@@ -214,7 +214,17 @@ BEGIN
   END IF;
 END
 $$;
+-- Also for a role that already existed (roles are cluster-wide): never more than data access.
+ALTER ROLE macker_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+-- No temporary tables for the app either. The database name is not hard-coded (dev uses several).
+DO $$
+BEGIN
+  EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+END
+$$;
+-- After the first production deploy: every migration that adds a table or sequence must also
+-- GRANT to macker_app (SELECT, INSERT, UPDATE, DELETE / USAGE), or the server cannot use it.
 GRANT USAGE ON SCHEMA public TO macker_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   posts, post_photos, reports, moderation_log, push_subscriptions, chip_match_notified, alert_sends,
