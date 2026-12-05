@@ -37,9 +37,18 @@ const (
 	geohashBase32  = "0123456789bcdefghjkmnpqrstuvwxyz"
 
 	regsPerIPPerHour = 20
-	regWindow        = time.Hour
-	maxLimiterKeys   = 10000
+	// regsPerNet48PerHour: the per-IPv6-/48 bucket is 4x the per-client limit.
+	regsPerNet48PerHour = 4 * regsPerIPPerHour
+	regWindow           = time.Hour
+	maxLimiterKeys      = 10000
+
+	// MaxPerCell caps the subscriptions in one geohash cell. Registration beyond
+	// it answers 429; existing rows are never evicted.
+	MaxPerCell = 2000
 )
+
+// ErrCellFull is returned by SubStore.Upsert when the cell is at MaxPerCell.
+var ErrCellFull = errors.New("push: cell is full")
 
 // Subscription is a validated registration.
 type Subscription struct {
@@ -69,15 +78,26 @@ type pgSubStore struct{ db Execer }
 // NewSubStore returns the Postgres-backed store.
 func NewSubStore(db Execer) SubStore { return pgSubStore{db} }
 
+// Upsert stores the subscription. A subscription that is not yet in the cell is
+// refused with ErrCellFull once the cell holds MaxPerCell rows; existing rows
+// are never evicted, and one that is already in the cell may always refresh.
 func (p pgSubStore) Upsert(ctx context.Context, s Subscription) error {
-	_, err := p.db.Exec(ctx, `
+	tag, err := p.db.Exec(ctx, `
 INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, cells, lang, species_filter)
-VALUES ('webpush', $1, $2, $3, ARRAY[$4]::text[], $5, $6::text[]::species[])
+SELECT 'webpush', $1::text, $2::text, $3::text, ARRAY[$4::text], $5::text, $6::text[]::species[]
+WHERE EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = $1::text AND cells @> ARRAY[$4::text])
+   OR (SELECT count(*) FROM push_subscriptions WHERE cells @> ARRAY[$4::text]) < $7::int
 ON CONFLICT (endpoint) DO UPDATE SET
   p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, cells = EXCLUDED.cells,
   lang = EXCLUDED.lang, species_filter = EXCLUDED.species_filter, last_seen = now()`,
-		s.Endpoint, s.P256dh, s.Auth, s.Cell, s.Lang, s.SpeciesFilter)
-	return err
+		s.Endpoint, s.P256dh, s.Auth, s.Cell, s.Lang, s.SpeciesFilter, MaxPerCell)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCellFull
+	}
+	return nil
 }
 
 func (p pgSubStore) Delete(ctx context.Context, endpoint string) error {
@@ -178,7 +198,7 @@ func validCell(c string) bool {
 // value was wrong in a way that echoes input.
 func (r subRequest) validate() (Subscription, bool) {
 	var s Subscription
-	if r.Transport != "webpush" || !ValidEndpoint(r.Endpoint) {
+	if r.Transport != "webpush" || !AllowedEndpoint(r.Endpoint) {
 		return s, false
 	}
 	pk, err := decodeB64(r.P256dh)
@@ -224,22 +244,33 @@ func (r subRequest) validate() (Subscription, bool) {
 // ---- rate limit ----
 
 type regLimiter struct {
-	mu   sync.Mutex
-	salt [16]byte
-	hits map[string][]time.Time
+	mu    sync.Mutex
+	salt  [16]byte
+	limit int // hits per window per key
+	hits  map[string][]time.Time
 }
 
-func newRegLimiter() *regLimiter {
-	l := &regLimiter{hits: map[string][]time.Time{}}
+func newRegLimiter(limit int) *regLimiter {
+	l := &regLimiter{hits: map[string][]time.Time{}, limit: limit}
 	_, _ = rand.Read(l.salt[:])
 	return l
 }
 
-func (l *regLimiter) key(addr string) string {
+func (l *regLimiter) key(addr string) string { return l.keyBits(addr, 64) }
+
+// key48 buckets an IPv6 address by its /48 (an ISP site); "" for IPv4.
+func (l *regLimiter) key48(addr string) string {
+	if a, err := netip.ParseAddr(addr); err != nil || a.Unmap().Is4() {
+		return ""
+	}
+	return l.keyBits(addr, 48)
+}
+
+func (l *regLimiter) keyBits(addr string, v6bits int) string {
 	if a, err := netip.ParseAddr(addr); err == nil {
 		a = a.Unmap()
 		if a.Is6() {
-			addr = netip.PrefixFrom(a, 64).Masked().String() // one subscriber usually owns a /64
+			addr = netip.PrefixFrom(a, v6bits).Masked().String() // one subscriber usually owns a /64
 		} else {
 			addr = a.String()
 		}
@@ -294,7 +325,7 @@ func (l *regLimiter) allow(key string, now time.Time) bool {
 		}
 	}
 	ts := recentHits(l.hits[key], cutoff)
-	if len(ts) >= regsPerIPPerHour {
+	if len(ts) >= l.limit {
 		l.hits[key] = ts
 		return false
 	}
@@ -350,6 +381,8 @@ type Alerts struct {
 	store   SubStore
 	log     *slog.Logger
 	limiter *regLimiter
+	// net48Limiter is the per-IPv6-/48 bucket for registration (4x the client limit).
+	net48Limiter *regLimiter
 	// delLimiter is a separate per-address bucket for DELETE.
 	delLimiter *regLimiter
 	trusted    []netip.Prefix
@@ -361,7 +394,8 @@ func NewAlerts(store SubStore, trusted []netip.Prefix, log *slog.Logger) *Alerts
 	if trusted == nil {
 		trusted = loopback
 	}
-	return &Alerts{store: store, log: log, limiter: newRegLimiter(), delLimiter: newRegLimiter(), trusted: trusted, now: time.Now}
+	return &Alerts{store: store, log: log, limiter: newRegLimiter(regsPerIPPerHour), net48Limiter: newRegLimiter(regsPerNet48PerHour),
+		delLimiter: newRegLimiter(regsPerIPPerHour), trusted: trusted, now: time.Now}
 }
 
 // Mount registers the routes. Without it (flag off) the paths answer 404.
@@ -408,11 +442,20 @@ func (a *Alerts) register(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_subscription")
 		return
 	}
-	if !a.limiter.allow(a.limiter.key(clientAddr(r, a.trusted)), a.now()) {
+	addr := clientAddr(r, a.trusted)
+	if !a.limiter.allow(a.limiter.key(addr), a.now()) {
+		writeCode(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if k := a.net48Limiter.key48(addr); k != "" && !a.net48Limiter.allow(k, a.now()) {
 		writeCode(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	if err := a.store.Upsert(r.Context(), sub); err != nil {
+		if errors.Is(err, ErrCellFull) {
+			writeCode(w, http.StatusTooManyRequests, "cell_full")
+			return
+		}
 		a.log.Error("alert subscription save failed", "reason", httpapi.SafeErr(err))
 		writeCode(w, http.StatusInternalServerError, "internal_error")
 		return

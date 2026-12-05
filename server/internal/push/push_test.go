@@ -279,14 +279,15 @@ func TestSendSuccess(t *testing.T) {
 func TestSendWithAlertOptions(t *testing.T) {
 	e := newEnv(t)
 	id := "0f8fad5b-d9cb-469f-a165-70867728950e"
-	if got := TopicFor(id); got != "0f8fad5bd9cb469fa16570867728950e" || len(got) != 32 {
+	key := []byte("test-topic-key-0123456789abcdef-xx")
+	if got := TopicFor(key, id); !validTopic(got) || len(got) != 32 {
 		t.Fatalf("topic = %q", got)
 	}
-	if err := e.sender.SendWith(context.Background(), e.to, []byte(`{}`), Options{TTL: time.Hour, Urgency: "low", Topic: TopicFor(id)}); err != nil {
+	if err := e.sender.SendWith(context.Background(), e.to, []byte(`{}`), Options{TTL: time.Hour, Urgency: "low", Topic: TopicFor(key, id)}); err != nil {
 		t.Fatal(err)
 	}
 	h := e.svc.hdr
-	if h.Get("TTL") != "3600" || h.Get("Urgency") != "low" || h.Get("Topic") != TopicFor(id) {
+	if h.Get("TTL") != "3600" || h.Get("Urgency") != "low" || h.Get("Topic") != TopicFor(key, id) {
 		t.Errorf("headers: %v", h)
 	}
 	// Plain Send keeps the owner-push defaults and sends no Topic.

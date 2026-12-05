@@ -128,7 +128,7 @@ func setupAlertWorker(ctx context.Context, cfg config.Config, lookup func(string
 	if err != nil {
 		return err
 	}
-	go alerts.NewWorker(pool, sender, rc, log).Run(ctx, 10*time.Second)
+	go alerts.NewWorker(pool, sender, rc, cfg.PushTopicKey, log).Run(ctx, 10*time.Second)
 	return nil
 }
 
@@ -173,6 +173,11 @@ func setupAdmin(cfg config.Config, lookup func(string) (string, bool), pool *pgx
 	hash, err := admin.ParseTokenHash(v)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.EnvUnset || cfg.Env == "production" {
+		if err := admin.RejectWeakTokenHash(hash); err != nil {
+			return nil, err
+		}
 	}
 	h := admin.New(pool, files, log, hash)
 	h.SetTrustedProxies(cfg.TrustedProxies)

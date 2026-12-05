@@ -34,7 +34,8 @@ const (
 
 	claimBatch = 5
 	subBatch   = 200
-	sendTime   = 90 * time.Second
+	// sendTime is 25 s: 2 tries x 10 s + 1 s backoff + margin (ADR 0009).
+	sendTime = push.AlertSendBudget
 	// maxLate: a job that has been due longer than this (for example the flag was
 	// off, or the server was down) is dropped instead of alerting about old news.
 	maxLate       = 12 * time.Hour
@@ -75,12 +76,13 @@ type Result struct {
 
 // Worker runs the alert fan-out.
 type Worker struct {
-	pool    *pgxpool.Pool
-	send    Sender
-	radius  *radius.Config
-	log     *slog.Logger
-	workers int
-	cap     int
+	pool     *pgxpool.Pool
+	send     Sender
+	radius   *radius.Config
+	topicKey []byte // PUSH_TOPIC_KEY: keys the opaque Topic header
+	log      *slog.Logger
+	workers  int
+	cap      int
 
 	only       []string  // tests: restrict to these post ids (nil = all)
 	afterClaim func()    // tests: runs after a post is claimed, before its first batch
@@ -89,8 +91,8 @@ type Worker struct {
 }
 
 // NewWorker returns a worker with the default pool size and cap.
-func NewWorker(pool *pgxpool.Pool, send Sender, rc *radius.Config, log *slog.Logger) *Worker {
-	return &Worker{pool: pool, send: send, radius: rc, log: log, workers: DefaultWorkers, cap: DailyCap}
+func NewWorker(pool *pgxpool.Pool, send Sender, rc *radius.Config, topicKey []byte, log *slog.Logger) *Worker {
+	return &Worker{pool: pool, send: send, radius: rc, topicKey: topicKey, log: log, workers: DefaultWorkers, cap: DailyCap}
 }
 
 // Run ticks every interval until ctx ends, and again at once while there is work.
@@ -409,9 +411,11 @@ func (w *Worker) deliver(ctx context.Context, j job, s subRow) error {
 	sctx, cancel := context.WithTimeout(ctx, sendTime)
 	defer cancel()
 	err = w.send.SendWith(sctx, posts.OwnerPush{Transport: "webpush", Endpoint: s.endpoint, P256dh: s.p256dh, Auth: s.auth}, payload,
-		push.Options{TTL: 24 * time.Hour, Urgency: "high", Topic: push.TopicFor(j.id)})
-	if err != nil {
-		// A failed send does not use up the cap: give the slot back (even if ctx ended).
+		push.Options{TTL: 24 * time.Hour, Urgency: "high", Topic: push.TopicFor(w.topicKey, j.id), Alert: true})
+	// A definite failure (4xx other than 429, connection refused, endpoint not
+	// allowed) does not use up the cap: give the slot back (even if ctx ended). A
+	// timeout or 5xx keeps it, because the push service may still deliver.
+	if err != nil && push.IsDefinite(err) {
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer rcancel()
 		if _, derr := w.pool.Exec(rctx, `DELETE FROM alert_sends WHERE subscription_id = $1 AND post_id = $2`, s.id, j.id); derr != nil {
