@@ -66,6 +66,8 @@ func run(log *slog.Logger) error {
 	api.SetTrustedProxies(cfg.TrustedProxies)
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
 	api.SetMediaConcurrency(cfg.MediaMaxConcurrent)
+	api.SetEndpointCheck(push.AllowedEndpoint)
+	sweepDisallowedEndpoints(ctx, api, pool, log)
 	sender, err := setupPush(cfg, api, log)
 	if err != nil {
 		return err
@@ -98,6 +100,24 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("listening", "port", cfg.Port)
 	return serve(ctx, srv, nil, cfg.ShutdownTimeout, log)
+}
+
+// sweepDisallowedEndpoints runs once at startup: alert subscriptions and owner-push
+// endpoints on hosts that are not on the push allowlist are deleted (rows saved
+// before the allowlist existed). Only the counts are logged, never an endpoint.
+func sweepDisallowedEndpoints(ctx context.Context, api *posts.Handler, pool *pgxpool.Pool, log *slog.Logger) {
+	subs, err := push.SweepDisallowedSubscriptions(ctx, pool, push.AllowedEndpoint, "")
+	if err != nil {
+		log.Warn("alert subscription allowlist sweep failed", "reason", httpapi.SafeErr(err))
+	} else if subs > 0 {
+		log.Info("alert subscriptions on disallowed hosts deleted", "count", subs)
+	}
+	owner, err := api.SweepOwnerPush(ctx)
+	if err != nil {
+		log.Warn("owner push allowlist sweep failed", "reason", httpapi.SafeErr(err))
+	} else if owner > 0 {
+		log.Info("owner push endpoints on disallowed hosts deleted", "count", owner)
+	}
 }
 
 // setupPush builds the Web Push sender and gives it to owner push. A malformed

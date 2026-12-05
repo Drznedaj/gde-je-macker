@@ -82,6 +82,28 @@ func TestAppRoleCannotEscapeTheApp(t *testing.T) {
 		t.Errorf("macker_app can create temporary tables (%v)", err)
 	}
 
+	// Story 062: CONNECT on the maintenance databases is not granted through PUBLIC. (When the app
+	// database is "postgres", as on CI, that one is the app database and is skipped.)
+	for _, other := range []string{"postgres", "template1"} {
+		if other == name {
+			continue
+		}
+		var can bool
+		if err := conn.QueryRow(ctx, "SELECT has_database_privilege(current_user, $1, 'CONNECT')", other).Scan(&can); err != nil || can {
+			t.Errorf("macker_app can connect to %s (%v)", other, err)
+		}
+		ou := *u
+		ou.Path = "/" + other
+		if c, err := pgx.Connect(ctx, ou.String()); err == nil {
+			c.Close(ctx)
+			t.Errorf("macker_app connected to %s", other)
+		}
+	}
+	var own bool
+	if err := conn.QueryRow(ctx, "SELECT has_database_privilege(current_user, current_database(), 'CONNECT')").Scan(&own); err != nil || !own {
+		t.Errorf("macker_app cannot connect to the app database (%v)", err)
+	}
+
 	// Normal work still works.
 	var n int
 	if err := conn.QueryRow(ctx, "SELECT count(*) FROM posts").Scan(&n); err != nil {

@@ -75,6 +75,7 @@ type Handler struct {
 	photoLimits *msgLimits
 	createLim   *createLimits // new posts per client and globally; nil = unlimited
 	editLim     *msgLimits    // edits plus renews per post per day; nil = unlimited
+	manageLim   *msgLimits                  // manage-token checks per client per hour; nil = unlimited
 	reportLimit *msgLimits                  // post reports per client per hour
 	reporter    *moderation.ReporterHasher // daily-rotating anonymous reporter hash
 	photoSem    chan struct{}
@@ -84,21 +85,22 @@ type Handler struct {
 	mediaSem    chan struct{} // nil = no cap
 	mediaWait   time.Duration
 	trusted     []netip.Prefix // proxies whose X-Forwarded-For is believed
+	endpointOK  func(string) bool // push host allowlist for owner-push endpoints; nil = format check only
 	push        Pusher         // nil = owner push not configured
 	spawn       func(func())   // runs push delivery; tests make it synchronous
 }
 
 // New creates a Handler that keeps photos in the given storage driver.
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
-	dir := filepath.Join(os.TempDir(), uploadDirName)
-	if err := resetUploadDir(dir); err != nil {
-		log.Warn("upload spool directory not ready", "reason", httpapi.SafeErr(err))
+	dir, err := privateUploadDir(filepath.Join(os.TempDir(), uploadDirName))
+	if err != nil {
+		log.Warn("upload spool directory refused, using a private one", "reason", httpapi.SafeErr(err))
 	}
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
 		readSem: make(chan struct{}, maxUploadReads), uploadDir: dir,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		createLim: newCreateLimits(), editLim: newEditLimits(),
-		reportLimit: newReportLimits(), reporter: moderation.NewReporterHasher(),
+		manageLim: newManageCheckLimits(), reportLimit: newReportLimits(), reporter: moderation.NewReporterHasher(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
 		mediaSem: make(chan struct{}, defaultMediaConcurrency), mediaWait: mediaQueueWait,
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
@@ -124,6 +126,20 @@ func (h *Handler) SetPhotoConcurrency(n int) {
 	h.photoSem = make(chan struct{}, n)
 }
 
+// SetEndpointCheck sets the push host allowlist check for owner-push endpoints
+// (push.AllowedEndpoint; the posts package cannot import push). nil = format
+// check only.
+func (h *Handler) SetEndpointCheck(f func(string) bool) { h.endpointOK = f }
+
+// SweepOwnerPush deletes webpush owner-push endpoints that fail the allowlist
+// check and returns how many were removed. Run once at startup.
+func (h *Handler) SweepOwnerPush(ctx context.Context) (int64, error) {
+	if h.endpointOK == nil {
+		return 0, nil
+	}
+	return h.store.sweepOwnerPush(ctx, h.endpointOK, "")
+}
+
 // SetPusher sets the transport used for owner push notifications.
 func (h *Handler) SetPusher(p Pusher) { h.push = p }
 
@@ -136,6 +152,7 @@ func (h *Handler) Mount(v1 *http.ServeMux) {
 	v1.HandleFunc("GET /posts/{id}", h.get)
 	v1.HandleFunc("PATCH /posts/{id}", h.update)
 	v1.HandleFunc("DELETE /posts/{id}", h.delete)
+	v1.HandleFunc("GET /posts/{id}/manage", h.checkManage)
 	v1.HandleFunc("POST /posts/{id}/report", h.reportPost)
 	v1.HandleFunc("POST /posts/{id}/renew", h.renew)
 	v1.HandleFunc("POST /posts/{id}/reunite", h.reunite)
@@ -264,6 +281,7 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &mbe) {
 			writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
 		} else {
+			refund() // not a photo attempt: give the limiter slot back (story 062)
 			writeErr(w, http.StatusUnsupportedMediaType, "file_required")
 		}
 		return
@@ -356,15 +374,6 @@ func (s *spooled) Close() error {
 	err := s.File.Close()
 	_ = os.Remove(s.File.Name())
 	return err
-}
-
-// resetUploadDir wipes and recreates the upload spool directory. Run it when
-// the handler is built: files left by a crash may hold raw photos with EXIF.
-func resetUploadDir(dir string) error {
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	return os.MkdirAll(dir, 0o700)
 }
 
 // acquirePhotoSlot waits for a free decode slot; false means the wait ran out

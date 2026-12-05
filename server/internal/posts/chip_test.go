@@ -289,13 +289,16 @@ func TestChipClaimCheck(t *testing.T) {
 }
 
 func TestChipHashNeverInAnyResponse(t *testing.T) {
+	// Digits no other test (in this or any package sharing the DB) writes anywhere, so list and gallery
+	// responses that include other tests' rows cannot contain them (story 062 flaky test).
+	const leakChip = "941000099900042"
 	e := newEnv(t)
-	found, _ := e.createApproved(chipPost("found", chipA))
-	lost, _ := e.createApproved(chipPost("lost", chipA))
-	e.chipMsg(found.ID, chipA)
+	found, _ := e.createApproved(chipPost("found", leakChip))
+	lost, _ := e.createApproved(chipPost("lost", leakChip))
+	e.chipMsg(found.ID, leakChip)
 
-	h := chipHash([]byte(testChipKey), chipA)
-	needles := []string{"chip_hmac", chipA, hex.EncodeToString(h), base64.StdEncoding.EncodeToString(h),
+	h := chipHash([]byte(testChipKey), leakChip)
+	needles := []string{"chip_hmac", leakChip, hex.EncodeToString(h), base64.StdEncoding.EncodeToString(h),
 		base64.RawStdEncoding.EncodeToString(h), base64.URLEncoding.EncodeToString(h), base64.RawURLEncoding.EncodeToString(h)}
 	check := func(what string, b []byte) {
 		for _, n := range needles {
@@ -311,7 +314,7 @@ func TestChipHashNeverInAnyResponse(t *testing.T) {
 		check("public get", b)
 		_, b = e.do("GET", "/api/v1/posts/"+id, tok, nil)
 		check("manage get", b)
-		_, b = e.do("PATCH", "/api/v1/posts/"+id, tok, map[string]any{"description": "nova", "chip_number": chipA})
+		_, b = e.do("PATCH", "/api/v1/posts/"+id, tok, map[string]any{"description": "nova", "chip_number": leakChip})
 		check("patch", b)
 		_, b = e.do("POST", "/api/v1/posts/"+id+"/renew", tok, nil)
 		check("renew", b)
@@ -325,7 +328,7 @@ func TestChipHashNeverInAnyResponse(t *testing.T) {
 	_, b = e.do("GET", "/api/v1/reunited", "", nil)
 	check("reunited gallery", b)
 	var created map[string]any
-	c, b := e.do("POST", "/api/v1/posts", "", chipPost("found", chipA))
+	c, b := e.do("POST", "/api/v1/posts", "", chipPost("found", leakChip))
 	if c != 201 {
 		t.Fatalf("create: %d", c)
 	}

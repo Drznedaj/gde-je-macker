@@ -103,7 +103,7 @@ func (e *tenv) post(kind, species string, lat, lon float64) string {
 	err := e.pool.QueryRow(context.Background(), `
 		INSERT INTO posts (kind, species, goes_outside, description, contact, last_seen_point, last_seen_at, manage_token_hash,
 			moderation, alert_due_at, expires_at)
-		VALUES ($1::post_kind, $2::species, 'yes', 'SECRET-DESCRIPTION chip 941000012345678', 'secret@example.org',
+		VALUES ($1::post_kind, $2::species, 'yes', 'SECRET-DESCRIPTION chip 941000055500001', 'secret@example.org',
 			ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography, now(), '\x01', 'approved', now(), now() + interval '30 days')
 		RETURNING id::text`, kind, species, lat, lon).Scan(&id)
 	if err != nil {
@@ -205,7 +205,7 @@ func TestStage1NearbyOnlyWithFiltersAndPayload(t *testing.T) {
 	if h["title"] != "Nestao pas u blizini" {
 		t.Errorf("sr-Latn title = %q", h["title"])
 	}
-	for _, bad := range []string{"SECRET", "secret@", "941000012345678", "44.8", "20.46"} {
+	for _, bad := range []string{"SECRET", "secret@", "941000055500001", "44.8", "20.46"} {
 		if strings.Contains(string(c.payload), bad) {
 			t.Errorf("payload leaks %q: %s", bad, c.payload)
 		}

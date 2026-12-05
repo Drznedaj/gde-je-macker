@@ -129,6 +129,22 @@ paths:
           description: "Rate limited (5 new posts per hour and 20 per day per client, 300 per hour for all clients), or more than 5 chip numbers set by this sender today. Nothing is stored."
           headers:
             Retry-After: { schema: { type: integer }, description: Seconds to wait }
+  /posts/{id}/manage:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Check a manage token (requires manage token)
+      description: >
+        Answers 204 when X-Manage-Token is valid for this post and 401 for anything else (missing, wrong, malformed token, unknown post).
+        It has no side effects: no message is marked read and nothing is logged beyond the route and status. Rate limited to 30 checks per client per hour.
+      security: [ { manageToken: [] } ]
+      responses:
+        "204": { description: The token is valid }
+        "401": { description: Missing or wrong token }
+        "429":
+          description: More than 30 checks from this client in the last hour
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait }
   /posts/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -252,6 +268,7 @@ paths:
             schema: { $ref: "#/components/schemas/OwnerPush" }
       responses:
         "204": { description: Stored (replaces any earlier endpoint) }
+        "400": { description: "A webpush endpoint on a host that is not on the push service allowlist (the value is not echoed)" }
         "401": { description: Missing or wrong token }
         "422": { description: Validation error }
     delete:

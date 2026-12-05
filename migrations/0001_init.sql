@@ -223,6 +223,20 @@ BEGIN
   EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
 END
 $$;
+-- The app role may connect to the app database only: no CONNECT to the maintenance databases through PUBLIC.
+-- The grant comes first because on CI the app database IS "postgres". Guarded: a database that does not exist
+-- cannot be revoked on.
+DO $$
+DECLARE d text;
+BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO macker_app', current_database());
+  FOREACH d IN ARRAY ARRAY['postgres', 'template1'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_database WHERE datname = d) THEN
+      EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', d);
+    END IF;
+  END LOOP;
+END
+$$;
 -- After the first production deploy: every migration that adds a table or sequence must also
 -- GRANT to macker_app (SELECT, INSERT, UPDATE, DELETE / USAGE), or the server cannot use it.
 GRANT USAGE ON SCHEMA public TO macker_app;

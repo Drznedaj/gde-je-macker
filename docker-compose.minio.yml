@@ -7,8 +7,12 @@
 name: gde-je-macker-minio
 services:
   minio:
-    # TODO digest pin: minio/minio is no longer pullable from Docker Hub or quay.io anonymously (checked 2026-12-05),
-    # so no digest could be resolved. Pin it here (tag + @sha256 of the multi-arch index) once the owner picks a source.
+    # TODO digest pin (story 062): minio/minio is no longer pullable from Docker Hub or quay.io anonymously (checked 2026-12-05),
+    # so no digest could be resolved. Best candidate: SeaweedFS (Apache-2.0, maintained, one container with an S3 gateway,
+    # multi-arch index that can be pinned): image chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    # (the "latest" index of 2026-12-05), command "server -dir=/data -s3 -s3.port=9000 -ip.bind=0.0.0.0", credentials via
+    # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY. NOT swapped in yet: it must first be run with `docker compose up` and
+    # `go test ./internal/storage -run S3` (and a PHOTO_STORAGE=s3 upload) to confirm it accepts our SigV4 requests.
     image: minio/minio:latest
     command: server /data
     environment:
