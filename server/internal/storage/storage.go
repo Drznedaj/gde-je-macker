@@ -136,6 +136,12 @@ func LoadConfig(lookup func(string) (string, bool), photoDir string) (Config, er
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("PHOTO_STORAGE=s3 needs %s", strings.Join(missing, ", "))
 	}
+	// Photos and signed requests must not travel in plaintext: plain http is accepted only when
+	// ENV is explicitly development or test (local MinIO). An unset or any other ENV refuses it.
+	if env := strings.ToLower(get("ENV")); env != "development" && env != "test" &&
+		strings.HasPrefix(strings.ToLower(c.Endpoint), "http://") {
+		return Config{}, errors.New("S3_ENDPOINT must be an https:// URL (plain http is allowed only with ENV=development or ENV=test)")
+	}
 	return c, nil
 }
 

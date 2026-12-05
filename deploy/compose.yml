@@ -15,8 +15,8 @@ x-logging: &logging
 
 services:
   caddy:
-    # tag: caddy:2.8-alpine
-    image: caddy:2.8-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
+    # tag: caddy:2.11.9-alpine (multi-arch index digest, checked 2026-12-05)
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     ports:
       - "80:80"
@@ -55,9 +55,12 @@ services:
     # No published ports. Reachable by caddy on "edge"; talks to db on "backend".
     # Explicit allowlist: backup and postgres secrets never reach the app container.
     environment:
-      ENV: ${ENV:-production}
+      # Hard-coded: deploy/.env cannot turn the production checks off (compose.dev.yml sets its own for the dry run).
+      ENV: production
       PORT: "8080"
-      DATABASE_URL: postgres://macker:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@db:5432/macker?sslmode=disable
+      # The app connects as macker_app (data access only, no DDL, no COPY PROGRAM). The owner password
+      # (POSTGRES_PASSWORD) stays with the db container and the migrate/backup/restore scripts.
+      DATABASE_URL: postgres://macker_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in deploy/.env}@db:5432/macker?sslmode=disable
       CHIP_HMAC_KEY: ${CHIP_HMAC_KEY:?set CHIP_HMAC_KEY in deploy/.env}
       PUSH_TOPIC_KEY: ${PUSH_TOPIC_KEY:?set PUSH_TOPIC_KEY in deploy/.env}
       PHOTO_STORAGE: ${PHOTO_STORAGE:-s3}

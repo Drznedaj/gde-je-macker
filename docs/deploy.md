@@ -11,7 +11,7 @@ All commands below run on the VM as the `deploy` user, in `/opt/gde-je-macker`.
 Base images in `deploy/compose.yml` and `server/Dockerfile` are pinned to the multi-arch index digest (`image:tag@sha256:...`); the tag stays in a `# tag:` comment above each line. To bump one (security updates, deliberately, never by floating tags):
 
 ```
-docker buildx imagetools inspect caddy:2.8-alpine
+docker buildx imagetools inspect caddy:2.11.9-alpine
 docker buildx imagetools inspect postgres:16-bookworm
 docker buildx imagetools inspect golang:1.26-alpine
 docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot
@@ -53,7 +53,7 @@ Run this before renting a VM. Never run it against the shared dev database conta
 
 Artifacts: the throwaway `deploy/.env` is gitignored (`.env`). Put everything else in a temp dir (`D=$(mktemp -d)`; use `$D/root.crt` and `$D/key.txt` below) and delete it at the end. `*.key`, `key.txt` and `root.crt` in the repo root are gitignored as a safety net.
 
-1. Create a throwaway `deploy/.env` (gitignored; delete it afterwards): `ENV=dryrun` (the scripts accept `COMPOSE_OVERRIDE` only when `ENV=dryrun` is set explicitly; `compose.dev.yml` still runs the server in production mode), `SITE_DOMAIN=localhost`, `POSTGRES_PASSWORD`, `CHIP_HMAC_KEY` and `PUSH_TOPIC_KEY` (`openssl rand -hex 32` each), a real VAPID pair (`cd server && go run ./cmd/vapid-keygen`; the server will not start without it), dummy `S3_*` values, and `COMPOSE_OVERRIDE=deploy/compose.dev.yml` (makes the scripts use the dev override too).
+1. Create a throwaway `deploy/.env` (gitignored; delete it afterwards): `ENV=dryrun` (the scripts accept `COMPOSE_OVERRIDE` only when `ENV=dryrun` is set explicitly; `compose.dev.yml` still runs the server in production mode), `SITE_DOMAIN=localhost`, `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD` (letters and digits, 16+), `CHIP_HMAC_KEY` and `PUSH_TOPIC_KEY` (`openssl rand -hex 32` each), a real VAPID pair (`cd server && go run ./cmd/vapid-keygen`; the server will not start without it), dummy `S3_*` values, and `COMPOSE_OVERRIDE=deploy/compose.dev.yml` (makes the scripts use the dev override too).
 2. `deploy/compose.dev.yml` is a dev-only override: it renames the project to `gdm-dry` (so volumes never collide), makes the db volume an ordinary throwaway one (production's `gdm_pgdata` is external and needs no creating here) and publishes ports on 127.0.0.1 from `DEV_HTTP_PORT`/`DEV_HTTPS_PORT` (default 8080/8443; set 80/443 if free, because Caddy's http->https redirect assumes the standard ports). Start: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml up -d --build`, then `make deploy-migrate`. A second `make deploy-migrate` must fail with "schema already exists" and change nothing.
 3. Copy Caddy's local root: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml cp caddy:/data/caddy/pki/authorities/local/root.crt "$D/root.crt"`, then `make deploy-verify URL=https://localhost CACERT="$D/root.crt" SKIP_PORT_CHECKS=1`.
 4. Backup and restore: create an age pair (`age-keygen -o "$D/key.txt"`), put the public key in `BACKUP_AGE_RECIPIENT`, point `BACKUP_S3_*` at a local S3 (MinIO, or any stand-in; set `AWS_BIN`/`AGE_BIN` if `aws`/`age` are not on PATH), then `make deploy-backup` and `make deploy-restore-test AGE_IDENTITY="$D/key.txt"`.
@@ -70,7 +70,7 @@ chmod 600 deploy/.env
 
 Owner: the `deploy` user (it runs compose and the backup timer). The file is gitignored. Fill in:
 
-- `ENV=production`, `SITE_DOMAIN`, `POSTGRES_PASSWORD` (`openssl rand -hex 24`).
+- `ENV=production` (compose hard-codes `ENV: production` for the server, so this value cannot weaken it; the scripts read it), `SITE_DOMAIN`, `POSTGRES_PASSWORD` (`openssl rand -hex 24`, the owner role `macker`: db container, migrate, backup, restore) and `POSTGRES_APP_PASSWORD` (a different `openssl rand -hex 24`, letters and digits only, for the role `macker_app` the server connects as).
 - `CHIP_HMAC_KEY` (`openssl rand -hex 32`, 64 characters; the server requires at least 32 bytes).
 - `PUSH_TOPIC_KEY` (`openssl rand -hex 32`; at least 32 bytes; keys the opaque `Topic` header of alert pushes, ADR 0009).
 - `S3_*` for photos (`PHOTO_STORAGE` defaults to `s3` in compose).
@@ -80,7 +80,7 @@ Owner: the `deploy` user (it runs compose and the backup timer). The file is git
 - `ADMIN_TOKEN_HASH`, `ADMIN_BASIC_AUTH_HASH` and optionally `ADMIN_BASIC_AUTH_USER` (see Admin review page).
 - `BACKUP_*` (see Backups).
 
-What the server enforces when `ENV=production` (read from `server/internal/config` and `server/internal/storage`): it refuses to start without `DATABASE_URL` (compose builds it from `POSTGRES_PASSWORD`), `CHIP_HMAC_KEY` and `PUSH_TOPIC_KEY` (each at least 32 bytes, and not the public dev key), and all three `VAPID_*` values, `ANTHROPIC_API_KEY` and `ADMIN_TOKEN_HASH` (64 hex characters; a malformed value is refused in every environment). It refuses incomplete S3 settings only when `PHOTO_STORAGE=s3` (all five `S3_*`). It does NOT enforce that `PHOTO_STORAGE` is `s3` (default is disk, which would fail on the read-only container, so compose defaults it to `s3`), does not check that `SITE_DOMAIN` or `BACKUP_*` exist (compose and the scripts check those), and accepts any value for `POSTGRES_PASSWORD` (compose requires it to be non-empty).
+What the server enforces when `ENV=production` (read from `server/internal/config` and `server/internal/storage`): it refuses to start without `DATABASE_URL` (compose builds it from `POSTGRES_APP_PASSWORD`), `CHIP_HMAC_KEY` and `PUSH_TOPIC_KEY` (each at least 32 bytes, and not the public dev key), and all three `VAPID_*` values, `ANTHROPIC_API_KEY` and `ADMIN_TOKEN_HASH` (64 hex characters; a malformed value is refused in every environment). It refuses incomplete S3 settings only when `PHOTO_STORAGE=s3` (all five `S3_*`), and refuses an `http://` `S3_ENDPOINT` unless `ENV` is explicitly `development` or `test` (https or a bare host name only; `backup.sh` and `restore-test.sh` apply the same rule to `BACKUP_S3_ENDPOINT`). It does NOT enforce that `PHOTO_STORAGE` is `s3` (default is disk, which would fail on the read-only container, so compose defaults it to `s3`), does not check that `SITE_DOMAIN` or `BACKUP_*` exist (compose and the scripts check those), and accepts any value for `POSTGRES_PASSWORD` (compose requires it to be non-empty).
 
 ## Admin review page
 
@@ -88,7 +88,7 @@ The owner approves or rejects held posts and held private messages at `https://<
 
 1. **Caddy password** (`basic_auth` on `/admin*` and `/api/v1/admin/*`). Make a bcrypt hash (the password never goes in a file):
    ```
-   docker run --rm -it caddy:2.8-alpine caddy hash-password
+   docker run --rm -it caddy:2.11.9-alpine caddy hash-password
    ```
    Put it in `deploy/.env` in SINGLE quotes, because it contains `$`: `ADMIN_BASIC_AUTH_HASH='$2a$14$...'`. Single quotes are literal: paste the hash exactly as printed, do not double the `$` (unquoted, compose would read `$14` and the rest as variables and cut the hash short; `$$` escaping is only for unquoted values). Check with `docker compose -f deploy/compose.yml config`: the caddy value is shown with `$` doubled, which is compose's own output escaping. Optional `ADMIN_BASIC_AUTH_USER` (default `admin`). compose and Caddy refuse to start without the hash.
 2. **Admin token** (checked by the Go server, header `X-Admin-Token`). Make a long random token, keep it in your password manager, and put only its SHA-256 in `deploy/.env`:
@@ -114,7 +114,7 @@ To rotate either secret, change the value in `deploy/.env` and run `docker compo
    ```
    bash deploy/migrate.sh
    ```
-   (`make deploy-migrate` does the same.) It applies `migrations/0001_init.sql` in one transaction. It is safe to re-run: if the table `posts` already exists it stops with an error and changes nothing. It never drops anything. Until the first production deploy there is one migration file; after it, every schema change is a new `000N_*.sql` file and applying it needs its own command (add it to this script when the first one exists).
+   (`make deploy-migrate` does the same.) It applies `migrations/0001_init.sql` in one transaction. That file also creates the role `macker_app` (LOGIN, no superuser, no CREATEDB/CREATEROLE) with only SELECT/INSERT/UPDATE/DELETE on the app tables and USAGE on their sequences, and revokes CREATE on the `public` schema from everyone. The file cannot know the password, so the role starts without one (nobody can log in), and `migrate.sh` then sets `POSTGRES_APP_PASSWORD` on it (sent on stdin, never on a command line). Why not a Postgres init script: those run only when the data directory is empty, would need the app password inside the db container, and would leave the role out of the one schema file the tests and CI use. After the first deploy, every new migration that adds a table or sequence must include its own `GRANT SELECT, INSERT, UPDATE, DELETE` (tables) or `GRANT USAGE` (sequences) to `macker_app`; nothing is granted automatically, and the server fails on the new table without it. The migration also revokes TEMPORARY on the database from PUBLIC. The script refuses a missing, non-alphanumeric or shorter-than-16 password before changing anything. If the role ever has to be created in a fresh cluster by hand (disaster restore): run the "macker_app" block of the migration, then `ALTER ROLE macker_app PASSWORD '...'`. It is safe to re-run: if the table `posts` already exists it stops with an error and changes nothing. It never drops anything. Until the first production deploy there is one migration file; after it, every schema change is a new `000N_*.sql` file and applying it needs its own command (add it to this script when the first one exists).
 5. Start everything: `docker compose -f deploy/compose.yml up -d`
 6. Verify from ANOTHER machine (so the closed-port checks mean something): `make deploy-verify URL=https://<domain>`.
 7. Install the backup timer (see Backups) and run one backup and one restore test.
@@ -149,7 +149,11 @@ A rollback never reverses a schema change. If a bad migration ran, restore the l
 
 ## Backups
 
-`bash deploy/backup.sh` runs nightly (02:30 UTC) from a systemd timer: `pg_dump -Fc`, encrypted with `age` to the public key in `BACKUP_AGE_RECIPIENT`, uploaded to `backups/daily/` (and `backups/weekly/`, the first successful backup of each week, so a missed night does not lose the week). It keeps 14 daily and 8 weekly copies. No plaintext dump is written to disk. Use a separate bucket and credentials from the photo bucket. Also turn on object lock (or the provider's lifecycle/versioning rules) for the `backups/` prefix, so a leaked backup key or a bug in the prune step cannot destroy every copy; keep the lock period at least as long as the 8-week retention.
+`bash deploy/backup.sh` runs nightly (02:30 UTC) from a systemd timer: `pg_dump -Fc`, encrypted with `age` to the public key in `BACKUP_AGE_RECIPIENT`, uploaded to `backups/daily/` (and `backups/weekly/`, the first successful backup of each week, so a missed night does not lose the week). It keeps 14 daily and 8 weekly copies. No plaintext dump is written to disk. Use a separate bucket and credentials from the photo bucket. **Required host-setup step:** turn on object lock (or versioning with a lifecycle rule that keeps non-current versions) on the backups bucket, with a retention of at least 8 weeks. Without it the VM's own backup key can delete every backup, so a compromised VM could wipe them. Check it is on before the first production backup (`deploy/host-setup.md`). `backup.sh` refuses an `http://` `BACKUP_S3_ENDPOINT`.
+
+Failure and silence alerts (no paid service):
+- A failed run starts `gdm-backup-failed.service` (`OnFailure=`), which writes a `BACKUP FAILED` line at priority `crit` to the journal: `journalctl -t gdm-backup-failed`.
+- A dead-man check catches what `OnFailure=` cannot (timer stopped, VM down): create a free check at healthchecks.io (period 1 day, grace a few hours), put its https ping URL in `BACKUP_HEALTHCHECK_URL` (optional). `backup.sh` pings it only after a fully successful run, and healthchecks.io emails you when the pings stop.
 
 Set up (once):
 
@@ -157,7 +161,7 @@ Set up (once):
 # on your own machine, keep the private key offline (password manager, USB stick):
 age-keygen -o gdm-backup-key.txt      # prints the public key "age1..."; put that in BACKUP_AGE_RECIPIENT
 # on the VM:
-sudo cp deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup.timer /etc/systemd/system/
+sudo cp deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup-failed.service deploy/systemd/gdm-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now gdm-backup.timer
 systemctl list-timers gdm-backup.timer
@@ -179,7 +183,14 @@ Real disaster restore: stop `server`, create an empty database, `pg_restore --no
 
 ## Logs
 
-- Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs --no-log-prefix caddy | bash deploy/count-log-ips.sh` must print 0 (it catches raw IPv4 and IPv6 addresses, including short forms like `::1`, not only the `remote_ip` field; the pattern lives only in that script). The query string is kept (map viewport and paging only).
+- Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs --no-log-prefix caddy | bash deploy/count-log-ips.sh` must print 0 (it catches raw IPv4 and IPv6 addresses, including short forms like `::1`, not only the `remote_ip` field; the pattern lives only in that script). The query string is dropped too (the path only is logged): after "near me" the map bbox is centred on the device, so a logged bbox would be a device location.
+- `backup.sh` and `restore-test.sh` read only the values they need from `deploy/.env` (the `BACKUP_*` ones and a few optional settings), not the whole file, so the database, admin and API secrets never reach `aws`, `age` or `docker` as environment variables.
+- Production serves only what the app needs from `web/`: `fixtures/`, `tests/`, `tools/`, `README.md` and the vendor checksum file answer 404 (Caddyfile `@devonly`), so `?mock=1` has no data to load.
+
+## Accepted risks
+
+- Caddy runs as root inside its container (A4-L7): it needs to own `/data` and bind 80/443; every capability except `NET_BIND_SERVICE` is dropped, the filesystem is read-only and `no-new-privileges` is set. A non-root Caddy would add little on top of that.
+- No throttle on the admin `basic_auth` at the edge (A4-L9): the password is a bcrypt hash, and the server's own lockout (5 wrong admin tokens in 15 minutes blocks the client for 15 minutes) covers the second lock.
 - The Go server logs without bodies, query strings, paths or client addresses.
 - Docker rotates container logs: `json-file`, 10 MB x 3 files per container. Read them with `docker compose -f deploy/compose.yml logs --tail 100 server`.
 
@@ -194,5 +205,6 @@ The web app has no inline scripts or styles and no external origins, so no `unsa
 - `VAPID_*`: see `docs/push.md`. Rotating them invalidates existing push subscriptions (devices must re-subscribe).
 - `CHIP_HMAC_KEY`: it cannot be rotated without losing chip matches. Stored microchip hashes were computed with the old key, and the original numbers are not kept, so they cannot be re-hashed. Treat it as permanent; back it up in a password manager.
 - `POSTGRES_PASSWORD`: change it with `ALTER USER macker PASSWORD '...'` inside the `db` container, then update `deploy/.env` and `docker compose -f deploy/compose.yml up -d`. Changing only the env var does not change an existing database.
+- `POSTGRES_APP_PASSWORD`: same way, with `ALTER ROLE macker_app PASSWORD '...'` (letters and digits only), then update `deploy/.env` and run `up -d` so the server restarts with the new URL.
 - S3 and backup keys: create new keys at the provider, update `deploy/.env`, `up -d` (and nothing to do for the timer, it reads the file on each run), then revoke the old keys.
 - Age backup key: generate a new pair, put the new public key in `BACKUP_AGE_RECIPIENT`; keep the old private key until the old backups age out (8 weeks).

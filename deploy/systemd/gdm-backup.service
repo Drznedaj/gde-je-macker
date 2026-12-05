@@ -3,6 +3,8 @@ Description=Gde je Macker nightly database backup
 After=docker.service network-online.target
 Wants=network-online.target
 Requires=docker.service
+# A failed run starts gdm-backup-failed.service, which writes an unmistakable line to the journal.
+OnFailure=gdm-backup-failed.service
 
 [Service]
 Type=oneshot

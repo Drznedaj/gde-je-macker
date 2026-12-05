@@ -7,6 +7,8 @@
 name: gde-je-macker-minio
 services:
   minio:
+    # TODO digest pin: minio/minio is no longer pullable from Docker Hub or quay.io anonymously (checked 2026-12-05),
+    # so no digest could be resolved. Pin it here (tag + @sha256 of the multi-arch index) once the owner picks a source.
     image: minio/minio:latest
     command: server /data
     environment:

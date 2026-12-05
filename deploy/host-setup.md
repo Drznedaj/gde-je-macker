@@ -64,8 +64,10 @@ systemctl enable --now docker
 ## 5. Backup tools
 
 ```
-apt-get install -y age awscli git netcat-openbsd
+apt-get install -y age awscli curl git netcat-openbsd
 ```
+
+**Required: protect the backups bucket.** In the provider's console, create a bucket (or key) used only for backups and turn on object lock (or versioning plus a lifecycle rule that keeps non-current versions) with a retention of at least 8 weeks, before the first backup runs. The backup key lives on this VM; without the lock, anyone who takes over the VM can delete every backup with it. The age private key stays offline. Optionally create a free healthchecks.io check (period 1 day) and keep its ping URL for `BACKUP_HEALTHCHECK_URL` in `deploy/.env` (docs/deploy.md, "Backups").
 
 (If `awscli` is not available as v2 on your release, install AWS CLI v2 from the official zip; `backup.sh` works with either.)
 

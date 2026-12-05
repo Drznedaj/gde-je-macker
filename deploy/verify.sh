@@ -78,6 +78,12 @@ else
   pass "missing media leaks no internals"
 fi
 
+# 5b. Development-only files in web/ are not served.
+for p in fixtures/posts.json tests/helpers.test.mjs tools/run-tests.mjs README.md; do
+  c=$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' "$URL/$p" 2>/dev/null || true)
+  if [ "$c" = "404" ]; then pass "dev-only file /$p answers 404"; else fail "dev-only file /$p answers 404" "got: ${c:-no answer}"; fi
+done
+
 # 6. Optional: basemap answers byte ranges (only if tiles were copied to the VM).
 tcode=$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' -r 0-99 "$URL/tiles/serbia.pmtiles" 2>/dev/null || true)
 case "$tcode" in
