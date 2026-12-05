@@ -41,7 +41,9 @@ therefore makes every existing subscription unusable: push services reject sends
 
 - 201: delivered to the push service. 404 or 410: the subscription is gone and gets deleted. 413: logged and
   dropped, subscription kept. 429 and 5xx: retried (1 s, 2 s, or the `Retry-After` value up to 30 s), 3 tries at most.
+- Alert sends (story 059) make at most 2 tries with a 1 s backoff and never wait on `Retry-After`; a send is over after 25 s at the latest. The `Topic` header of an alert is `base64url(HMAC-SHA256(PUSH_TOPIC_KEY, post id))` cut to 32 characters, so the push service cannot link it to a post (ADR 0009). `PUSH_TOPIC_KEY` (at least 32 bytes, `openssl rand -hex 32`) is required in production.
 - Each request times out after 10 s. `TTL` is 24 h and `Urgency` is `high` for owner push.
+- Only these push-service hosts are contacted (registration and the sender both check, list in `server/internal/push/allowlist.go`): `fcm.googleapis.com` (Chrome, Edge, Brave, Samsung), `*.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari), `*.notify.windows.com` (WNS). Other hosts are refused with 400 at registration. In `?mock=1` web mode nothing reaches the server, and development uses the real browser endpoints, which are all on the list.
 - Only https endpoints on public addresses are contacted (loopback, private, link-local, CGNAT, benchmarking, documentation, reserved, NAT64, 6to4, Teredo and multicast ranges are refused); redirects are not followed.
 - Logs contain the push service host and status only, never the endpoint URL, keys or payload.
 - Payloads hold the notification type, post id and a short Serbian title; at most 3993 bytes.
@@ -51,7 +53,8 @@ therefore makes every existing subscription unusable: push services reject sends
 - Flag `ALERTS_OPT_IN` (true/false). Default: on (since story 056, when the alert fan-out shipped; the deploy files set it to true, and the server itself defaults to on when `ENV` is `development` or `test`). It still needs the VAPID keys; without them it stays off. Set `ALERTS_OPT_IN=false` to turn both the opt-in and the alerts worker off.
 - With the flag off, `POST`/`DELETE /api/v1/alerts/subscriptions` answer 404. The web reads the flag from `alerts_opt_in` in `GET /api/v1/push/vapid-key`.
 - `POST` upserts by endpoint (cell, lang, species filter, keys, `last_seen`); `DELETE` removes by endpoint (204 either way). Web Push only, exactly one precision-6 geohash cell; the exact home point never leaves the device.
-- Registration checks: https endpoint on port 443, at most 2048 chars, no credentials, no localhost or single-label or internal host, IP literals must be public (the sender also refuses non-public addresses at connect time); `p256dh` a valid 65-byte P-256 point, `auth` 16 bytes. A 400 never echoes the endpoint.
-- Rate limit: 20 registrations per client address per hour (429). Only a salted hash of the address (IPv6 by /64) is kept, in memory, reset on restart. Behind a proxy set `TRUSTED_PROXIES`.
+- Registration checks: the endpoint host must be on the allowlist above (lookalikes, userinfo and IP literals are refused), https endpoint on port 443, at most 2048 chars, no credentials, no localhost or single-label or internal host, IP literals must be public (the sender also refuses non-public addresses at connect time); `p256dh` a valid 65-byte P-256 point, `auth` 16 bytes. A 400 never echoes the endpoint.
+- Rate limit: 20 registrations per client address per hour, and 80 per IPv6 /48 per hour (429). Only a salted hash of the address (IPv6 by /64 and /48) is kept, in memory, reset on restart. Behind a proxy set `TRUSTED_PROXIES`.
+- At most 2,000 subscriptions per cell; a registration beyond it answers 429 (`cell_full`). Existing subscriptions are never evicted, and one already in the cell can still refresh.
 - A daily sweep deletes subscriptions whose `last_seen` is older than 60 days; devices refresh by re-posting at most once a day.
 - Logs never contain endpoints, keys or cells.

@@ -41,10 +41,10 @@ const (
 	// Photo loads have their own, higher bucket (a queue of 20 posts with 10 photos each is
 	// 200 loads). They still need the token, and wrong tokens still count toward the lockout.
 	mediaPerMinute = 600
-	failsToBlock = 5
-	failWindow   = 15 * time.Minute
-	blockFor     = 15 * time.Minute
-	reqWindow    = time.Minute
+	failsToBlock   = 5
+	failWindow     = 15 * time.Minute
+	blockFor       = 15 * time.Minute
+	reqWindow      = time.Minute
 
 	maxKeys     = 10000
 	maxBodySize = 4 << 10
@@ -69,6 +69,19 @@ func ParseTokenHash(s string) ([sha256.Size]byte, error) {
 	}
 	copy(out[:], b)
 	return out, nil
+}
+
+// RejectWeakTokenHash refuses the hash of an obvious token. Strength cannot be
+// checked from a hash, so this only catches the lazy choices; docs/deploy.md
+// documents `openssl rand -hex 24` as the one way to make the token.
+func RejectWeakTokenHash(h [sha256.Size]byte) error {
+	for _, weak := range []string{"", "admin", "password", "token", "changeme"} {
+		sum := sha256.Sum256([]byte(weak))
+		if subtle.ConstantTimeCompare(h[:], sum[:]) == 1 {
+			return errors.New("ADMIN_TOKEN_HASH is the hash of an obvious token; make one with `openssl rand -hex 24`")
+		}
+	}
+	return nil
 }
 
 // Handler serves the admin routes.
@@ -181,6 +194,21 @@ func (l *limiter) admit(key string, now time.Time, media bool) time.Duration {
 	return 0
 }
 
+// evictOldestBlock drops the block that ends soonest (the oldest one).
+func (l *limiter) evictOldestBlock() {
+	var oldest string
+	var at time.Time
+	first := true
+	for k, until := range l.blocked {
+		if first || until.Before(at) {
+			oldest, at, first = k, until, false
+		}
+	}
+	if !first {
+		delete(l.blocked, oldest)
+	}
+}
+
 // fail records a wrong token and reports whether the client is now blocked.
 func (l *limiter) fail(key string, now time.Time) bool {
 	l.mu.Lock()
@@ -191,9 +219,13 @@ func (l *limiter) fail(key string, now time.Time) bool {
 	ts := append(within(l.fails[key], now.Add(-failWindow)), now)
 	l.fails[key] = ts
 	if len(ts) >= failsToBlock {
-		if len(l.blocked) < maxKeys {
-			l.blocked[key] = now.Add(blockFor)
+		if _, ok := l.blocked[key]; !ok && len(l.blocked) >= maxKeys {
+			l.prune(now)
+			if len(l.blocked) >= maxKeys {
+				l.evictOldestBlock() // never let a new offender through unblocked
+			}
 		}
+		l.blocked[key] = now.Add(blockFor)
 		delete(l.fails, key)
 		return true
 	}

@@ -11,14 +11,14 @@ version: 1
 clamp_m: { min: 100, max: 4000 }
 stage2_after_hours: 24
 base:
-  cat_indoor_only: { stage1_m: 200, stage2_m: 400 }
-  cat_outdoor: { stage1_m: 500, stage2_m: 1000 }
-  dog: { stage1_m: 800, stage2_m: 1600 }
+  cat_indoor_only: { stage1_m: 200, stage2_m: 400, evidence: test }
+  cat_outdoor: { stage1_m: 500, stage2_m: 1000, evidence: test }
+  dog: { stage1_m: 800, stage2_m: 1600, evidence: test }
 multipliers:
-  cat_intact_male: { value: 2 }
-  dog_rural: { value: 3 }
-  cat_rural: { value: 1.5 }
-  dog_sex: { value: 1.1 }
+  cat_intact_male: { value: 2, evidence: test }
+  dog_rural: { value: 3, evidence: test }
+  cat_rural: { value: 1.5, evidence: test }
+  dog_sex: { value: 1.1, evidence: test }
 `
 
 func mustParse(t *testing.T, s string) *Config {
@@ -86,10 +86,15 @@ func TestParseErrors(t *testing.T) {
 	tests := map[string]string{
 		"min > max":       strings.Replace(synth, "min: 100, max: 4000", "min: 5000, max: 4000", 1),
 		"missing clamp":   strings.Replace(synth, "clamp_m: { min: 100, max: 4000 }", "", 1),
-		"missing dog":     strings.Replace(synth, "  dog: { stage1_m: 800, stage2_m: 1600 }\n", "", 1),
-		"missing mult":    strings.Replace(synth, "  dog_sex: { value: 1.1 }\n", "", 1),
+		"missing dog":     strings.Replace(synth, "  dog: { stage1_m: 800, stage2_m: 1600, evidence: test }\n", "", 1),
+		"missing mult":    strings.Replace(synth, "  dog_sex: { value: 1.1, evidence: test }\n", "", 1),
 		"stage2 < stage1": strings.Replace(synth, "stage2_m: 1600", "stage2_m: 100", 1),
 		"not yaml":        "{{{",
+		"unknown key":     strings.Replace(synth, "stage2_after_hours: 24", "stage2_after_hours: 24\nstage2_after_hourz: 1", 1),
+		"unknown field":   strings.Replace(synth, "dog_sex: { value: 1.1, evidence: test }", "dog_sex: { value: 1.1, evidence: test, extra: 1 }", 1),
+		"empty evidence":  strings.Replace(synth, "dog: { stage1_m: 800, stage2_m: 1600, evidence: test }", "dog: { stage1_m: 800, stage2_m: 1600 }", 1),
+		"empty mult evid": strings.Replace(synth, "dog_sex: { value: 1.1, evidence: test }", "dog_sex: { value: 1.1, evidence: ' ' }", 1),
+		"stage2 hours 0":  strings.Replace(synth, "stage2_after_hours: 24", "stage2_after_hours: 0", 1),
 	}
 	for name, s := range tests {
 		t.Run(name, func(t *testing.T) {

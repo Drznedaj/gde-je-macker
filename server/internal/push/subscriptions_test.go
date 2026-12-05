@@ -65,7 +65,7 @@ func goodBody(t *testing.T) map[string]any {
 	_, _ = rand.Read(auth)
 	return map[string]any{
 		"transport": "webpush",
-		"endpoint":  "https://push.example.com/send/abc123secret",
+		"endpoint":  "https://fcm.googleapis.com/send/abc123secret",
 		"p256dh":    base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes()),
 		"auth":      base64.RawURLEncoding.EncodeToString(auth),
 		"cells":     []string{"srywce"},
@@ -119,11 +119,11 @@ func TestSubscribeValidationTable(t *testing.T) {
 		}, true},
 		{"fcm", func(m map[string]any) { m["transport"] = "fcm" }, false},
 		{"no transport", func(m map[string]any) { delete(m, "transport") }, false},
-		{"http endpoint", func(m map[string]any) { m["endpoint"] = "http://push.example.com/x" }, false},
+		{"http endpoint", func(m map[string]any) { m["endpoint"] = "http://fcm.googleapis.com/x" }, false},
 		{"empty endpoint", func(m map[string]any) { m["endpoint"] = "" }, false},
-		{"endpoint too long", func(m map[string]any) { m["endpoint"] = "https://push.example.com/" + strings.Repeat("a", 2048) }, false},
+		{"endpoint too long", func(m map[string]any) { m["endpoint"] = "https://fcm.googleapis.com/" + strings.Repeat("a", 2048) }, false},
 		{"endpoint 2048 ok", func(m map[string]any) {
-			m["endpoint"] = "https://push.example.com/" + strings.Repeat("a", 2048-len("https://push.example.com/"))
+			m["endpoint"] = "https://fcm.googleapis.com/" + strings.Repeat("a", 2048-len("https://fcm.googleapis.com/"))
 		}, true},
 		{"loopback ip", func(m map[string]any) { m["endpoint"] = "https://127.0.0.1/x" }, false},
 		{"private ip", func(m map[string]any) { m["endpoint"] = "https://10.1.2.3/x" }, false},
@@ -132,9 +132,16 @@ func TestSubscribeValidationTable(t *testing.T) {
 		{"localhost", func(m map[string]any) { m["endpoint"] = "https://localhost/x" }, false},
 		{"single label", func(m map[string]any) { m["endpoint"] = "https://intranet/x" }, false},
 		{"internal suffix", func(m map[string]any) { m["endpoint"] = "https://svc.internal/x" }, false},
-		{"userinfo", func(m map[string]any) { m["endpoint"] = "https://user:pw@push.example.com/x" }, false},
-		{"odd port", func(m map[string]any) { m["endpoint"] = "https://push.example.com:8443/x" }, false},
-		{"public ip literal", func(m map[string]any) { m["endpoint"] = "https://8.8.8.8/x" }, true},
+		{"userinfo", func(m map[string]any) { m["endpoint"] = "https://user:pw@fcm.googleapis.com/x" }, false},
+		{"odd port", func(m map[string]any) { m["endpoint"] = "https://fcm.googleapis.com:8443/x" }, false},
+		{"public ip literal", func(m map[string]any) { m["endpoint"] = "https://8.8.8.8/x" }, false},
+		{"unlisted host", func(m map[string]any) { m["endpoint"] = "https://push.example.com/x" }, false},
+		{"lookalike suffix", func(m map[string]any) { m["endpoint"] = "https://fcm.googleapis.com.evil.tld/x" }, false},
+		{"lookalike prefix", func(m map[string]any) { m["endpoint"] = "https://evilfcm.googleapis.com/x" }, false},
+		{"userinfo trick", func(m map[string]any) { m["endpoint"] = "https://fcm.googleapis.com@evil.tld/x" }, false},
+		{"firefox", func(m map[string]any) { m["endpoint"] = "https://updates.push.services.mozilla.com/wpush/v2/x" }, true},
+		{"windows", func(m map[string]any) { m["endpoint"] = "https://db5p.notify.windows.com/x" }, true},
+		{"safari", func(m map[string]any) { m["endpoint"] = "https://web.push.apple.com/x" }, true},
 		{"p256dh short", func(m map[string]any) { m["p256dh"] = base64.RawURLEncoding.EncodeToString([]byte{4, 1, 2}) }, false},
 		{"p256dh not on curve", func(m map[string]any) {
 			b := make([]byte, 65)
@@ -262,7 +269,7 @@ func TestSubscribeRateLimit(t *testing.T) {
 
 func TestUnsubscribeRateLimit(t *testing.T) {
 	e := newAlertsEnv(t)
-	body := map[string]string{"endpoint": "https://push.example.com/x"}
+	body := map[string]string{"endpoint": "https://fcm.googleapis.com/x"}
 	for i := 0; i < 20; i++ {
 		if rec := e.do("DELETE", body, "192.0.2.60:1"); rec.Code != 204 {
 			t.Fatalf("request %d: %d", i, rec.Code)
@@ -282,7 +289,7 @@ func TestUnsubscribeRateLimit(t *testing.T) {
 }
 
 func TestLimiterFullTableDoesNotLockOut(t *testing.T) {
-	l := newRegLimiter()
+	l := newRegLimiter(regsPerIPPerHour)
 	now := time.Now()
 	for i := 0; i < maxLimiterKeys; i++ {
 		l.hits["k"+strconv.Itoa(i)] = []time.Time{now.Add(time.Duration(i) * time.Millisecond)}
