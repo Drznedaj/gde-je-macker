@@ -30,7 +30,9 @@ func TestAppRoleCannotEscapeTheApp(t *testing.T) {
 	default:
 		t.Skipf("refusing to run: host %q is not local", u.Hostname())
 	}
-	if os.Getenv("ENV") == "production" || (name != "macker" && !strings.HasPrefix(name, "macker_wt_") && !strings.HasPrefix(name, "macker_test")) {
+	// CI runs against a throwaway local service container whose database is called "postgres".
+	ciDB := name == "postgres" && os.Getenv("CI") == "true"
+	if os.Getenv("ENV") == "production" || (!ciDB && name != "macker" && !strings.HasPrefix(name, "macker_wt_") && !strings.HasPrefix(name, "macker_test")) {
 		t.Skipf("refusing to run: ENV or database name %q is not a dev/test setup", name)
 	}
 	u.User = url.UserPassword("macker_app", "macker_app")
