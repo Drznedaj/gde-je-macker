@@ -49,6 +49,18 @@ func (c *createLimits) allow(r *http.Request, trusted []netip.Prefix, now time.T
 	return "", true
 }
 
+// refund gives back the slots taken by allow for this request, for a post that
+// was then refused or not stored.
+func (c *createLimits) refund(r *http.Request, trusted []netip.Prefix) {
+	if c == nil {
+		return
+	}
+	k64, k48 := c.hour.clientKeys(r, trusted)
+	c.hour.refundK("-", k64, k48)
+	c.day.refundK("-", k64, k48)
+	c.global.refund("global", "-")
+}
+
 // newEditLimits counts edits and renews per post per day (keyed by post id).
 func newEditLimits() *msgLimits {
 	l := newMsgLimits()

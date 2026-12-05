@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -190,7 +192,73 @@ func TestPhotoCheapChecksDoNotTakeALimiterSlot(t *testing.T) {
 	}
 }
 
-func TestUploadSemaphoreIsFourAndTakenBeforeParsing(t *testing.T) {
+func TestStalledUploadBodiesDoNotTakeSlots(t *testing.T) {
+	h, mux := photoHandler(t)
+	h.SetPhotoConcurrency(4)
+	h.photoLimits.perClient = 100
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	var pipes []*io.PipeWriter
+	defer func() {
+		for _, pw := range pipes {
+			pw.Close()
+		}
+	}()
+	for i := 0; i < 4; i++ {
+		pr, pw := io.Pipe()
+		pipes = append(pipes, pw)
+		req, _ := http.NewRequest("POST", srv.URL+"/photos", pr)
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=xx")
+		go func() {
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		pw.Write([]byte("--xx\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.jpg\"\r\n\r\npartial"))
+	}
+	time.Sleep(100 * time.Millisecond) // the four handlers are now blocked reading their bodies
+	if len(h.photoSem) != 0 {
+		t.Fatalf("%d slots held by stalled bodies", len(h.photoSem))
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "cat.jpg")
+	fw.Write(jpegBytes(t))
+	mw.Close()
+	resp, err := http.Post(srv.URL+"/photos", mw.FormDataContentType(), &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("5th upload while 4 bodies stall: %d", resp.StatusCode)
+	}
+}
+
+func TestRefusedPostGivesBackCreateSlots(t *testing.T) {
+	h := &Handler{log: quiet, now: time.Now, trusted: defaultTrusted, createLim: newCreateLimits(), chipSets: newChipSetLimits()}
+	mux := http.NewServeMux()
+	h.Mount(mux)
+	for i := 0; i < chipAttemptsPerDay; i++ {
+		h.chipSets.allow(reqFrom("203.0.113.7:1"), nil, "", time.Now())
+	}
+	p := validPost()
+	p["chipped"], p["chip_number"] = "yes", "123456789012345"
+	b, _ := json.Marshal(p)
+	req := httptest.NewRequest("POST", "/posts", bytes.NewReader(b))
+	req.RemoteAddr = "203.0.113.7:2"
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("got %d", rec.Code)
+	}
+	k := h.createLim.hour.clientKey(reqFrom("203.0.113.7:1"), nil)
+	if n := len(h.createLim.hour.client[k]) + len(h.createLim.day.client[k]) + len(h.createLim.global.post["global"]); n != 0 {
+		t.Errorf("create slots not given back: %d", n)
+	}
+}
+
+func TestUploadSemaphoreIsFourAndHeldOnlyForDecode(t *testing.T) {
 	if n := cap(New(nil, nil, quiet).photoSem); n != 4 {
 		t.Fatalf("default concurrency = %d, want 4", n)
 	}

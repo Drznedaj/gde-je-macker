@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -30,9 +31,11 @@ const (
 	photoReadDeadline  = 60 * time.Second
 	photoWriteDeadline = 60 * time.Second
 
-	// Parsing and decoding an upload is memory-hungry, so only a few run at
-	// once; the rest wait up to photoQueueWait and then get 503.
+	// Decoding an upload is memory-hungry, so only a few run at once; the rest
+	// wait up to photoQueueWait and then get 503. The body is read before a
+	// slot is taken, with at most uploadMemory kept in memory.
 	defaultPhotoConcurrency = 4
+	uploadMemory            = 1 << 20
 	photoQueueWait          = 5 * time.Second
 	// Per-client uploads per hour (in memory, hashed key, never logged).
 	photosPerClient = 30
@@ -226,18 +229,18 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// The slot is taken before the multipart body is parsed: at most
-	// photoSem uploads are buffered and decoded at the same time.
-	if !h.acquirePhotoSlot(r.Context()) {
-		refund()
-		w.Header().Set("Retry-After", "5")
-		writeErr(w, http.StatusServiceUnavailable, "busy")
-		return
-	}
-	defer h.releasePhotoSlot()
-
+	// Read the body first, with a small in-memory part (the rest spills to
+	// temp files) and no slot held: a slow or stalled client cannot block
+	// other uploads. Only the decode below takes a slot.
 	r.Body = http.MaxBytesReader(w, r.Body, photos.MaxUploadBytes+(1<<20))
-	file, _, err := r.FormFile("file")
+	err := r.ParseMultipartForm(uploadMemory)
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	var file multipart.File
+	if err == nil {
+		file, _, err = r.FormFile("file")
+	}
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -248,6 +251,13 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+	if !h.acquirePhotoSlot(r.Context()) {
+		refund()
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	defer h.releasePhotoSlot()
 	res, err := photos.Process(file)
 	switch {
 	case errors.Is(err, photos.ErrTooLarge):
@@ -400,6 +410,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if v.chipDigits != "" && !h.chipSets.allow(r, h.trusted, "", h.now()) {
+		h.createLim.refund(r, h.trusted) // a refused post must not use up the create quota
 		w.Header().Set("Retry-After", "86400")
 		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
@@ -408,9 +419,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var ve validationError
 	switch {
 	case errors.As(err, &ve):
+		h.createLim.refund(r, h.trusted)
 		writeValidation(w, ve.fields)
 		return
 	case err != nil:
+		h.createLim.refund(r, h.trusted)
 		h.internal(w, "create post failed", err)
 		return
 	}
