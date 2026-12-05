@@ -41,9 +41,15 @@ type Config struct {
 	VAPIDPrivateKey string
 	VAPIDSubject    string
 
+	// PushTopicKey keys the HMAC that makes the Web Push Topic header opaque
+	// (PUSH_TOPIC_KEY, at least 32 bytes). Required unless ENV is explicitly
+	// development or test, which get a fixed public dev key. Never log it.
+	PushTopicKey []byte
+
 	// AlertsOptIn turns on the alerts subscription endpoints and the web entry
-	// point (ALERTS_OPT_IN, true/false). Default: on only with an explicit
-	// ENV=development or test, off everywhere else. Needs VAPID keys to take effect.
+	// point, and also gates the alert fan-out worker (ALERTS_OPT_IN, true/false).
+	// Default: on only with an explicit ENV=development or test, off everywhere
+	// else. Needs VAPID keys to take effect.
 	AlertsOptIn bool
 
 	ReadHeaderTimeout time.Duration
@@ -66,6 +72,10 @@ const (
 	// devChipKey is public on purpose: it only exists so development works
 	// without setup. Production refuses to start without a real key.
 	devChipKey = "dev-only-chip-hmac-key-not-a-secret-0001"
+
+	// MinTopicKeyBytes is the shortest accepted PUSH_TOPIC_KEY.
+	MinTopicKeyBytes = 32
+	devTopicKey      = "dev-only-push-topic-key-not-a-secret-0001"
 )
 
 // Load reads configuration using the given lookup function (os.LookupEnv in production).
@@ -147,6 +157,19 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		c.ChipHMACKey = []byte(devChipKey)
 	} else {
 		return Config{}, errors.New("CHIP_HMAC_KEY is required unless ENV=development or test is set explicitly")
+	}
+	if k := get("PUSH_TOPIC_KEY", ""); k != "" {
+		if len(k) < MinTopicKeyBytes {
+			return Config{}, fmt.Errorf("PUSH_TOPIC_KEY must be at least %d bytes", MinTopicKeyBytes)
+		}
+		if k == devTopicKey && !explicitDev {
+			return Config{}, errors.New("PUSH_TOPIC_KEY is the public dev key; set a real secret outside ENV=development or test")
+		}
+		c.PushTopicKey = []byte(k)
+	} else if explicitDev {
+		c.PushTopicKey = []byte(devTopicKey)
+	} else {
+		return Config{}, errors.New("PUSH_TOPIC_KEY is required unless ENV=development or test is set explicitly")
 	}
 	c.VAPIDPublicKey = get("VAPID_PUBLIC_KEY", "")
 	c.VAPIDPrivateKey = get("VAPID_PRIVATE_KEY", "")

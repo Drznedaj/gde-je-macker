@@ -3,6 +3,9 @@ package push
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -24,11 +27,33 @@ const (
 	requestTimeout = 10 * time.Second
 	baseBackoff    = time.Second
 	maxRetryWait   = 30 * time.Second
+
+	// Alert sends (Options.Alert): at most 2 tries, one short backoff, and
+	// Retry-After is ignored, so one send takes at most
+	// 2*requestTimeout + alertBackoff = 21 s (ADR 0009).
+	alertAttempts = 2
+	alertBackoff  = time.Second
+	// AlertSendBudget bounds one whole alert send; callers use it as the context timeout.
+	AlertSendBudget = alertAttempts*requestTimeout + alertBackoff + 4*time.Second
 )
 
 // ErrPayloadTooLarge is returned after the push service answered 413. The
 // subscription is still valid, so it is not deleted.
 var ErrPayloadTooLarge = errors.New("push payload rejected as too large")
+
+// ErrDefinite marks a failure where the message was certainly not delivered:
+// a 4xx answer other than 429, or a connection that was refused (or blocked)
+// before any bytes were sent. Use IsDefinite to test for it.
+var ErrDefinite = errors.New("definite failure")
+
+// IsDefinite reports whether err is a definite failure (nothing was delivered),
+// as opposed to a timeout or 5xx where the push service may still deliver.
+func IsDefinite(err error) bool {
+	return errors.Is(err, ErrDefinite) || errors.Is(err, posts.ErrPushGone) || errors.Is(err, ErrPayloadTooLarge)
+}
+
+// errNoConn is returned by post when no connection was made (refused or blocked).
+var errNoConn = errors.New("no connection")
 
 // Sender delivers Web Push messages. It implements posts.Pusher.
 type Sender struct {
@@ -40,17 +65,25 @@ type Sender struct {
 	client *http.Client
 	signer *signer
 	log    *slog.Logger
-	now    func() time.Time
-	sleep  func(ctx context.Context, d time.Duration) error
+	// allow vets an endpoint before connecting (nil = no check, tests only).
+	allow func(endpoint string) bool
+	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 var _ posts.Pusher = (*Sender)(nil)
 
 // New returns a Sender with owner-push defaults (TTL 24 h, urgency high). The
-// HTTP client refuses to connect to non-public addresses, because endpoints are
+// HTTP client refuses to connect to non-public addresses, and the sender only
+// connects to known push-service hosts (AllowedEndpoint), because endpoints are
 // supplied by clients.
 func New(keys Keys, subject string, log *slog.Logger) (*Sender, error) {
-	return newSender(keys, subject, log, guardedClient())
+	s, err := newSender(keys, subject, log, guardedClient())
+	if err != nil {
+		return nil, err
+	}
+	s.allow = AllowedEndpoint
+	return s, nil
 }
 
 func newSender(keys Keys, subject string, log *slog.Logger, c *http.Client) (*Sender, error) {
@@ -137,6 +170,9 @@ type Options struct {
 	// Topic replaces an undelivered earlier message with the same topic (RFC 8030
 	// section 5.4): at most 32 characters of the URL-safe base64 alphabet.
 	Topic string
+	// Alert marks a lost-pet alert: at most 2 tries, a 1 s backoff, and
+	// Retry-After is never waited on. Owner messages leave it false.
+	Alert bool
 }
 
 // AlertPayload is the whole payload of a lost-pet alert (story 056). It never
@@ -147,8 +183,15 @@ type AlertPayload struct {
 	Title  string `json:"title"`
 }
 
-// TopicFor turns a post id (UUID) into a valid Topic header value: the 32 hex digits.
-func TopicFor(postID string) string { return strings.ReplaceAll(postID, "-", "") }
+// TopicFor turns a post id into the Topic header value: the HMAC-SHA256 of the
+// id under the server secret PUSH_TOPIC_KEY, base64url, cut to 32 characters.
+// It is stable per post, so a newer message replaces an undelivered older one,
+// but the push service cannot map it back to a post (ADR 0009).
+func TopicFor(key []byte, postID string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(postID))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))[:32]
+}
 
 func validTopic(t string) bool {
 	if t == "" || len(t) > 32 {
@@ -174,6 +217,11 @@ func (s *Sender) SendWith(ctx context.Context, to posts.OwnerPush, payload []byt
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return errors.New("push: endpoint must be an https URL")
 	}
+	if s.allow != nil && !s.allow(to.Endpoint) {
+		// Definite: nothing was sent. Neither host nor URL is logged or returned.
+		s.log.Warn("push endpoint not on the allowlist, not sent")
+		return fmt.Errorf("push: endpoint host not allowed: %w", ErrDefinite)
+	}
 	host := u.Hostname() // the only part of the endpoint that is ever logged
 	body, err := Encrypt(payload, to.P256dh, to.Auth)
 	if err != nil {
@@ -185,12 +233,19 @@ func (s *Sender) SendWith(ctx context.Context, to posts.OwnerPush, payload []byt
 	}
 
 	var lastStatus int
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
+	attempts := maxAttempts
+	if o.Alert {
+		attempts = alertAttempts
+	}
+	for attempt := 1; attempt <= attempts; attempt++ {
 		status, retryAfter, err := s.post(ctx, to.Endpoint, auth, body, o)
 		if err != nil {
 			// Network errors are not retried: the caller's deadline is short and
 			// the next event will try again.
 			s.log.Warn("push request failed", "host", host, "reason", err.Error())
+			if errors.Is(err, errNoConn) {
+				return fmt.Errorf("push: request failed: %w", ErrDefinite)
+			}
 			return errors.New("push: request failed")
 		}
 		switch {
@@ -203,11 +258,13 @@ func (s *Sender) SendWith(ctx context.Context, to posts.OwnerPush, payload []byt
 			return ErrPayloadTooLarge
 		case status == http.StatusTooManyRequests || status >= 500:
 			lastStatus = status
-			if attempt == maxAttempts {
+			if attempt == attempts {
 				break
 			}
 			wait := baseBackoff << (attempt - 1)
-			if retryAfter > 0 {
+			if o.Alert {
+				wait = alertBackoff // Retry-After is ignored for alerts
+			} else if retryAfter > 0 {
 				wait = retryAfter
 			}
 			if wait > maxRetryWait {
@@ -223,10 +280,13 @@ func (s *Sender) SendWith(ctx context.Context, to posts.OwnerPush, payload []byt
 			continue
 		default:
 			s.log.Warn("push rejected", "host", host, "status", status)
+			if status >= 400 && status < 500 {
+				return fmt.Errorf("push: service answered %d: %w", status, ErrDefinite)
+			}
 			return fmt.Errorf("push: service answered %d", status)
 		}
 	}
-	s.log.Warn("push gave up", "host", host, "status", lastStatus, "tries", maxAttempts)
+	s.log.Warn("push gave up", "host", host, "status", lastStatus, "tries", attempts)
 	return fmt.Errorf("push: service answered %d", lastStatus)
 }
 
@@ -265,7 +325,10 @@ func (s *Sender) post(ctx context.Context, endpoint, auth string, body []byte, o
 			return 0, 0, errors.New("timeout or cancelled")
 		}
 		if strings.Contains(err.Error(), "non-public address refused") {
-			return 0, 0, errors.New("non-public address refused")
+			return 0, 0, fmt.Errorf("non-public address refused: %w", errNoConn)
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return 0, 0, fmt.Errorf("connection refused: %w", errNoConn)
 		}
 		return 0, 0, errors.New("network error")
 	}

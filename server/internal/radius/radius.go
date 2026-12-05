@@ -3,9 +3,11 @@
 package radius
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -50,7 +52,9 @@ type Config struct {
 // required keys are errors.
 func Parse(data []byte) (*Config, error) {
 	var c Config
-	if err := yaml.Unmarshal(data, &c); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("radius: parse: %w", err)
 	}
 	// Presence check via a generic decode (zero values are otherwise ambiguous).
@@ -130,6 +134,9 @@ func requireKeys(raw map[string]any) error {
 }
 
 func (c *Config) validate() error {
+	if c.Stage2AfterHours < 1 {
+		return fmt.Errorf("radius: stage2_after_hours must be >= 1 (got %d)", c.Stage2AfterHours)
+	}
 	if c.ClampM.Min <= 0 || c.ClampM.Min > c.ClampM.Max {
 		return fmt.Errorf("radius: clamp_m must satisfy 0 < min <= max (got %v, %v)", c.ClampM.Min, c.ClampM.Max)
 	}
@@ -141,6 +148,9 @@ func (c *Config) validate() error {
 		if b.Stage1M <= 0 || b.Stage2M < b.Stage1M {
 			return fmt.Errorf("radius: base.%s needs 0 < stage1_m <= stage2_m", name)
 		}
+		if strings.TrimSpace(b.Evidence) == "" {
+			return fmt.Errorf("radius: base.%s needs a non-empty evidence note", name)
+		}
 	}
 	for name, m := range map[string]Multiplier{
 		"cat_intact_male": c.Multipliers.CatIntactMale,
@@ -150,6 +160,9 @@ func (c *Config) validate() error {
 	} {
 		if m.Value <= 0 {
 			return fmt.Errorf("radius: multipliers.%s.value must be > 0", name)
+		}
+		if strings.TrimSpace(m.Evidence) == "" {
+			return fmt.Errorf("radius: multipliers.%s needs a non-empty evidence note", name)
 		}
 	}
 	return nil

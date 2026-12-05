@@ -18,6 +18,8 @@ import (
 	"github.com/Drznedaj/gde-je-macker/server/internal/push"
 )
 
+var testTopicKey = []byte("test-topic-key-0123456789abcdef-xx")
+
 // fakeSender stands in for the Web Push sender: no network in tests.
 type fakeSender struct {
 	mu    sync.Mutex
@@ -133,7 +135,7 @@ func (e *tenv) worker(post string) *Worker {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	w := NewWorker(e.pool, e.send, rc, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := NewWorker(e.pool, e.send, rc, testTopicKey, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.only = []string{post}
 	return w
 }
@@ -187,7 +189,7 @@ func TestStage1NearbyOnlyWithFiltersAndPayload(t *testing.T) {
 	t.Logf("stage 1 dog, 800 m: %d cells, matched %d, sent %d", rs[0].Cells, rs[0].Matched, rs[0].Sent)
 
 	c := e.send.sentTo(e.ep("near-en"))[0]
-	if c.opts.TTL != 24*time.Hour || c.opts.Urgency != "high" || c.opts.Topic != push.TopicFor(post) || len(c.opts.Topic) != 32 {
+	if c.opts.TTL != 24*time.Hour || c.opts.Urgency != "high" || c.opts.Topic != push.TopicFor(testTopicKey, post) || len(c.opts.Topic) != 32 || !c.opts.Alert {
 		t.Errorf("options = %+v", c.opts)
 	}
 	var p map[string]string
@@ -424,8 +426,10 @@ func TestGoneSubscriptionIsDeletedOthersKept(t *testing.T) {
 	e.sub("flaky", bgLat, bgLon, "sr-Latn", nil)
 	e.send.errs[e.ep("gone")] = posts.ErrPushGone
 	e.send.errs[e.ep("flaky")] = fmt.Errorf("push: service answered 503")
+	e.sub("refused", bgLat, bgLon, "sr-Latn", nil)
+	e.send.errs[e.ep("refused")] = fmt.Errorf("push: request failed: %w", push.ErrDefinite)
 	rs := e.tick(e.worker(post))
-	if rs[0].Gone < 1 || rs[0].Failed < 1 {
+	if rs[0].Gone < 1 || rs[0].Failed < 2 {
 		t.Errorf("result = %+v", rs[0])
 	}
 	var gone, flaky int
@@ -434,11 +438,17 @@ func TestGoneSubscriptionIsDeletedOthersKept(t *testing.T) {
 	if gone != 0 || flaky != 1 {
 		t.Errorf("gone rows %d, flaky rows %d", gone, flaky)
 	}
-	// A failed send is not recorded, so it does not use up the device's cap.
-	var rows int
-	e.pool.QueryRow(context.Background(), `SELECT count(*) FROM alert_sends s JOIN push_subscriptions p ON p.id = s.subscription_id WHERE p.endpoint = $1`, e.ep("flaky")).Scan(&rows)
-	if rows != 0 {
-		t.Errorf("failed send recorded %d rows", rows)
+	// A definite failure gives the slot back; a 5xx/timeout keeps it (the push
+	// service may still deliver, so the device must not get a second alert).
+	rowsFor := func(name string) (n int) {
+		e.pool.QueryRow(context.Background(), `SELECT count(*) FROM alert_sends s JOIN push_subscriptions p ON p.id = s.subscription_id WHERE p.endpoint = $1`, e.ep(name)).Scan(&n)
+		return n
+	}
+	if n := rowsFor("refused"); n != 0 {
+		t.Errorf("definite failure kept %d rows", n)
+	}
+	if n := rowsFor("flaky"); n != 1 {
+		t.Errorf("uncertain failure kept %d rows, want 1", n)
 	}
 }
 
