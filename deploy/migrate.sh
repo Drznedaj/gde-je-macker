@@ -32,6 +32,16 @@ PSQL=("${DC[@]}" exec -T db psql -U macker -d macker -v ON_ERROR_STOP=1)
 
 [ -f "$FILE" ] || { echo "FAIL: $FILE not found (run from a full checkout)" >&2; exit 1; }
 
+# The server connects as macker_app (data access only). The migration creates that role without a
+# password; this script then sets POSTGRES_APP_PASSWORD on it. Checked first so a bad value stops
+# the run before anything is changed. Only letters and digits: it goes into a URL and a SQL literal.
+APP_PW=$(envval POSTGRES_APP_PASSWORD)
+case "$APP_PW" in
+  "") echo "FAIL: POSTGRES_APP_PASSWORD is not set in $ENV_FILE" >&2; exit 1 ;;
+  *[!A-Za-z0-9]*) echo "FAIL: POSTGRES_APP_PASSWORD may contain only letters and digits (use: openssl rand -hex 24)" >&2; exit 1 ;;
+esac
+[ "${#APP_PW}" -ge 16 ] || { echo "FAIL: POSTGRES_APP_PASSWORD must be at least 16 characters" >&2; exit 1; }
+
 present=$("${PSQL[@]}" -tA -c "SELECT to_regclass('public.posts') IS NOT NULL")
 if [ "$present" = "t" ]; then
   echo "FAIL: the schema already exists (table posts found). Nothing was changed." >&2
@@ -42,3 +52,6 @@ fi
 echo "applying $FILE"
 sed -n '/-- +goose Up/,/-- +goose Down/p' "$FILE" | sed '/-- +goose/d' | "${PSQL[@]}" --single-transaction -q
 echo "OK: schema created"
+# The password goes in on stdin, not on the command line, so it is not visible in a process list.
+printf "ALTER ROLE macker_app PASSWORD '%s';\n" "$APP_PW" | "${PSQL[@]}" -q
+echo "OK: macker_app password set"

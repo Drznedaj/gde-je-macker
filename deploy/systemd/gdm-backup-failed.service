@@ -1,0 +1,10 @@
+[Unit]
+Description=Gde je Macker backup FAILED (journal marker)
+
+[Service]
+Type=oneshot
+# Look for it with: journalctl -t gdm-backup-failed   (the failed run itself: journalctl -u gdm-backup)
+ExecStart=/usr/bin/logger -p user.crit -t gdm-backup-failed "BACKUP FAILED: gdm-backup.service did not finish, last good backup may be more than a day old. See: journalctl -u gdm-backup"
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
