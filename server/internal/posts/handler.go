@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -30,9 +30,9 @@ const (
 	photoReadDeadline  = 60 * time.Second
 	photoWriteDeadline = 60 * time.Second
 
-	// Photo decoding is memory-hungry, so only a few run at once; the rest
-	// wait up to photoQueueWait and then get 503.
-	defaultPhotoConcurrency = 2
+	// Parsing and decoding an upload is memory-hungry, so only a few run at
+	// once; the rest wait up to photoQueueWait and then get 503.
+	defaultPhotoConcurrency = 4
 	photoQueueWait          = 5 * time.Second
 	// Per-client uploads per hour (in memory, hashed key, never logged).
 	photosPerClient = 30
@@ -65,6 +65,8 @@ type Handler struct {
 	chipLimits  *msgLimits     // chip claim attempts per post and sender per day
 	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
+	createLim   *createLimits // new posts per client and globally; nil = unlimited
+	editLim     *msgLimits    // edits plus renews per post per day; nil = unlimited
 	reportLimit *msgLimits                  // post reports per client per hour
 	reporter    *moderation.ReporterHasher // daily-rotating anonymous reporter hash
 	photoSem    chan struct{}
@@ -80,6 +82,7 @@ type Handler struct {
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
+		createLim: newCreateLimits(), editLim: newEditLimits(),
 		reportLimit: newReportLimits(), reporter: moderation.NewReporterHasher(),
 		photoSem: make(chan struct{}, defaultPhotoConcurrency), photoWait: photoQueueWait,
 		mediaSem: make(chan struct{}, defaultMediaConcurrency), mediaWait: mediaQueueWait,
@@ -197,15 +200,41 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetReadDeadline(time.Now().Add(photoReadDeadline)) // ErrNotSupported is fine (tests)
 	_ = rc.SetWriteDeadline(time.Now().Add(photoWriteDeadline))
 
-	var limitKey string
+	// Cheap checks first: a request that fails them must not use up a limiter
+	// slot, and nothing is read before they pass.
+	if r.ContentLength > photos.MaxUploadBytes+(1<<20) {
+		writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "multipart/form-data" {
+		writeErr(w, http.StatusUnsupportedMediaType, "file_required")
+		return
+	}
+
+	var limitKey, limitKey48 string
 	if h.photoLimits != nil {
-		limitKey = h.photoLimits.clientKey(r, h.trusted)
-		if !h.photoLimits.allow("photos", limitKey, h.now()) {
+		limitKey, limitKey48 = h.photoLimits.clientKeys(r, h.trusted)
+		if !h.photoLimits.allowK("photos", limitKey, limitKey48, h.now()) {
 			w.Header().Set("Retry-After", "600")
 			writeErr(w, http.StatusTooManyRequests, "rate_limited")
 			return
 		}
 	}
+	refund := func() {
+		if h.photoLimits != nil {
+			h.photoLimits.refundK("photos", limitKey, limitKey48) // a busy server must not burn the client's quota
+		}
+	}
+
+	// The slot is taken before the multipart body is parsed: at most
+	// photoSem uploads are buffered and decoded at the same time.
+	if !h.acquirePhotoSlot(r.Context()) {
+		refund()
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	defer h.releasePhotoSlot()
 
 	r.Body = http.MaxBytesReader(w, r.Body, photos.MaxUploadBytes+(1<<20))
 	file, _, err := r.FormFile("file")
@@ -219,15 +248,7 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	if !h.acquirePhotoSlot(r.Context()) {
-		if h.photoLimits != nil {
-			h.photoLimits.refund("photos", limitKey) // a busy server must not burn the client's quota
-		}
-		w.Header().Set("Retry-After", "5")
-		writeErr(w, http.StatusServiceUnavailable, "busy")
-		return
-	}
-	res, err := h.processPhoto(file)
+	res, err := photos.Process(file)
 	switch {
 	case errors.Is(err, photos.ErrTooLarge):
 		writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
@@ -245,9 +266,7 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	if storage.IsTimeout(err) {
 		// Slow object storage is not the client's fault: same answer as a busy server.
-		if h.photoLimits != nil {
-			h.photoLimits.refund("photos", limitKey)
-		}
+		refund()
 		h.log.Warn("photo save timed out", "reason", httpapi.SafeErr(err))
 		w.Header().Set("Retry-After", "5")
 		writeErr(w, http.StatusServiceUnavailable, "busy")
@@ -276,12 +295,6 @@ func (h *Handler) acquirePhotoSlot(ctx context.Context) bool {
 	case <-ctx.Done():
 		return false
 	}
-}
-
-// processPhoto decodes under a held slot; the deferred release survives a panic.
-func (h *Handler) processPhoto(r io.Reader) (photos.Result, error) {
-	defer h.releasePhotoSlot()
-	return photos.Process(r)
 }
 
 func (h *Handler) releasePhotoSlot() {
@@ -379,6 +392,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	v, errs := in.validate(h.now())
 	if len(errs) > 0 {
 		writeValidation(w, errs)
+		return
+	}
+	if retry, ok := h.createLim.allow(r, h.trusted, h.now()); !ok {
+		w.Header().Set("Retry-After", retry)
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	if v.chipDigits != "" && !h.chipSets.allow(r, h.trusted, "", h.now()) {
@@ -562,6 +580,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, errs)
 		return
 	}
+	if !h.allowEdit(w, id) {
+		return
+	}
 	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" && !h.chipSets.allow(r, h.trusted, id, h.now()) {
 		w.Header().Set("Retry-After", "86400")
 		writeErr(w, http.StatusTooManyRequests, "rate_limited")
@@ -599,6 +620,9 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) renew(w http.ResponseWriter, r *http.Request) {
 	id, ok := h.authorize(w, r)
 	if !ok {
+		return
+	}
+	if !h.allowEdit(w, id) {
 		return
 	}
 	p, err := h.store.Renew(r.Context(), id)

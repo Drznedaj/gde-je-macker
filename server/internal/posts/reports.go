@@ -69,6 +69,11 @@ func (s *Store) AddReport(ctx context.Context, postID string, reporter []byte, r
 	return tx.Commit(ctx)
 }
 
+func (h *Handler) allowReport(r *http.Request) bool {
+	k64, k48 := h.reportLimit.clientKeys(r, h.trusted)
+	return h.reportLimit.allowK("reports", k64, k48, h.now())
+}
+
 type reportInput struct {
 	Reason *string `json:"reason"`
 }
@@ -89,16 +94,16 @@ func (h *Handler) reportPost(w http.ResponseWriter, r *http.Request) {
 	if in.Reason != nil {
 		reason = strings.TrimSpace(*in.Reason)
 	}
-	if n := utf8.RuneCountInString(reason); n < 1 || n > maxReason {
+	if n := utf8.RuneCountInString(reason); n < 1 || n > maxReason || hasNUL(reason) {
 		writeValidation(w, fieldErrors{"reason": "must be 1-500 characters"})
 		return
 	}
-	if h.reportLimit != nil && !h.reportLimit.allow("reports", h.reportLimit.clientKey(r, h.trusted), h.now()) {
+	if h.reportLimit != nil && !h.allowReport(r) {
 		w.Header().Set("Retry-After", "3600")
 		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
-	hash := h.reporter.Hash(limiterAddr(clientAddr(r, h.trusted)), h.now())
+	hash := h.reporter.Hash(reporterAddr(clientAddr(r, h.trusted)), h.now())
 	switch err := h.store.AddReport(r.Context(), id, hash, reason); {
 	case errors.Is(err, errNotFound):
 		writeErr(w, http.StatusNotFound, "not_found")
