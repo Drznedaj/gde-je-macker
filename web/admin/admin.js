@@ -1,6 +1,8 @@
 import { adminRequest, createTokenSource, createUndo, errorMessage, KIND, SPECIES, STAGE, VERDICT } from './logic.js';
 
-const MOCK = new URLSearchParams(location.search).get('mock') === '1';
+import { mockEnabled, adminPhotoPath } from '../js/safe.js';
+
+const MOCK = mockEnabled(location.search, location.hostname);
 const API = '/api/v1/admin';
 const KEY = 'gjm-admin-token';
 const $ = (id) => document.getElementById(id);
@@ -52,7 +54,9 @@ async function loadPhoto(img) {
   try {
     if (MOCK) { img.src = url; return; }
     if (!tokens.has()) { img.alt = 'Slika nije dostupna'; return; } // never prompt or send per photo
-    const res = await api('GET', url.replace(/^.*\/admin/, ''));
+    const path = adminPhotoPath(url);
+    if (!path) { img.alt = 'Slika nije dostupna'; return; }
+    const res = await api('GET', path);
     const u = URL.createObjectURL(await res.blob());
     if (!img.isConnected) { URL.revokeObjectURL(u); return; }
     blobs.set(pid, u);
@@ -160,7 +164,7 @@ function decide(kind, id, verdict, card) {
     $('toast').hidden = true;
     try {
       if (MOCK) await mock.mockDecide(kind === 'posts' ? 'post' : 'message', id, verdict);
-      else await api('POST', `/${kind === 'posts' ? 'posts' : 'messages'}/${id}/decision`, { verdict });
+      else await api('POST', `/${kind === 'posts' ? 'posts' : 'messages'}/${encodeURIComponent(id)}/decision`, { verdict });
       release(card);
       const box = card.parentElement;
       card.remove();
