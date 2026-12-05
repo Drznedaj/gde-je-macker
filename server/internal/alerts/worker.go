@@ -385,7 +385,10 @@ func (w *Worker) reserve(ctx context.Context, postID, subID string) (bool, error
 // first check and nothing was sent, so approving it again queues stage 1 again.
 // A post with any alert_sends row keeps its stage (no second stage 1).
 func (w *Worker) unclaim(ctx context.Context, id string) {
-	if _, err := w.pool.Exec(ctx, `UPDATE posts SET alert_stage = 'none', alert_due_at = NULL
+	// If the post was approved again between the check and now, the approve hook saw
+	// stage 'initial' and queued nothing, so queue stage 1 here, in the same statement.
+	if _, err := w.pool.Exec(ctx, `UPDATE posts SET alert_stage = 'none',
+			alert_due_at = CASE WHEN status = 'active' AND moderation = 'approved' THEN now() END
 		WHERE id = $1 AND alert_stage = 'initial'
 			AND NOT EXISTS (SELECT 1 FROM alert_sends WHERE post_id = $1)`, id); err != nil && ctx.Err() == nil {
 		w.log.Warn("alert claim not released", "reason", httpapi.SafeErr(err))

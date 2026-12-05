@@ -562,6 +562,17 @@ func TestHeldAfterClaimIsRequeuedOnReapproval(t *testing.T) {
 	}
 }
 
+// Approved again between the live check and the unclaim: stage 1 is queued, not lost.
+func TestUnclaimRequeuesPostApprovedMeanwhile(t *testing.T) {
+	e := newTEnv(t)
+	post := e.post("lost", "dog", bgLat, bgLon)
+	e.exec(`UPDATE posts SET alert_stage = 'initial', alert_due_at = NULL WHERE id = $1`, post)
+	e.worker(post).unclaim(context.Background(), post)
+	if stage, due := e.stage(post); stage != "none" || !due {
+		t.Errorf("stage %s, due %v; want none, queued", stage, due)
+	}
+}
+
 // Sent to a device, then held before the next batch: the stage stays used.
 func TestPostWithSendsKeepsItsStage(t *testing.T) {
 	e := newTEnv(t)
