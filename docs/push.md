@@ -48,7 +48,7 @@ therefore makes every existing subscription unusable: push services reject sends
 
 ## Alerts opt-in (story 042)
 
-- Flag `ALERTS_OPT_IN` (true/false). Default: on only with an explicit `ENV=development` or `test`, off otherwise. It also needs the VAPID keys; without them it stays off. Switch it on with the fan-out story so nobody subscribes to silence.
+- Flag `ALERTS_OPT_IN` (true/false). Default: on (since story 056, when the alert fan-out shipped; the deploy files set it to true, and the server itself defaults to on when `ENV` is `development` or `test`). It still needs the VAPID keys; without them it stays off. Set `ALERTS_OPT_IN=false` to turn both the opt-in and the alerts worker off.
 - With the flag off, `POST`/`DELETE /api/v1/alerts/subscriptions` answer 404. The web reads the flag from `alerts_opt_in` in `GET /api/v1/push/vapid-key`.
 - `POST` upserts by endpoint (cell, lang, species filter, keys, `last_seen`); `DELETE` removes by endpoint (204 either way). Web Push only, exactly one precision-6 geohash cell; the exact home point never leaves the device.
 - Registration checks: https endpoint on port 443, at most 2048 chars, no credentials, no localhost or single-label or internal host, IP literals must be public (the sender also refuses non-public addresses at connect time); `p256dh` a valid 65-byte P-256 point, `auth` 16 bytes. A 400 never echoes the endpoint.

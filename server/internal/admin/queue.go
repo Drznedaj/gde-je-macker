@@ -251,7 +251,7 @@ func (h *Handler) decidePostTx(ctx context.Context, id, state, note string) erro
 	}
 	// Approve hook (ADR 0009): the first approval queues the alert job; the alerts worker picks it up.
 	if _, err := tx.Exec(ctx, `UPDATE posts SET moderation = $2::moderation_state, moderation_attempts = 0, moderation_next_at = NULL,
-			alert_due_at = CASE WHEN $2::moderation_state = 'approved' AND alert_stage = 'none' THEN now() ELSE alert_due_at END
+			alert_due_at = CASE WHEN $2::moderation_state = 'approved' AND alert_stage = 'none' AND status = 'active' THEN now() ELSE alert_due_at END
 		WHERE id = $1`, id, state); err != nil {
 		return err
 	}
