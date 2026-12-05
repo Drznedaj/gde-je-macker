@@ -171,5 +171,56 @@ func TestSpoolErrorGivesBackLimiterSlot(t *testing.T) {
 			t.Fatalf("request %d: %d, want 415 every time (the slot is given back)", i, rec.Code)
 		}
 	}
-	_ = time.Now
+}
+
+func TestUploadDirRecreatedSafelyAndFailsClosed(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	h := New(nil, nil, quiet)
+	dir := h.uploadDir
+	// Wiped under us: recreated, mode 0700, through the checks.
+	os.RemoveAll(dir)
+	req := func() *http.Request {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, _ := mw.CreateFormFile("file", "a.jpg")
+		fw.Write([]byte("not a jpeg"))
+		mw.Close()
+		r := httptest.NewRequest("POST", "/photos", &buf)
+		r.Header.Set("Content-Type", mw.FormDataContentType())
+		return r
+	}
+	f, err := h.spoolUpload(req())
+	if err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	f.Close()
+	if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("recreated dir: %v %v", st, err)
+	}
+	// Replaced by a symlink: refused, the target is not written to.
+	target := t.TempDir()
+	os.RemoveAll(dir)
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.spoolUpload(req()); err == nil {
+		t.Error("spooled through a symlink")
+	}
+	if es, _ := os.ReadDir(target); len(es) != 0 {
+		t.Error("a file was written through the symlink")
+	}
+	// No usable directory at all: fail closed.
+	os.Remove(dir)
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	if d, err := privateUploadDir(filepath.Join(os.TempDir(), uploadDirName)); d != "" || err == nil {
+		t.Errorf("privateUploadDir = %q, %v; want fail closed", d, err)
+	}
+	h2 := &Handler{log: quiet, now: time.Now, uploadOff: true, trusted: defaultTrusted}
+	mux := http.NewServeMux()
+	h2.Mount(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req())
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("upload without a spool dir: %d, want 503", rec.Code)
+	}
 }

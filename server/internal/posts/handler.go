@@ -80,7 +80,8 @@ type Handler struct {
 	reporter    *moderation.ReporterHasher // daily-rotating anonymous reporter hash
 	photoSem    chan struct{}
 	readSem     chan struct{} // upload bodies being read; nil = no cap
-	uploadDir   string        // spool directory for raw uploads ("" = OS temp dir)
+	uploadDir   string        // spool directory for raw uploads ("" = OS temp dir, tests only)
+	uploadOff   bool          // no safe spool directory: uploads answer 503
 	photoWait   time.Duration
 	mediaSem    chan struct{} // nil = no cap
 	mediaWait   time.Duration
@@ -94,9 +95,9 @@ type Handler struct {
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 	dir, err := privateUploadDir(filepath.Join(os.TempDir(), uploadDirName))
 	if err != nil {
-		log.Warn("upload spool directory refused, using a private one", "reason", httpapi.SafeErr(err))
+		log.Warn("upload spool directory refused", "reason", httpapi.SafeErr(err))
 	}
-	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
+	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now, uploadOff: dir == "",
 		readSem: make(chan struct{}, maxUploadReads), uploadDir: dir,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		createLim: newCreateLimits(), editLim: newEditLimits(),
@@ -228,6 +229,11 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
+	if h.uploadOff {
+		w.Header().Set("Retry-After", "60")
+		writeErr(w, http.StatusServiceUnavailable, "uploads_unavailable")
+		return
+	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(photoReadDeadline)) // ErrNotSupported is fine (tests)
 	_ = rc.SetWriteDeadline(time.Now().Add(photoWriteDeadline))
@@ -345,11 +351,14 @@ func (h *Handler) spoolUpload(r *http.Request) (*spooled, error) {
 		if part.FormName() != "file" || part.FileName() == "" {
 			continue
 		}
-		f, err := os.CreateTemp(h.uploadDir, "upload-*.tmp") // "" = the OS temp dir (tests only)
-		if err != nil && h.uploadDir != "" && errors.Is(err, os.ErrNotExist) {
-			_ = os.MkdirAll(h.uploadDir, 0o700) // another handler wiped it
-			f, err = os.CreateTemp(h.uploadDir, "upload-*.tmp")
+		// Every upload re-checks the directory (symlink, owner, mode) and recreates it if another
+		// handler wiped it; no wipe here. "" = the OS temp dir (tests only).
+		if h.uploadDir != "" {
+			if err := ensureUploadDir(h.uploadDir); err != nil {
+				return nil, err
+			}
 		}
+		f, err := os.CreateTemp(h.uploadDir, "upload-*.tmp")
 		if err != nil {
 			return nil, err
 		}

@@ -106,6 +106,11 @@ func run(log *slog.Logger) error {
 // endpoints on hosts that are not on the push allowlist are deleted (rows saved
 // before the allowlist existed). Only the counts are logged, never an endpoint.
 func sweepDisallowedEndpoints(ctx context.Context, api *posts.Handler, pool *pgxpool.Pool, log *slog.Logger) {
+	// A broken allowlist (nothing allowed) must not wipe every subscription.
+	if !push.AllowedEndpoint("https://fcm.googleapis.com/fcm/send/x") {
+		log.Error("push allowlist rejects a known push host: endpoint sweep skipped")
+		return
+	}
 	subs, err := push.SweepDisallowedSubscriptions(ctx, pool, push.AllowedEndpoint, "")
 	if err != nil {
 		log.Warn("alert subscription allowlist sweep failed", "reason", httpapi.SafeErr(err))
