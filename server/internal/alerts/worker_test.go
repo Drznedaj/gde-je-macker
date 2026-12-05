@@ -483,6 +483,118 @@ func TestAlertSendsCascade(t *testing.T) {
 	}
 }
 
+// Two fan-outs for different posts hit the same device at 9 sends: exactly one gets through.
+func TestCapHoldsUnderConcurrency(t *testing.T) {
+	e := newTEnv(t)
+	sub := e.sub("busy", bgLat, bgLon, "sr-Latn", nil)
+	for i := 0; i < DailyCap-1; i++ {
+		old := e.post("lost", "cat", bgLat, bgLon)
+		e.exec(`UPDATE posts SET status = 'removed', alert_due_at = NULL WHERE id = $1`, old)
+		e.exec(`INSERT INTO alert_sends (subscription_id, post_id) VALUES ($1, $2)`, sub, old)
+	}
+	w := e.worker(sub)
+	var jobs [2]job
+	for i := range jobs {
+		jobs[i] = job{id: e.post("lost", "dog", bgLat, bgLon), stage: 1, kind: "lost", species: "dog"}
+	}
+	s := subRow{id: sub, endpoint: e.ep("busy"), p256dh: "p", auth: "a", lang: "sr-Latn", recent: DailyCap - 1}
+	var wg sync.WaitGroup
+	gate := make(chan struct{})
+	errs := make([]error, len(jobs))
+	for i := range jobs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-gate
+			errs[i] = w.deliver(context.Background(), jobs[i], s)
+		}()
+	}
+	close(gate)
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		if err == nil {
+			ok++
+		} else if err != errDropped {
+			t.Errorf("unexpected error %v", err)
+		}
+	}
+	if got := len(e.send.sentTo(e.ep("busy"))); ok != 1 || got != 1 {
+		t.Errorf("succeeded %d, pushes %d, want 1 and 1", ok, got)
+	}
+	var n int
+	e.pool.QueryRow(context.Background(), `SELECT count(*) FROM alert_sends WHERE subscription_id = $1`, sub).Scan(&n)
+	if n != DailyCap {
+		t.Errorf("alert_sends rows = %d, want %d", n, DailyCap)
+	}
+}
+
+// Claimed, then held before anything was sent: the claim is given back so a
+// re-approval queues stage 1 again, and the alert goes out once.
+func TestHeldAfterClaimIsRequeuedOnReapproval(t *testing.T) {
+	e := newTEnv(t)
+	post := e.post("lost", "dog", bgLat, bgLon)
+	e.sub("home", bgLat, bgLon, "sr-Latn", nil)
+	w := e.worker(post)
+	w.afterClaim = func() { e.exec(`UPDATE posts SET moderation = 'held' WHERE id = $1`, post) }
+	e.tick(w)
+	e.wantSent("home", 0)
+	if stage, due := e.stage(post); stage != "none" || due {
+		t.Fatalf("after unclaim: stage %s, due %v", stage, due)
+	}
+	// Approve hook (admin / moderation worker): stage none -> due now.
+	const hook = `UPDATE posts SET moderation = 'approved', alert_due_at = CASE WHEN alert_stage = 'none' THEN now() END WHERE id = $1`
+	e.exec(hook, post)
+	e.tick(e.worker(post))
+	e.wantSent("home", 1)
+	// Approved again later: stage 1 already had sends, so nothing is queued.
+	e.exec(`UPDATE posts SET moderation = 'held', alert_due_at = NULL WHERE id = $1`, post)
+	e.exec(hook, post)
+	if _, due := e.stage(post); due {
+		t.Error("second approval queued stage 1 again")
+	}
+	e.tick(e.worker(post))
+	e.wantSent("home", 1)
+	var n int
+	e.pool.QueryRow(context.Background(), `SELECT count(*) FROM alert_sends WHERE post_id = $1`, post).Scan(&n)
+	if n != 1 {
+		t.Errorf("alert_sends rows = %d", n)
+	}
+}
+
+// Sent to a device, then held before the next batch: the stage stays used.
+func TestPostWithSendsKeepsItsStage(t *testing.T) {
+	e := newTEnv(t)
+	post := e.post("lost", "dog", bgLat, bgLon)
+	sub := e.sub("home", bgLat, bgLon, "sr-Latn", nil)
+	e.exec(`INSERT INTO alert_sends (subscription_id, post_id) VALUES ($1, $2)`, sub, post)
+	w := e.worker(post)
+	w.afterClaim = func() { e.exec(`UPDATE posts SET moderation = 'held' WHERE id = $1`, post) }
+	e.tick(w)
+	if stage, _ := e.stage(post); stage != "initial" {
+		t.Errorf("stage = %s, want initial", stage)
+	}
+}
+
+// Rejected or removed after the claim: the claim is given back but never queued again.
+func TestRejectedOrRemovedIsNeverRequeued(t *testing.T) {
+	e := newTEnv(t)
+	e.sub("home", bgLat, bgLon, "sr-Latn", nil)
+	for _, set := range []string{"moderation = 'rejected'", "status = 'removed'"} {
+		post := e.post("lost", "dog", bgLat, bgLon)
+		w := e.worker(post)
+		w.afterClaim = func() { e.exec("UPDATE posts SET "+set+" WHERE id = $1", post) }
+		e.tick(w)
+		if _, due := e.stage(post); due {
+			t.Errorf("%s: job queued again", set)
+		}
+		if rs := e.tick(e.worker(post)); len(rs) != 0 {
+			t.Errorf("%s: claimed again", set)
+		}
+	}
+	e.wantSent("home", 0)
+}
+
 func contains(s []string, v string) bool {
 	for _, x := range s {
 		if x == v {
