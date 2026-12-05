@@ -152,7 +152,8 @@ func (l *chipSetLimits) allow(r *http.Request, trusted []netip.Prefix, postID st
 	if postID != "" && !l.post.allow(postID, "-", now) {
 		return false
 	}
-	return l.ip.allow("-", l.ip.clientKey(r, trusted), now)
+	k64, k48 := l.ip.clientKeys(r, trusted)
+	return l.ip.allowK("-", k64, k48, now)
 }
 
 // chipAttemptKey limits claim checks: one counter per post and sender.

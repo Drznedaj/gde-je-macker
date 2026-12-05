@@ -46,14 +46,22 @@ func validateContact(c *string) (value string, problem string) {
 	if v == "" {
 		return "", ""
 	}
+	if hasNUL(v) {
+		return "", "contains an invalid character"
+	}
 	if n := utf8.RuneCountInString(v); n < minContact || n > maxContact {
 		return "", fmt.Sprintf("must be %d-%d characters", minContact, maxContact)
 	}
 	return v, ""
 }
 
+// hasNUL reports a NUL byte, which Postgres text columns cannot store.
+func hasNUL(s string) bool { return strings.IndexByte(s, 0) >= 0 }
+
 func validateText(field, v string, max int, errs fieldErrors) {
-	if utf8.RuneCountInString(v) > max {
+	if hasNUL(v) {
+		errs[field] = "contains an invalid character"
+	} else if utf8.RuneCountInString(v) > max {
 		errs[field] = fmt.Sprintf("must be at most %d characters", max)
 	}
 }

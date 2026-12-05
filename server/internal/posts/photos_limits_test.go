@@ -19,7 +19,7 @@ func photoHandler(t *testing.T) (*Handler, *http.ServeMux) {
 	t.Helper()
 	h := &Handler{store: &Store{photos: storage.NewDisk(t.TempDir())}, log: quiet, now: time.Now,
 		photoLimits: newPhotoLimits(), photoSem: make(chan struct{}, 2), photoWait: 50 * time.Millisecond,
-		trusted: defaultTrusted}
+		readSem: make(chan struct{}, maxUploadReads), uploadDir: t.TempDir(), trusted: defaultTrusted}
 	mux := http.NewServeMux()
 	h.Mount(mux)
 	return h, mux
@@ -164,22 +164,25 @@ func TestLimiterMapIsCapped(t *testing.T) {
 	l := newPhotoLimits()
 	now := time.Now()
 	for i := 0; i < maxLimiterKeys; i++ {
-		if !l.allow("photos", "k"+strconv.Itoa(i), now) {
+		if !l.allow("photos", "k"+strconv.Itoa(i), now.Add(time.Duration(i)*time.Microsecond)) {
 			t.Fatalf("key %d rejected before the cap", i)
 		}
 	}
-	if l.allow("photos", "overflow", now) {
-		t.Fatal("new key accepted past the cap")
+	// A full table evicts the oldest key instead of locking out new clients.
+	if !l.allow("photos", "overflow", now.Add(time.Second)) { // later than every key
+		t.Fatal("new client refused by a full table")
 	}
 	if len(l.client) > maxLimiterKeys {
 		t.Fatalf("map grew to %d", len(l.client))
 	}
-	if !l.allow("photos", "k0", now) {
-		t.Error("known client must still be served")
+	if _, ok := l.client["k0"]; ok {
+		t.Error("oldest key was not the one evicted")
 	}
-	// Once entries expire, the cap frees up.
-	if !l.allow("photos", "overflow", now.Add(2*l.window)) {
-		t.Error("expired entries were not pruned")
+	if _, ok := l.client["overflow"]; !ok {
+		t.Error("new key not recorded")
+	}
+	if !l.allow("photos", "k1", now) {
+		t.Error("known client must still be served")
 	}
 }
 

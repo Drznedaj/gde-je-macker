@@ -41,7 +41,7 @@ paths:
           headers:
             Retry-After: { schema: { type: integer }, description: Seconds to wait }
         "503":
-          description: All image decoders are busy; wait Retry-After seconds (currently 5) and retry the same upload
+          description: All upload slots (4) are busy; wait Retry-After seconds (currently 5) and retry the same upload
           headers:
             Retry-After: { schema: { type: integer }, description: Seconds to wait }
   /media/{file}:
@@ -125,7 +125,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PostCreated" }
         "422": { description: Validation error (for example point outside Serbia) }
-        "429": { description: "Rate limited, or more than 5 chip numbers set by this sender today" }
+        "429":
+          description: "Rate limited (5 new posts per hour and 20 per day per client, 300 per hour for all clients), or more than 5 chip numbers set by this sender today. Nothing is stored."
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait }
   /posts/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -156,7 +159,10 @@ paths:
         "200": { description: OK }
         "401": { description: Missing or wrong token }
         "422": { description: "Validation error, for example a chip number that is not 15 digits or a chip number on a post that is not chipped = yes" }
-        "429": { description: "More than 5 chip numbers set by this sender today, or more than 3 on this post" }
+        "429":
+          description: "More than 10 edits plus renews on this post today, more than 5 chip numbers set by this sender today, or more than 3 on this post"
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait }
     delete:
       summary: Delete a post (requires manage token)
       security: [ { manageToken: [] } ]
@@ -262,6 +268,10 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "200": { description: OK }
+        "429":
+          description: More than 10 edits plus renews on this post today
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait }
   /posts/{id}/reunite:
     post:
       summary: Mark reunited, or change the keep choice of a reunited post (requires manage token)

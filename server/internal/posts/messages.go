@@ -35,7 +35,7 @@ const (
 	maxEndpoint     = 2048
 
 	// Defaults for the in-memory rate limits (per window).
-	messagesPerPost   = 20
+	messagesPerPost   = 60
 	messagesPerClient = 10
 	messageWindow     = time.Hour
 
@@ -51,12 +51,13 @@ type msgLimits struct {
 	window             time.Duration
 	salt               [16]byte
 	post, client       map[string][]time.Time
-	lastPrune          time.Time
+	client48           map[string][]time.Time // shared bucket per IPv6 /48
+	lastPrune         time.Time
 }
 
 func newMsgLimits() *msgLimits {
 	l := &msgLimits{perPost: messagesPerPost, perClient: messagesPerClient, window: messageWindow,
-		post: map[string][]time.Time{}, client: map[string][]time.Time{}}
+		post: map[string][]time.Time{}, client: map[string][]time.Time{}, client48: map[string][]time.Time{}}
 	_, _ = rand.Read(l.salt[:])
 	return l
 }
@@ -112,26 +113,53 @@ func clientAddr(r *http.Request, trusted []netip.Prefix) string {
 // maxLimiterKeys bounds each limiter map.
 const maxLimiterKeys = 10000
 
-// limiterAddr groups IPv6 clients by their /64 (one subscriber usually owns a
-// whole /64, so per-address keys would be trivial to rotate). IPv4 keeps the
-// full address. Unparseable input is returned unchanged.
-func limiterAddr(addr string) string {
+// subnet48Factor is how much more the shared bucket of an IPv6 /48 may do than
+// one client (an IPv4 address or an IPv6 /64).
+const subnet48Factor = 4
+
+// prefixAddr groups IPv6 clients by the first bits of the address and leaves
+// IPv4 as the full address. Unparseable input is returned unchanged.
+func prefixAddr(addr string, bits int) string {
 	a, err := netip.ParseAddr(addr)
 	if err != nil {
 		return addr
 	}
 	a = a.Unmap()
 	if a.Is6() {
-		return netip.PrefixFrom(a, 64).Masked().String()
+		return netip.PrefixFrom(a, bits).Masked().String()
 	}
 	return a.String()
+}
+
+// limiterAddr groups IPv6 clients by their /64 (one subscriber usually owns a
+// whole /64, so per-address keys would be trivial to rotate). IPv4 keeps the
+// full address.
+func limiterAddr(addr string) string { return prefixAddr(addr, 64) }
+
+// reporterAddr is the address a post report is counted by: IPv4 address or
+// IPv6 /48, so one site cannot supply the three reporters alone.
+func reporterAddr(addr string) string { return prefixAddr(addr, 48) }
+
+func (l *msgLimits) hashKey(s string) string {
+	sum := sha256.Sum256(append(l.salt[:], s...))
+	return hex.EncodeToString(sum[:8])
 }
 
 // clientKey is a salted hash of the client address. It lives in memory only
 // and the salt changes on every restart; the address itself is never kept.
 func (l *msgLimits) clientKey(r *http.Request, trusted []netip.Prefix) string {
-	sum := sha256.Sum256(append(l.salt[:], limiterAddr(clientAddr(r, trusted))...))
-	return hex.EncodeToString(sum[:8])
+	return l.hashKey(limiterAddr(clientAddr(r, trusted)))
+}
+
+// clientKeys returns the per-client key and the key of the shared IPv6 /48
+// bucket (empty for IPv4 clients, who have no such bucket).
+func (l *msgLimits) clientKeys(r *http.Request, trusted []netip.Prefix) (k64, k48 string) {
+	addr := clientAddr(r, trusted)
+	k64 = l.hashKey(limiterAddr(addr))
+	if a, err := netip.ParseAddr(addr); err == nil && !a.Unmap().Is4() {
+		k48 = l.hashKey("48|" + reporterAddr(addr))
+	}
+	return
 }
 
 func recent(ts []time.Time, cutoff time.Time) []time.Time {
@@ -144,7 +172,7 @@ func recent(ts []time.Time, cutoff time.Time) []time.Time {
 
 // prune drops entries with no attempts inside the window. Caller holds mu.
 func (l *msgLimits) prune(cutoff time.Time) {
-	for _, m := range []map[string][]time.Time{l.post, l.client} {
+	for _, m := range []map[string][]time.Time{l.post, l.client, l.client48} {
 		for k, ts := range m {
 			if ts = recent(ts, cutoff); len(ts) == 0 {
 				delete(m, k)
@@ -155,8 +183,40 @@ func (l *msgLimits) prune(cutoff time.Time) {
 	}
 }
 
+// makeRoom keeps a map under maxLimiterKeys before key is added. Expired
+// entries go first; if the map is still full the key with the oldest last
+// attempt is evicted, so a flood of fresh keys can never lock out new clients
+// (it can only reset the counters of the least recently active ones).
+func (l *msgLimits) makeRoom(m map[string][]time.Time, key string, cutoff time.Time) {
+	if _, ok := m[key]; ok || len(m) < maxLimiterKeys {
+		return
+	}
+	l.prune(cutoff)
+	if len(m) < maxLimiterKeys {
+		return
+	}
+	oldestKey, oldest, first := "", time.Time{}, true
+	for k, ts := range m {
+		var last time.Time
+		if len(ts) > 0 {
+			last = ts[len(ts)-1]
+		}
+		if first || last.Before(oldest) {
+			oldestKey, oldest, first = k, last, false
+		}
+	}
+	delete(m, oldestKey)
+}
+
 // allow records an attempt and reports whether both limits still hold.
 func (l *msgLimits) allow(postID, clientKey string, now time.Time) bool {
+	return l.allowK(postID, clientKey, "", now)
+}
+
+// allowK is allow plus the shared bucket of the client's IPv6 /48 (k48 may be
+// empty), which holds subnet48Factor times the per-client limit. Nothing is
+// recorded unless every limit holds.
+func (l *msgLimits) allowK(postID, clientKey, k48 string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-l.window)
@@ -164,26 +224,21 @@ func (l *msgLimits) allow(postID, clientKey string, now time.Time) bool {
 		l.prune(cutoff)
 		l.lastPrune = now
 	}
-	// Memory bound: each map holds at most maxLimiterKeys entries. When a new
-	// key would exceed that, expired entries are pruned first; if the map is
-	// still full the request is rejected (429) rather than evicting, so a
-	// flood of fresh keys cannot push out the entries of real clients.
-	if _, ok := l.client[clientKey]; !ok && len(l.client) >= maxLimiterKeys {
-		l.prune(cutoff)
-		if len(l.client) >= maxLimiterKeys {
-			return false
-		}
-	}
-	if _, ok := l.post[postID]; !ok && len(l.post) >= maxLimiterKeys {
-		l.prune(cutoff)
-		if len(l.post) >= maxLimiterKeys {
-			return false
-		}
-	}
+	l.makeRoom(l.client, clientKey, cutoff)
+	l.makeRoom(l.post, postID, cutoff)
 	pt, ct := recent(l.post[postID], cutoff), recent(l.client[clientKey], cutoff)
+	l.post[postID], l.client[clientKey] = pt, ct
 	if len(pt) >= l.perPost || len(ct) >= l.perClient {
-		l.post[postID], l.client[clientKey] = pt, ct
 		return false
+	}
+	if k48 != "" {
+		l.makeRoom(l.client48, k48, cutoff)
+		bt := recent(l.client48[k48], cutoff)
+		l.client48[k48] = bt
+		if len(bt) >= l.perClient*subnet48Factor {
+			return false
+		}
+		l.client48[k48] = append(bt, now)
 	}
 	l.post[postID] = append(pt, now)
 	l.client[clientKey] = append(ct, now)
@@ -192,14 +247,16 @@ func (l *msgLimits) allow(postID, clientKey string, now time.Time) bool {
 
 // refund undoes the most recent allow() for these keys, for requests that were
 // accepted by the limiter but never got served (e.g. 503 busy).
-func (l *msgLimits) refund(postID, clientKey string) {
+func (l *msgLimits) refund(postID, clientKey string) { l.refundK(postID, clientKey, "") }
+
+func (l *msgLimits) refundK(postID, clientKey, k48 string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, m := range []struct {
 		m map[string][]time.Time
 		k string
-	}{{l.post, postID}, {l.client, clientKey}} {
-		if ts := m.m[m.k]; len(ts) > 0 {
+	}{{l.post, postID}, {l.client, clientKey}, {l.client48, k48}} {
+		if ts := m.m[m.k]; m.k != "" && len(ts) > 0 {
 			m.m[m.k] = ts[:len(ts)-1]
 		}
 	}
@@ -481,12 +538,12 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 	if in.Body != nil {
 		body = strings.TrimSpace(*in.Body)
 	}
-	if n := utf8.RuneCountInString(body); n < 1 || n > maxMessage {
+	if n := utf8.RuneCountInString(body); n < 1 || n > maxMessage || hasNUL(body) {
 		writeValidation(w, fieldErrors{"body": "must be 1-500 characters"})
 		return
 	}
 	var claim []byte
-	claimKey := ""
+	claimKey, claimKey48 := "", ""
 	if in.ChipNumber != nil && strings.TrimSpace(*in.ChipNumber) != "" {
 		if kind != "found" {
 			writeValidation(w, fieldErrors{"chip_number": "only allowed on found posts"})
@@ -503,17 +560,21 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		claim = chipHash(h.store.chipKey, digits)
 		if h.chipLimits != nil {
-			claimKey = chipAttemptKey(id, h.chipLimits.clientKey(r, h.trusted))
+			k64, k48 := h.chipLimits.clientKeys(r, h.trusted)
+			claimKey = chipAttemptKey(id, k64)
+			if k48 != "" {
+				claimKey48 = chipAttemptKey(id, k48)
+			}
 		}
 	}
 	// Only well-formed requests for a visible post use up rate-limit slots, so
 	// invalid requests cannot exhaust a post's message box.
-	if h.limits != nil && !h.limits.allow(id, h.limits.clientKey(r, h.trusted), h.now()) {
+	if h.limits != nil && !h.allowMessage(r, id) {
 		w.Header().Set("Retry-After", "3600")
 		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
-	if claim != nil && h.chipLimits != nil && !h.chipLimits.allow(id, claimKey, h.now()) {
+	if claim != nil && h.chipLimits != nil && !h.chipLimits.allowK(id, claimKey, claimKey48, h.now()) {
 		w.Header().Set("Retry-After", "86400")
 		writeErr(w, http.StatusTooManyRequests, "rate_limited")
 		return
@@ -535,6 +596,12 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 	// The response is identical for held and visible messages.
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{"id": mid, "created_at": created})
+}
+
+// allowMessage takes one message slot for the post and the client.
+func (h *Handler) allowMessage(r *http.Request, postID string) bool {
+	k64, k48 := h.limits.clientKeys(r, h.trusted)
+	return h.limits.allowK(postID, k64, k48, h.now())
 }
 
 func (h *Handler) listMessages(w http.ResponseWriter, r *http.Request) {
@@ -625,6 +692,9 @@ func (h *Handler) putOwnerPush(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(in.P256dh) > 256 || len(in.Auth) > 256 {
 		errs["p256dh"] = "too long"
+	}
+	if hasNUL(in.Transport) || hasNUL(in.Endpoint) || hasNUL(in.P256dh) || hasNUL(in.Auth) {
+		errs["endpoint"] = "contains an invalid character"
 	}
 	if len(errs) > 0 {
 		writeValidation(w, errs)

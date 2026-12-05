@@ -156,7 +156,8 @@ func TestPhotoRouteGetsLongerDeadlines(t *testing.T) {
 
 	up := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
 	mux.ServeHTTP(up, httptest.NewRequest("POST", "/photos", strings.NewReader("x")))
-	if d := time.Until(up.read); d < 30*time.Second {
+	// Longer than the 15 s server default, but short: a slow body must not hold a read slot long.
+	if d := time.Until(up.read); d < 18*time.Second || d > 30*time.Second {
 		t.Errorf("photo read deadline too short: %v", d)
 	}
 	if d := time.Until(up.write); d < 30*time.Second {
@@ -209,6 +210,7 @@ func newEnv(t *testing.T) *env {
 	dir := t.TempDir()
 	h := New(pool, storage.NewDisk(dir), quiet)
 	h.SetChipKey([]byte(testChipKey))
+	h.createLim, h.editLim = nil, nil // tests create many posts from one address; the limit tests set them
 	srv := httptest.NewServer(httpapi.NewRouter(pool, quiet, h.Mount))
 	t.Cleanup(srv.Close)
 	return &env{t: t, pool: pool, srv: srv, dir: dir, h: h}
