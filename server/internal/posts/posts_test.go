@@ -156,7 +156,8 @@ func TestPhotoRouteGetsLongerDeadlines(t *testing.T) {
 
 	up := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
 	mux.ServeHTTP(up, httptest.NewRequest("POST", "/photos", strings.NewReader("x")))
-	if d := time.Until(up.read); d < 30*time.Second {
+	// Longer than the 15 s server default, but short: a slow body must not hold a read slot long.
+	if d := time.Until(up.read); d < 18*time.Second || d > 30*time.Second {
 		t.Errorf("photo read deadline too short: %v", d)
 	}
 	if d := time.Until(up.write); d < 30*time.Second {

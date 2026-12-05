@@ -9,6 +9,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -232,6 +234,102 @@ func TestStalledUploadBodiesDoNotTakeSlots(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("5th upload while 4 bodies stall: %d", resp.StatusCode)
+	}
+}
+
+func TestThirtyThirdConcurrentReadGets503(t *testing.T) {
+	h, mux := photoHandler(t)
+	if cap(New(nil, nil, quiet).readSem) != 32 {
+		t.Fatal("default read cap is not 32")
+	}
+	for i := 0; i < cap(h.readSem); i++ {
+		h.readSem <- struct{}{}
+	}
+	start := time.Now()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, uploadReq(t, jpegBytes(t)))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("got %d, retry-after %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if time.Since(start) > time.Second {
+		t.Error("full read cap must answer at once")
+	}
+	for _, ts := range h.photoLimits.client {
+		if len(ts) != 0 {
+			t.Error("503 burned the client's quota")
+		}
+	}
+	<-h.readSem
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, uploadReq(t, jpegBytes(t)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("after a slot freed: %d", rec.Code)
+	}
+}
+
+func TestUploadsSpoolInOwnDirAndAreRemoved(t *testing.T) {
+	h, mux := photoHandler(t)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	files := func() int {
+		es, err := os.ReadDir(h.uploadDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(es)
+	}
+	pr, pw := io.Pipe()
+	req, _ := http.NewRequest("POST", srv.URL+"/photos", pr)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=xx")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	pw.Write([]byte("--xx\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.jpg\"\r\n\r\npartial"))
+	deadline := time.Now().Add(2 * time.Second)
+	for files() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if files() != 1 {
+		t.Fatalf("spool files while reading = %d, want 1 in the handler directory", files())
+	}
+	pw.Close() // truncated body: the request fails, the file must go
+	<-done
+	for files() != 0 && time.Now().Before(deadline.Add(2*time.Second)) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := files(); n != 0 {
+		t.Fatalf("%d spool files left after a failed upload", n)
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, uploadReq(t, jpegBytes(t)))
+	if rec.Code != http.StatusCreated || files() != 0 {
+		t.Fatalf("successful upload: %d, %d spool files left", rec.Code, files())
+	}
+}
+
+func TestUploadDirIsWipedAtConstruction(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := filepath.Join(os.TempDir(), uploadDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, "upload-stale.tmp")
+	if err := os.WriteFile(stale, []byte("raw photo with EXIF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := New(nil, nil, quiet)
+	if h.uploadDir != dir {
+		t.Fatalf("uploadDir = %q", h.uploadDir)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Error("stale spool file survived construction")
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Error("spool directory not recreated")
 	}
 }
 

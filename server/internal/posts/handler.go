@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
-	"mime/multipart"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -28,14 +30,17 @@ const (
 	maxJSONBytes = 64 << 10
 	// Photo uploads and re-encoding get longer deadlines than the server-wide
 	// defaults, which stay in force for every other route.
-	photoReadDeadline  = 60 * time.Second
+	photoReadDeadline  = 20 * time.Second // the whole body must arrive within this
 	photoWriteDeadline = 60 * time.Second
 
 	// Decoding an upload is memory-hungry, so only a few run at once; the rest
 	// wait up to photoQueueWait and then get 503. The body is read before a
 	// slot is taken, with at most uploadMemory kept in memory.
 	defaultPhotoConcurrency = 4
-	uploadMemory            = 1 << 20
+	// At most maxUploadReads request bodies are read at the same time.
+	maxUploadReads = 32
+	// uploadDirName is the handler's own spool directory inside os.TempDir().
+	uploadDirName = "gdm-uploads"
 	photoQueueWait          = 5 * time.Second
 	// Per-client uploads per hour (in memory, hashed key, never logged).
 	photosPerClient = 30
@@ -73,6 +78,8 @@ type Handler struct {
 	reportLimit *msgLimits                  // post reports per client per hour
 	reporter    *moderation.ReporterHasher // daily-rotating anonymous reporter hash
 	photoSem    chan struct{}
+	readSem     chan struct{} // upload bodies being read; nil = no cap
+	uploadDir   string        // spool directory for raw uploads ("" = OS temp dir)
 	photoWait   time.Duration
 	mediaSem    chan struct{} // nil = no cap
 	mediaWait   time.Duration
@@ -83,7 +90,12 @@ type Handler struct {
 
 // New creates a Handler that keeps photos in the given storage driver.
 func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
+	dir := filepath.Join(os.TempDir(), uploadDirName)
+	if err := resetUploadDir(dir); err != nil {
+		log.Warn("upload spool directory not ready", "reason", httpapi.SafeErr(err))
+	}
 	return &Handler{store: &Store{pool: pool, photos: files}, log: log, now: time.Now,
+		readSem: make(chan struct{}, maxUploadReads), uploadDir: dir,
 		limits: newMsgLimits(), photoLimits: newPhotoLimits(), chipLimits: newChipLimits(), chipSets: newChipSetLimits(),
 		createLim: newCreateLimits(), editLim: newEditLimits(),
 		reportLimit: newReportLimits(), reporter: moderation.NewReporterHasher(),
@@ -229,18 +241,24 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Read the body first, with a small in-memory part (the rest spills to
-	// temp files) and no slot held: a slow or stalled client cannot block
-	// other uploads. Only the decode below takes a slot.
+	// At most readSem bodies are read at once; when it is full the answer is
+	// immediate, so stalled clients cannot pile up temp files or memory.
+	if h.readSem != nil {
+		select {
+		case h.readSem <- struct{}{}:
+			defer func() { <-h.readSem }()
+		default:
+			refund()
+			w.Header().Set("Retry-After", "5")
+			writeErr(w, http.StatusServiceUnavailable, "busy")
+			return
+		}
+	}
+
+	// Read the body first, into a temp file in our own directory, with no
+	// decode slot held: a slow or stalled client cannot block other uploads.
 	r.Body = http.MaxBytesReader(w, r.Body, photos.MaxUploadBytes+(1<<20))
-	err := r.ParseMultipartForm(uploadMemory)
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	var file multipart.File
-	if err == nil {
-		file, _, err = r.FormFile("file")
-	}
+	file, err := h.spoolUpload(r)
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -287,6 +305,66 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, PhotoRef{ID: id, URL: photoURL(id), Width: res.Width, Height: res.Height})
+}
+
+var errNoUploadFile = errors.New("no file part")
+
+// spoolUpload copies the "file" part of the multipart body into a temp file in
+// the handler's own upload directory. The returned file deletes itself on Close.
+func (h *Handler) spoolUpload(r *http.Request) (*spooled, error) {
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = errNoUploadFile
+			}
+			return nil, err
+		}
+		if part.FormName() != "file" || part.FileName() == "" {
+			continue
+		}
+		f, err := os.CreateTemp(h.uploadDir, "upload-*.tmp") // "" = the OS temp dir (tests only)
+		if err != nil && h.uploadDir != "" && errors.Is(err, os.ErrNotExist) {
+			_ = os.MkdirAll(h.uploadDir, 0o700) // another handler wiped it
+			f, err = os.CreateTemp(h.uploadDir, "upload-*.tmp")
+		}
+		if err != nil {
+			return nil, err
+		}
+		s := &spooled{File: f}
+		// One byte more than the limit, so photos.Process still sees "too large".
+		if _, err := io.Copy(f, io.LimitReader(part, photos.MaxUploadBytes+1)); err != nil {
+			s.Close()
+			return nil, err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			s.Close()
+			return nil, err
+		}
+		return s, nil
+	}
+}
+
+// spooled is a temp file that removes itself when closed.
+type spooled struct{ *os.File }
+
+func (s *spooled) Close() error {
+	err := s.File.Close()
+	_ = os.Remove(s.File.Name())
+	return err
+}
+
+// resetUploadDir wipes and recreates the upload spool directory. Run it when
+// the handler is built: files left by a crash may hold raw photos with EXIF.
+func resetUploadDir(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.MkdirAll(dir, 0o700)
 }
 
 // acquirePhotoSlot waits for a free decode slot; false means the wait ran out
