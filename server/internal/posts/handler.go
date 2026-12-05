@@ -40,8 +40,8 @@ const (
 	// At most maxUploadReads request bodies are read at the same time.
 	maxUploadReads = 32
 	// uploadDirName is the handler's own spool directory inside os.TempDir().
-	uploadDirName = "gdm-uploads"
-	photoQueueWait          = 5 * time.Second
+	uploadDirName  = "gdm-uploads"
+	photoQueueWait = 5 * time.Second
 	// Per-client uploads per hour (in memory, hashed key, never logged).
 	photosPerClient = 30
 	// OrphanPhotoAge is how long an upload may stay unattached to a post.
@@ -73,10 +73,10 @@ type Handler struct {
 	chipLimits  *msgLimits     // chip claim attempts per post and sender per day
 	chipSets    *chipSetLimits // chip number sets per sender and per post per day
 	photoLimits *msgLimits
-	createLim   *createLimits // new posts per client and globally; nil = unlimited
-	editLim     *msgLimits    // edits plus renews per post per day; nil = unlimited
-	manageLim   *msgLimits                  // manage-token checks per client per hour; nil = unlimited
-	reportLimit *msgLimits                  // post reports per client per hour
+	createLim   *createLimits              // new posts per client and globally; nil = unlimited
+	editLim     *msgLimits                 // edits plus renews per post per day; nil = unlimited
+	manageLim   *msgLimits                 // manage-token checks per client per hour; nil = unlimited
+	reportLimit *msgLimits                 // post reports per client per hour
 	reporter    *moderation.ReporterHasher // daily-rotating anonymous reporter hash
 	photoSem    chan struct{}
 	readSem     chan struct{} // upload bodies being read; nil = no cap
@@ -84,10 +84,10 @@ type Handler struct {
 	photoWait   time.Duration
 	mediaSem    chan struct{} // nil = no cap
 	mediaWait   time.Duration
-	trusted     []netip.Prefix // proxies whose X-Forwarded-For is believed
+	trusted     []netip.Prefix    // proxies whose X-Forwarded-For is believed
 	endpointOK  func(string) bool // push host allowlist for owner-push endpoints; nil = format check only
-	push        Pusher         // nil = owner push not configured
-	spawn       func(func())   // runs push delivery; tests make it synchronous
+	push        Pusher            // nil = owner push not configured
+	spawn       func(func())      // runs push delivery; tests make it synchronous
 }
 
 // New creates a Handler that keeps photos in the given storage driver.

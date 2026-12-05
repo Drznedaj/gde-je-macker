@@ -52,7 +52,7 @@ type msgLimits struct {
 	salt               [16]byte
 	post, client       map[string][]time.Time
 	client48           map[string][]time.Time // shared bucket per IPv6 /48
-	lastPrune         time.Time
+	lastPrune          time.Time
 }
 
 func newMsgLimits() *msgLimits {
