@@ -97,7 +97,7 @@ The owner approves or rejects held posts and held private messages at `https://<
    ```
    `ADMIN_TOKEN_HASH=<the 64 hex characters>`. The server refuses to start in production if it is not exactly 64 hex characters or is the hash of an obvious token (empty, `admin`, `password`, `token`, `changeme`). A hash cannot show how strong the token is, so make it only with the command above (`openssl rand -hex 24`) and never pick one yourself. The page asks for the token once and keeps it in `sessionStorage` (gone when the tab closes).
 
-The server limits admin routes to 30 requests per minute per client, and blocks a client for 15 minutes after 5 wrong tokens within 15 minutes (counters live in memory, keyed by a salted hash of the address; no address is stored or logged). Logs carry only the action, the post or message id and the verdict, never post text or notes.
+The server limits admin routes to 30 requests per minute per client, and blocks a client for 15 minutes after 5 wrong tokens within 15 minutes (counters live in memory, keyed by a salted hash of the address; no address is stored or logged). Logs carry only the action and the verdict, never post or message ids, post text or notes.
 
 To rotate either secret, change the value in `deploy/.env` and run `docker compose -f deploy/compose.yml up -d` (the token needs a server restart; the password a Caddy restart; compose does both when the values changed). Locally (`ENV=development`) leave `ADMIN_TOKEN_HASH` empty to switch the admin API off, or set it to try the page against the local server.
 

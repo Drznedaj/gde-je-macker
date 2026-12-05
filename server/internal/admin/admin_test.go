@@ -631,7 +631,10 @@ func TestLogsHaveNoContentOrAddresses(t *testing.T) {
 			t.Errorf("logs contain %q", leak)
 		}
 	}
-	if !strings.Contains(out, "admin decision") || !strings.Contains(out, p) || !strings.Contains(out, "approved") {
-		t.Errorf("decision not logged with id and verdict: %s", out)
+	if !strings.Contains(out, "admin decision") || !strings.Contains(out, "action=post_decision") || !strings.Contains(out, "verdict=approved") {
+		t.Errorf("decision not logged with action and verdict: %s", out)
+	}
+	if strings.Contains(out, p) {
+		t.Errorf("logs contain the post id: %s", out)
 	}
 }
