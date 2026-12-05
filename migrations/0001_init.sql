@@ -203,6 +203,35 @@ CREATE TABLE post_owner_push (
   CHECK (transport <> 'webpush' OR (p256dh IS NOT NULL AND auth IS NOT NULL))
 );
 
+-- Role the server connects as (audit A4-M1): data access only, so a bug in the server cannot become
+-- COPY ... TO PROGRAM, CREATE/DROP TABLE or DROP DATABASE. The owner role (macker) stays for migrate,
+-- backup and restore. Roles are cluster-wide, hence "if not exists". It is created WITHOUT a password
+-- (nobody can log in as it yet); deploy/migrate.sh sets POSTGRES_APP_PASSWORD, `make db-migrate` a dev one.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'macker_app') THEN
+    CREATE ROLE macker_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+END
+$$;
+-- Also for a role that already existed (roles are cluster-wide): never more than data access.
+ALTER ROLE macker_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+-- No temporary tables for the app either. The database name is not hard-coded (dev uses several).
+DO $$
+BEGIN
+  EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+END
+$$;
+-- After the first production deploy: every migration that adds a table or sequence must also
+-- GRANT to macker_app (SELECT, INSERT, UPDATE, DELETE / USAGE), or the server cannot use it.
+GRANT USAGE ON SCHEMA public TO macker_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  posts, post_photos, reports, moderation_log, push_subscriptions, chip_match_notified, alert_sends,
+  reunion_distances, post_outcomes, sightings, post_messages, post_owner_push
+  TO macker_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO macker_app;
+
 -- +goose Down
 DROP TABLE IF EXISTS alert_sends, chip_match_notified, post_outcomes, post_owner_push, post_messages, sightings, reunion_distances, push_subscriptions, moderation_log, reports, post_photos, posts;
 DROP TYPE IF EXISTS outcome_kind, density_class, alert_stage, moderation_stage, moderation_state, post_status, tri_state, pet_sex, species, post_kind;

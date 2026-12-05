@@ -19,6 +19,7 @@
 		format filter {
 			wrap json
 			fields {
+				request>uri regexp \?.* ""
 				request>remote_ip delete
 				request>remote_port delete
 				request>client_ip delete
@@ -42,14 +43,15 @@
 {$SITE_DOMAIN} {
 	# Access logs: JSON on stdout, never the client address. Source IP, port and all request
 	# headers (cookies, User-Agent, X-Forwarded-For) are deleted before the line is written,
-	# so there is nothing to expire: no IPs are kept at all. The query string is kept; the
-	# API only has bbox/kind/species/since/limit/offset (a map viewport, not a device position).
-	# Docker rotates the files (see compose.yml).
+	# so there is nothing to expire: no IPs are kept at all. The query string is dropped too
+	# (the path only is logged): after "near me" the map bbox is centred on the device, so a
+	# logged bbox would be a stored device location. Docker rotates the files (see compose.yml).
 	log {
 		output stdout
 		format filter {
 			wrap json
 			fields {
+				request>uri regexp \?.* ""
 				request>remote_ip delete
 				request>remote_port delete
 				request>client_ip delete
@@ -99,6 +101,13 @@
 		import admin_lock
 		root * /srv/web
 		file_server
+	}
+
+	# Development-only files in web/ (mock data, tests, build tools, notes) are not part of the site.
+	# Nobody can fetch them, and ?mock=1 has nothing to load. Checked before every other route.
+	@devonly path /fixtures /fixtures/* /tests /tests/* /tools /tools/* /README.md /.gitkeep /vendor/SHA256SUMS
+	handle @devonly {
+		respond 404
 	}
 
 	# Health check for uptime monitors and verify.sh (the server serves it unversioned).

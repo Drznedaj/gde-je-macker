@@ -160,6 +160,8 @@ db-migrate: db-create  ## apply the "Up" section of every migration to $(DB_NAME
 	  echo "applying $$f to $(DB_NAME)"; \
 	  sed -n '/-- +goose Up/,/-- +goose Down/p' $$f | sed '/-- +goose/d' | $(PSQL) || exit 1; \
 	done
+	@# Dev only: the migration creates macker_app without a password; give it the fixed dev one (production: deploy/migrate.sh).
+	@$(PSQL) -c "ALTER ROLE macker_app PASSWORD 'macker_app'"
 
 db-seed: db-guard  ## load fake dev data (migrations/dev/seed.sql) into $(DB_NAME); safe to repeat
 	@$(GUARD) && { test -n "$(DB_NAME)" || { echo "DB_NAME is empty" >&2; exit 1; }; } && \
@@ -290,7 +292,7 @@ deploy-build-arch: ## check that deploy/db and server build for amd64 and arm64 
 CADDY_IMAGE = $(shell sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' deploy/compose.yml | head -n 1)
 
 # Dummy values only, so `compose config` can render the file without a real deploy/.env.
-DEPLOY_DUMMY_ENV = SITE_DOMAIN=example.test ADMIN_BASIC_AUTH_HASH=x POSTGRES_PASSWORD=x CHIP_HMAC_KEY=x ANTHROPIC_API_KEY=x ADMIN_TOKEN_HASH=x
+DEPLOY_DUMMY_ENV = SITE_DOMAIN=example.test ADMIN_BASIC_AUTH_HASH=x POSTGRES_PASSWORD=x POSTGRES_APP_PASSWORD=x CHIP_HMAC_KEY=x PUSH_TOPIC_KEY=x ANTHROPIC_API_KEY=x ADMIN_TOKEN_HASH=x
 
 deploy-volumes: ## show the rendered volumes of the production stack and of the gdm-dry dry run (dummy env)
 	@echo "--- production (deploy/compose.yml)"; env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | sed -n '/^volumes:/,$$p'
@@ -308,10 +310,15 @@ deploy-selftest: ## self-test the log IP detector, caddy config, DB-wipe protect
 	  || { echo "FAIL: deploy/compose.yml must declare the db volume external: true" >&2; exit 1; }
 	@env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | grep -q 'name: gdm_pgdata' \
 	  || { echo "FAIL: the production db volume must be named gdm_pgdata" >&2; exit 1; }
+	@# The server must run in production mode whatever deploy/.env or the shell says, and connect as macker_app (not the owner).
+	@env $(DEPLOY_DUMMY_ENV) ENV=development docker compose -f deploy/compose.yml config 2>&1 | grep -q 'ENV: production' \
+	  || { echo "FAIL: deploy/compose.yml must hard-code ENV: production for the server" >&2; exit 1; }
+	@env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | grep -q 'DATABASE_URL: postgres://macker_app:' \
+	  || { echo "FAIL: the server must connect as macker_app" >&2; exit 1; }
 	@if env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml -f deploy/compose.dev.yml config 2>&1 | grep -q 'external: true'; then \
 	  echo "FAIL: the dry-run override must make the db volume a normal throwaway volume" >&2; exit 1; fi
 	@# No deploy script may delete a database or volume, except restore-test.sh dropping restore_test_* names.
-	@for f in deploy/backup.sh deploy/migrate.sh deploy/restore-test.sh deploy/verify.sh deploy/count-log-ips.sh deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup.timer; do \
+	@for f in deploy/backup.sh deploy/migrate.sh deploy/restore-test.sh deploy/verify.sh deploy/count-log-ips.sh deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup-failed.service deploy/systemd/gdm-backup.timer; do \
 	  [ -f "$$f" ] || { echo "FAIL: $$f is missing, the destructive-command check cannot cover it" >&2; exit 1; }; done
 	@if grep -nsE 'down -v|down --volumes|volume (rm|prune)|system prune|DROP (DATABASE|SCHEMA|TABLE)|TRUNCATE' deploy/*.sh deploy/systemd/* | grep -v 'deploy/restore-test.sh:.*DROP DATABASE IF EXISTS'; then \
 	  echo "FAIL: a deploy script contains a destructive command (see above)" >&2; exit 1; fi

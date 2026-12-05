@@ -249,6 +249,35 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfigRefusesPlainHTTP(t *testing.T) {
+	base := map[string]string{"PHOTO_STORAGE": "s3", "S3_ENDPOINT": "http://127.0.0.1:9000", "S3_REGION": "r",
+		"S3_BUCKET": "b", "S3_ACCESS_KEY": "a", "S3_SECRET_KEY": "TOPSECRET"}
+	with := func(env string) func(string) (string, bool) {
+		return func(k string) (string, bool) {
+			if k == "ENV" && env != "" {
+				return env, true
+			}
+			v, ok := base[k]
+			return v, ok
+		}
+	}
+	for _, env := range []string{"", "production", "dryrun", "staging"} {
+		_, err := LoadConfig(with(env), "x")
+		if err == nil || strings.Contains(err.Error(), "TOPSECRET") {
+			t.Errorf("ENV=%q: http endpoint accepted or error leaks: %v", env, err)
+		}
+	}
+	for _, env := range []string{"development", "test"} {
+		if _, err := LoadConfig(with(env), "x"); err != nil {
+			t.Errorf("ENV=%s: %v", env, err)
+		}
+	}
+	base["S3_ENDPOINT"] = "https://s3.example.test"
+	if _, err := LoadConfig(with("production"), "x"); err != nil {
+		t.Errorf("https in production: %v", err)
+	}
+}
+
 func TestEndpointValidation(t *testing.T) {
 	for _, ep := range []string{"https://h.example/path", "ftp://h", "https://u:p@h", "https://h?x=1"} {
 		if _, err := NewS3(Config{Endpoint: ep, Region: "r", Bucket: "b", AccessKey: "k", SecretKey: "s"}); err == nil {

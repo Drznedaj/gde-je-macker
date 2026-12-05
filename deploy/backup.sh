@@ -6,20 +6,27 @@
 #
 # Reads deploy/.env: BACKUP_AGE_RECIPIENT, BACKUP_S3_ENDPOINT (https URL), BACKUP_S3_REGION,
 # BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY.
-# Optional: AGE_BIN / AWS_BIN = paths to age / aws when they are not on PATH (local dry run).
+# Optional: AGE_BIN / AWS_BIN = paths to age / aws when they are not on PATH (local dry run);
+# BACKUP_HEALTHCHECK_URL = https ping URL (for example healthchecks.io), called only after success.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ENV_FILE=${ENV_FILE:-deploy/.env}
 [ -f "$ENV_FILE" ] || { echo "FAIL: $ENV_FILE not found" >&2; exit 1; }
-set -a
-# shellcheck disable=SC1090
-. "$ENV_FILE"
-set +a
+# Value of KEY in the env file: last line wins; CR, " # comment", spaces and quotes removed.
+# Only the BACKUP_* values (and the few settings below) are read, never the whole file: the
+# database, admin and API secrets in it must not reach aws, age or docker as environment variables.
 envval() {
   sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r' |
     sed -E "s/[[:space:]]+#.*\$//; s/^[[:space:]]+//; s/[[:space:]]+\$//; s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/"
 }
+for v in BACKUP_AGE_RECIPIENT BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY BACKUP_HEALTHCHECK_URL; do
+  printf -v "$v" '%s' "$(envval "$v")"
+done
+# Optional settings: the shell wins, the env file is the fallback.
+COMPOSE_OVERRIDE=${COMPOSE_OVERRIDE:-$(envval COMPOSE_OVERRIDE)}
+AGE_BIN=${AGE_BIN:-$(envval AGE_BIN)}
+AWS_BIN=${AWS_BIN:-$(envval AWS_BIN)}
 if grep -q '^ENV=' "$ENV_FILE"; then ENV=$(envval ENV); fi
 # Allow-list: COMPOSE_OVERRIDE is accepted only when ENV is explicitly dryrun.
 if [ -n "${COMPOSE_OVERRIDE:-}" ] && [ "${ENV:-}" != "dryrun" ]; then
@@ -30,6 +37,10 @@ fi
 for v in BACKUP_AGE_RECIPIENT BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
   [ -n "${!v:-}" ] || { echo "FAIL: $v is not set in $ENV_FILE" >&2; exit 1; }
 done
+case "$BACKUP_S3_ENDPOINT" in
+  https://*) ;;
+  *) echo "FAIL: BACKUP_S3_ENDPOINT must be an https:// URL (plain http would send the signed requests in the clear)" >&2; exit 1 ;;
+esac
 case "$BACKUP_AGE_RECIPIENT" in
   age1*) ;;
   *) echo "FAIL: BACKUP_AGE_RECIPIENT must be an age public key (age1...)" >&2; exit 1 ;;
@@ -82,3 +93,11 @@ prune() {
 }
 prune daily 14
 prune weekly 8
+
+# Dead-man check (optional): ping only after a fully successful run, so the monitor alerts when
+# pings stop (backup failed, timer stopped, VM down). A failed ping never fails the backup.
+case "$BACKUP_HEALTHCHECK_URL" in
+  "") ;;
+  https://*) curl -fsS -m 10 --retry 3 -o /dev/null "$BACKUP_HEALTHCHECK_URL" || echo "WARN: could not ping BACKUP_HEALTHCHECK_URL" >&2 ;;
+  *) echo "WARN: BACKUP_HEALTHCHECK_URL must be an https:// URL; not pinged" >&2 ;;
+esac
