@@ -1,6 +1,6 @@
 import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS, DEFAULT_RADIUS_KM } from './config.js';
 import { listPosts, getPost, listReunited, MOCK } from './api.js';
-import { initPostForm, isPicking } from './postform.js';
+import { initPostForm, isPicking, presetKind } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
 import { initPostPage } from './post.js';
 import { initRouter, openPostRoute, closeRoute, closePosterRoute } from './router.js';
@@ -348,7 +348,7 @@ function init() {
   // Bottom actions open the post form preset to lost or found.
   for (const [id, kind] of [['act-lost', 'lost'], ['act-found', 'found']]) {
     $(id).addEventListener('click', () => {
-      document.querySelector(`#post-form input[name=kind][value=${kind}]`).checked = true;
+      presetKind($('post-form'), kind);
       $('new-post').click();
     });
   }

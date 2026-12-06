@@ -27,6 +27,14 @@ const forgetToken = (id) => { const o = readTokens(); delete o[id]; writeTokens(
 const manageLink = (id, token) => `${location.origin}${location.pathname}#manage=${encodeURIComponent(id)}.${encodeURIComponent(token)}`;
 
 // ---- pure helpers (also used by tests) ----
+// Presets the (hidden) kind radio of the post form; the bottom action buttons are the only way to choose the kind.
+export const presetKind = (form, kind) => {
+  const r = form.querySelector(`input[name=kind][value=${kind}]`);
+  if (r) r.checked = true;
+  return !!r;
+};
+// Wizard title: step 1 names the kind being posted, since the kind question is no longer asked.
+export const wizardTitle = (step, kind, tr) => (step === 1 ? `${tr(`kind.${kind}`)}: ${tr('wiz.step1')}` : tr(`wiz.step${step}`));
 export const inSerbia = ({ lat, lon }) =>
   lat >= SERBIA_BOX.south && lat <= SERBIA_BOX.north && lon >= SERBIA_BOX.west && lon <= SERBIA_BOX.east;
 
@@ -192,7 +200,7 @@ function paint() {
   $('wz-progress').textContent = t('wiz.progress', { n: step, total: STEPS });
   bar.setAttribute('aria-valuenow', String(step));
   $('wz-fill').style.width = `${(step / STEPS) * 100}%`;
-  $('pf-title').textContent = t(`wiz.step${step}`);
+  $('pf-title').textContent = wizardTitle(step, $('post-form').kind.value, t);
 }
 
 function go(n) {
