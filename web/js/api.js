@@ -1,6 +1,6 @@
 // API client for docs/api/openapi.yaml. `?mock=1` (or localStorage mock=1) serves fixtures instead.
 import { API_BASE } from './config.js';
-import { mockEnabled, roundBbox } from './safe.js';
+import { mockEnabled, roundBbox, MOCK_STORE_KEY, packMockStore, unpackMockStore } from './safe.js';
 
 const params = new URLSearchParams(location.search);
 // Mock mode works only on local hosts (localhost, 127.0.0.1, *.localhost, *.test); elsewhere the flag is ignored.
@@ -19,8 +19,28 @@ async function fixtures() {
       if (reunited_days_ago != null) out.reunited_at = new Date(now - reunited_days_ago * 864e5).toISOString();
       return out;
     });
+    if (MOCK) loadMockStore();
   }
   return fixtureCache;
+}
+
+// Demo posts created in mock mode (with token, chip, messages) survive reloads and new tabs via localStorage `gjm.mock`.
+// Written only when MOCK is true. Photo object URLs do not survive, so photos show a placeholder after reload.
+const createdIds = new Set();
+function loadMockStore() {
+  let raw = null;
+  try { raw = localStorage.getItem(MOCK_STORE_KEY); } catch { return; }
+  if (!raw) return;
+  const s = unpackMockStore(raw);
+  for (const p of s.posts) { fixtureCache.push(p); createdIds.add(p.id); }
+  for (const [id, v] of Object.entries(s.tokens)) mockTokens.set(id, v);
+  for (const [id, v] of Object.entries(s.chips)) mockChips.set(id, v);
+  for (const [id, v] of Object.entries(s.messages)) mockMessages.set(id, v);
+}
+function persistMock() {
+  if (!MOCK) return;
+  const posts = (fixtureCache ?? []).filter((p) => createdIds.has(p.id));
+  try { localStorage.setItem(MOCK_STORE_KEY, packMockStore({ posts, tokens: mockTokens, chips: mockChips, messages: mockMessages })); } catch { /* quota or private mode: demo keeps working in memory */ }
 }
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -167,6 +187,8 @@ export async function createPost(body) {
     const manage_token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
     mockTokens.set(p.id, manage_token);
     if (digits) mockChips.set(p.id, digits);
+    createdIds.add(p.id);
+    persistMock();
     return { ...p, manage_token };
   }
   const res = await fetch(`${API_BASE}/posts`, jsonReq(null, body));
@@ -189,6 +211,7 @@ export async function updatePost(id, token, patch) {
     if (chipped !== 'yes' || chip_number === '') mockChips.delete(p.id);
     if (digits) mockChips.set(p.id, digits);
     if (photo_ids) p.photos = photo_ids.map((pid) => p.photos.find((x) => x.id === pid) ?? { id: pid, url: mockPhotos.get(pid) ?? '' });
+    persistMock();
     return;
   }
   const res = await fetch(`${API_BASE}/posts/${post(id)}`, jsonReq(token, patch, 'PATCH'));
@@ -198,6 +221,7 @@ export async function updatePost(id, token, patch) {
 export async function renewPost(id, token) {
   if (MOCK) {
     (await mockManage(id, token)).expires_at = new Date(Date.now() + 30 * 864e5).toISOString();
+    persistMock();
     return;
   }
   const res = await fetch(`${API_BASE}/posts/${post(id)}/renew`, jsonReq(token));
@@ -222,6 +246,7 @@ export async function reunitePost(id, token, keep = false) {
     mockChips.delete(p.id);
     p.keep_after_reunion = keep;
     if (keep) (await keptFixtures()).unshift({ id: p.id, name: p.name, photo: p.photos?.[0]?.url ?? '' });
+    persistMock();
     return { status: 'reunited', keep };
   }
   const res = await fetch(`${API_BASE}/posts/${post(id)}/reunite`, jsonReq(token, { keep }));
@@ -256,6 +281,7 @@ export async function sendMessage(id, body, chipNumber) {
     }
     const m = { id: crypto.randomUUID(), body, created_at: new Date().toISOString(), read_at: null, chip_verified };
     mockMessages.set(id, [m, ...(mockMessages.get(id) ?? [])]);
+    persistMock();
     return { id: m.id, created_at: m.created_at };
   }
   const res = await fetch(`${API_BASE}/posts/${post(id)}/messages`, jsonReq(null, chipNumber ? { body, chip_number: chipNumber } : { body }));
@@ -276,6 +302,7 @@ export async function listMessages(id, token) {
     await mockManage(id, token);
     const list = (mockMessages.get(id) ?? []).map((m) => ({ chip_verified: false, ...m }));
     for (const m of mockMessages.get(id) ?? []) m.read_at ??= new Date().toISOString();
+    persistMock();
     return list;
   }
   const res = await fetch(`${API_BASE}/posts/${post(id)}/messages`, jsonReq(token, undefined, 'GET'));
@@ -289,9 +316,10 @@ export async function deleteMessage(id, mid, token) {
     const list = mockMessages.get(id) ?? [];
     if (!list.some((m) => m.id === mid)) throw new ApiError(404);
     mockMessages.set(id, list.filter((m) => m.id !== mid));
+    persistMock();
     return;
   }
-  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages/${encodeURIComponent(mid)}`, jsonReq(token, undefined, 'DELETE'));
+  const res = await fetch(`${API_BASE}/posts/${post(id)}/messages/${encodeURIComponent(mid)}`,jsonReq(token, undefined, 'DELETE'));
   if (res.status !== 204) throw new ApiError(res.status);
 }
 
@@ -303,6 +331,7 @@ export async function reportMessage(id, mid, token) {
     if (list.some((m) => m.id === mid)) mockMessages.set(id, list.filter((m) => m.id !== mid));
     else if (!mockReported.has(mid)) throw new ApiError(404);
     mockReported.add(mid);
+    persistMock();
     return;
   }
   const res = await fetch(`${API_BASE}/posts/${post(id)}/messages/${encodeURIComponent(mid)}/report`, jsonReq(token, undefined, 'POST'));

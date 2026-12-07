@@ -9,6 +9,33 @@ export function isMockHost(hostname) {
 /** `?mock=1` honoured only on a mock host. */
 export const mockEnabled = (search, hostname) => isMockHost(hostname) && new URLSearchParams(search).get('mock') === '1';
 
+/** Manage link shown after posting. Only `?mock=1` is kept, and only in mock mode; never any other query. */
+export const manageLinkUrl = (origin, pathname, id, token, mock) =>
+  `${origin}${pathname}${mock ? '?mock=1' : ''}#manage=${encodeURIComponent(id)}.${encodeURIComponent(token)}`;
+
+/** Mock demo store (localStorage `gjm.mock`, mock mode only): posts created in the demo with token, chip and messages. */
+export const MOCK_STORE_KEY = 'gjm.mock';
+
+/** Object URLs do not survive a reload, so photos keep their id but lose a blob: url. */
+const stripBlob = (p) => ({ ...p, photos: (p.photos ?? []).map((x) => ({ ...x, url: String(x.url ?? '').startsWith('blob:') ? '' : x.url ?? '' })) });
+
+/** @param {{posts:object[], tokens:Map, chips:Map, messages:Map}} s `posts` are only the demo-created posts. */
+export function packMockStore({ posts, tokens, chips, messages }) {
+  const ids = posts.map((p) => p.id);
+  const pick = (m) => Object.fromEntries(ids.filter((id) => m.has(id)).map((id) => [id, m.get(id)]));
+  return JSON.stringify({ v: 1, posts: posts.map(stripBlob), tokens: pick(tokens), chips: pick(chips), messages: pick(messages) });
+}
+
+/** Tolerates missing or broken data: returns an empty store. */
+export function unpackMockStore(raw) {
+  const empty = { posts: [], tokens: {}, chips: {}, messages: {} };
+  try {
+    const o = JSON.parse(raw);
+    if (!o || o.v !== 1 || !Array.isArray(o.posts)) return empty;
+    return { posts: o.posts.filter((p) => p && typeof p.id === 'string'), tokens: o.tokens ?? {}, chips: o.chips ?? {}, messages: o.messages ?? {} };
+  } catch { return empty; }
+}
+
 /** Round bbox edges outward to 0.01 degree (about 1 km): west/south down, east/north up. */
 export function roundBbox([w, s, e, n]) {
   const down = (x) => +(Math.floor(x * 100 + 1e-7) / 100).toFixed(2);
