@@ -2,8 +2,8 @@
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
-import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, checkManage, ApiError } from './api.js';
-import { acceptLinkToken } from './safe.js';
+import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, checkManage, ApiError, MOCK } from './api.js';
+import { acceptLinkToken, manageLinkUrl } from './safe.js';
 import { ownerInbox } from './messages.js';
 import { t, formatDate, getLang } from './i18n.js';
 
@@ -24,7 +24,7 @@ const writeTokens = (o) => localStorage.setItem(TOKENS_KEY, JSON.stringify(o));
 export const getToken = (id) => readTokens()[id];
 const saveToken = (id, token) => writeTokens({ ...readTokens(), [id]: token });
 const forgetToken = (id) => { const o = readTokens(); delete o[id]; writeTokens(o); };
-const manageLink = (id, token) => `${location.origin}${location.pathname}#manage=${encodeURIComponent(id)}.${encodeURIComponent(token)}`;
+const manageLink = (id, token) => manageLinkUrl(location.origin, location.pathname, id, token, MOCK);
 
 // ---- pure helpers (also used by tests) ----
 // Presets the (hidden) kind radio of the post form; the bottom action buttons are the only way to choose the kind.
