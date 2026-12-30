@@ -61,6 +61,8 @@ Artifacts: the throwaway `deploy/.env` is gitignored (`.env`). Put everything el
 
 6. Upload one real photo (story 066; `verify.sh` does not cover it). Use a JPEG with GPS EXIF and `PHOTO_STORAGE=disk` with a throwaway tmpfs for `PHOTO_DIR` in an extra override file (do NOT add a `/tmp` there: the server service must bring its own, or the bug is hidden). Send `POST /api/v1/photos` (multipart, field per `docs/api/openapi.yaml`) through `https://localhost`, expect 201 (not 503 `uploads_unavailable`), attach the photo to a post, fetch it back and check it holds no EXIF (`exiftool` shows no GPS). The server log must not contain "upload spool directory refused"; in production mode the server refuses to start when the spool folder is unusable, so a missing `/tmp` tmpfs shows up as a crash loop.
 
+7. Dry run of `deploy/deploy.sh` (story 067): `ENV=dryrun` in the throwaway `deploy/.env` makes it skip the production-host marker, build the image locally instead of pulling it, and (with `DRYRUN_SKIP_BACKUP=1`, dry run only) skip the S3 backup. Use a throwaway clone of a local bare repository as the checkout (the script switches commits in the checkout it lives in), with the stack running as in step 2. Cases: `bash deploy/deploy.sh <sha>` for (a) a plain commit, (b) a commit that adds `migrations/0002_*.sql` (table `schema_migrations` gets a row; run it again: nothing is applied twice; edit the file and commit again: refused), (c) a commit whose compose file makes the server crash (for example `entrypoint: ["/bin/false"]`): it must roll back and exit 1, (d) a commit that changes `deploy/Caddyfile` (the running caddy must serve the change), and `make deploy-forced-selftest` for bad input. Clean up as in step 5.
+
 Only the real VM (from another machine) can check: a certificate from a public CA, the closed-port checks (5432 and 8080 are skipped locally because a dev Postgres may listen on the host), the firewall, and the pmtiles Range check (skipped until `web/tiles/serbia.pmtiles` is copied there).
 
 ## Secrets (`deploy/.env`)
@@ -116,41 +118,51 @@ To rotate either secret, change the value in `deploy/.env` and run `docker compo
    ```
    bash deploy/migrate.sh
    ```
-   (`make deploy-migrate` does the same.) It applies `migrations/0001_init.sql` in one transaction. That file also creates the role `macker_app` (LOGIN, no superuser, no CREATEDB/CREATEROLE) with only SELECT/INSERT/UPDATE/DELETE on the app tables and USAGE on their sequences, and revokes CREATE on the `public` schema from everyone. The file cannot know the password, so the role starts without one (nobody can log in), and `migrate.sh` then sets `POSTGRES_APP_PASSWORD` on it (sent on stdin, never on a command line). Why not a Postgres init script: those run only when the data directory is empty, would need the app password inside the db container, and would leave the role out of the one schema file the tests and CI use. After the first deploy, every new migration that adds a table or sequence must include its own `GRANT SELECT, INSERT, UPDATE, DELETE` (tables) or `GRANT USAGE` (sequences) to `macker_app`; nothing is granted automatically, and the server fails on the new table without it. The migration also revokes TEMPORARY on the database from PUBLIC. The script refuses a missing, non-alphanumeric or shorter-than-16 password before changing anything. If the role ever has to be created in a fresh cluster by hand (disaster restore): run the "macker_app" block of the migration, then `ALTER ROLE macker_app PASSWORD '...'`. It is safe to re-run: if the table `posts` already exists it stops with an error and changes nothing. It never drops anything. Until the first production deploy there is one migration file; after it, every schema change is a new `000N_*.sql` file and applying it needs its own command (add it to this script when the first one exists).
+   (`make deploy-migrate` does the same.) It applies `migrations/0001_init.sql` in one transaction. That file also creates the role `macker_app` (LOGIN, no superuser, no CREATEDB/CREATEROLE) with only SELECT/INSERT/UPDATE/DELETE on the app tables and USAGE on their sequences, and revokes CREATE on the `public` schema from everyone. The file cannot know the password, so the role starts without one (nobody can log in), and `migrate.sh` then sets `POSTGRES_APP_PASSWORD` on it (sent on stdin, never on a command line). Why not a Postgres init script: those run only when the data directory is empty, would need the app password inside the db container, and would leave the role out of the one schema file the tests and CI use. After the first deploy, every new migration that adds a table or sequence must include its own `GRANT SELECT, INSERT, UPDATE, DELETE` (tables) or `GRANT USAGE` (sequences) to `macker_app`; nothing is granted automatically, and the server fails on the new table without it. The migration also revokes TEMPORARY on the database from PUBLIC. The script refuses a missing, non-alphanumeric or shorter-than-16 password before changing anything. If the role ever has to be created in a fresh cluster by hand (disaster restore): run the "macker_app" block of the migration, then `ALTER ROLE macker_app PASSWORD '...'`. It is safe to re-run: if the table `posts` already exists it stops with an error and changes nothing. It never drops anything. `migrate.sh` also records `0001_init.sql` in the table `schema_migrations` (name and SHA-256 checksum). Until the first production deploy there is one migration file; after it, every schema change is a new `000N_*.sql` file, applied by `deploy/deploy.sh` (see "Automatic deploys"), never by this script.
 5. Start everything: `docker compose -f deploy/compose.yml up -d`
 6. Verify from ANOTHER machine (so the closed-port checks mean something): `make deploy-verify URL=https://<domain>`.
 7. Install the backup timer (see Backups) and run one backup and one restore test.
 
-## Update deploy
+## Automatic deploys (story 067)
+
+Flow: a commit lands on `main` -> CI is green -> `.github/workflows/deploy.yml` builds the server image and pushes it to GHCR (`ghcr.io/<owner>/<repo>/server:<full commit id>`; this job has no deploy key) -> the job `deploy` waits for the owner's approval of the `production` environment (one click per release) -> it connects to the VM over SSH -> the VM runs `deploy/deploy.sh <commit id>` -> the job runs `deploy/verify.sh` against the site from GitHub's machine. Nothing reaches the VM before the click. If `main` moved on while a run waited, the stale run skips itself (the newer commit has its own run); a deploy that has started is never cancelled, and deploys never overlap. Agents never approve a deployment.
+
+What `deploy.sh` does, in order (a failure before the switch changes nothing that runs):
+
+1. Takes a lock (one run at a time) and fetches `origin/main`. The commit must be on `origin/main`, must not be older than the deployed one (forced mode), and must not track `web/tiles/` or `deploy/.env`. The checkout must have no local changes to tracked files.
+2. Pulls the image (a public GHCR package, no login on the VM) and checks that its architecture matches the VM.
+3. Validates the new `deploy/compose.yml` (with the real `deploy/.env`) and the new `deploy/Caddyfile` (`caddy validate` in a throwaway container). An invalid one is refused here, before the switch.
+4. Migrations. The table `schema_migrations` (name, SHA-256 checksum, time) records what ran. The database made by the first deploy has no table yet: `0001_init.sql` is recognised as applied and recorded (with the checksum of the deployed checkout's file). A new file runs once, in name order, in one transaction together with its record. An applied file that has changed is refused; so is a new file that sorts before an applied one. When there are new files, `deploy/backup.sh` runs first and a failed backup stops the release before any change.
+5. Switches: `git checkout --detach <commit>`, then `docker compose up -d --no-build --no-deps server caddy` with the new image. The `db` container is never recreated, and `web/tiles/`, `deploy/.env` and the database volume are never touched. The Caddyfile is a single-file bind mount that a checkout replaces; `deploy.sh` compares what the running Caddy sees with the checkout, recreates caddy when it is stale (certificates live in a volume), reloads it when only the content changed, and runs `caddy validate` inside the container.
+6. Health check: within 90 s the server must answer `/healthz` (asked from the caddy container) three times in a row, on the new image, without restarting. Otherwise it goes back to the previous commit and image, checks health again, and exits 1: the site answers again and the workflow run is red.
+7. Keeps the 5 newest server images (never the running or previous one).
+
+Logs of a run are in the workflow log (the SSH session output). `make deploy-forced-selftest` (part of `make deploy-selftest`) proves the input checks.
+
+### Schema compatibility rule
+
+A rollback only switches code back; it never reverses a schema change. So every migration must work with the PREVIOUS server version: add tables and columns (nullable or with a default) first, and remove or rename things in a later release, after no running server uses them (expand, then contract). No `CREATE INDEX CONCURRENTLY` or other statements that cannot run in a transaction. A new table or sequence needs its own `GRANT ... TO macker_app`. Never edit a migration that has been deployed: add a new file (the checksum check refuses the edit). If a migration itself is bad, restore the backup taken before it (see Backups).
+
+### Owner: one-time setup (do this after the first manual deploy, before merging the PR that adds the workflow)
+
+1. On the VM, make a deploy key pair on your machine: `ssh-keygen -t ed25519 -f gdm-deploy -N '' -C gdm-github-deploy`. Add this ONE line to `/home/deploy/.ssh/authorized_keys` (host-setup.md step 8): `command="/opt/gde-je-macker/deploy/deploy.sh --forced",restrict ssh-ed25519 AAAA... gdm-github-deploy` (the public key from `gdm-deploy.pub`). `restrict` gives no shell, no forwarding and no terminal; the key can only run the script, which accepts one commit id.
+2. GitHub, Settings, Environments: create `production`. Required reviewers: yourself (allow self-review: agents and you share one GitHub account, so the click is yours only because agents are told never to approve). Deployment branches: selected branches, `main` only.
+3. Environment secrets of `production` (they are readable only by the job that names the environment): `DEPLOY_SSH_KEY` (private key file content), `DEPLOY_KNOWN_HOSTS` (the pinned host key: `ssh-keyscan -t ed25519 <host>` run from your machine, after you compared the fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VM), `DEPLOY_HOST` (the name used in that known_hosts line), `DEPLOY_SITE_URL` (`https://<domain>`), optional `DEPLOY_USER` (default `deploy`). A missing secret fails the job closed; nothing deploys.
+4. Optional repository variable `DEPLOY_PLATFORM`: `linux/arm64` for a CAX (ARM) VM (default `linux/amd64`).
+5. After the first image is pushed, GitHub, your profile, Packages, `server`, Package settings: make it Public (a new package starts private; the VM pulls without a login). The first release fails at the pull, before any change, until you do.
+6. Remove the old `SERVER_TAG=` line from `deploy/.env` (not needed any more; `deploy.sh` sets the image itself).
+
+## Manual deploy and rollback
+
+On the VM, in `/opt/gde-je-macker`, as `deploy`, one command does everything above (use it when GitHub is down, or to go back):
 
 ```
-cd /opt/gde-je-macker
-git fetch origin && git checkout <release-commit-or-main> && git pull --ff-only
-export SERVER_TAG=$(git rev-parse --short HEAD)
-echo "SERVER_TAG=$SERVER_TAG" >> deploy/.env     # or edit the existing line
-docker compose -f deploy/compose.yml build server
-docker compose -f deploy/compose.yml up -d
-docker compose -f deploy/compose.yml up -d --force-recreate caddy   # when deploy/Caddyfile changed
-make deploy-verify URL=https://<domain>
+make deploy-release SHA=<full 40-character commit id on origin/main>
+make deploy-release SHA=<older commit id> OLDER=1     # go back on purpose
+make deploy-plan SHA=<commit id>                      # only check and list the changes
 ```
 
-`deploy/Caddyfile` is mounted into caddy as a single file. A `git pull` that replaces the file (new inode) may not reach the running container, and `up -d` does not recreate caddy because the compose file did not change. So when `git diff <old-commit> HEAD -- deploy/Caddyfile` is not empty, run the `--force-recreate caddy` line above (certificates survive: they live in the `caddy_data` volume). Not checked in a dry run yet; the extra recreate is harmless.
-
-Take a backup first when the update changes the schema (`bash deploy/backup.sh`). Migrations: the schema is created by `bash deploy/migrate.sh` only on an empty database. After the first deploy, new migration files must be applied by hand with `psql` inside the `db` container before `up -d`, and the story that adds one updates this page. Static files in `web/` are served straight from the checkout, so `git pull` is the web deploy (the `no-cache` headers make browsers revalidate).
-
-## Rollback
-
-Images are tagged with the commit (`gdm-server:<SERVER_TAG>`). To go back:
-
-```
-git checkout <previous-commit>
-# set SERVER_TAG in deploy/.env to the previous tag, if that image still exists locally, else rebuild
-docker compose -f deploy/compose.yml build server
-docker compose -f deploy/compose.yml up -d
-make deploy-verify URL=https://<domain>
-```
-
-A rollback never reverses a schema change. If a bad migration ran, restore the last backup instead (below) into a fresh database.
+(Without make: `bash deploy/deploy.sh [--allow-older] [--check-only] <commit id>`.) Do not start the stack by hand with a bare `docker compose up -d`: without `SERVER_IMAGE`/`SERVER_TAG` it would run `gdm-server:local`. An automatic rollback happens by itself when the health check fails. A rollback never reverses a schema change (rule above). Static files in `web/` are served straight from the checkout, so the checkout switch is the web deploy (the `no-cache` headers make browsers revalidate). Changes to `deploy/db/Dockerfile` (the database image) are NOT applied by `deploy.sh`; rebuild and recreate `db` by hand, with a backup first (PostGIS bumps: see "Architectures").
 
 ## Backups
 

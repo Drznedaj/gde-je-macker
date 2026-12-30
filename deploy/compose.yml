@@ -50,7 +50,9 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: gdm-server:${SERVER_TAG:-local}
+    # deploy/deploy.sh sets SERVER_IMAGE (ghcr.io/<owner>/<repo>/server) and SERVER_TAG (the full commit id)
+    # in its own environment; without them this is the locally built gdm-server:local (dry run, dev).
+    image: ${SERVER_IMAGE:-gdm-server}:${SERVER_TAG:-local}
     restart: unless-stopped
     # No published ports. Reachable by caddy on "edge"; talks to db on "backend".
     # Explicit allowlist: backup and postgres secrets never reach the app container.

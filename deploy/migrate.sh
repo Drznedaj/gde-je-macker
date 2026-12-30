@@ -2,7 +2,8 @@
 # Apply migrations/0001_init.sql (the "Up" section) to an EMPTY production database.
 # First deploy only. Safe to re-run: if the schema is already there it stops with an error
 # and changes nothing. It never drops or alters anything. The whole file runs in one
-# transaction, so a failure leaves the database empty.
+# transaction, so a failure leaves the database empty. Later migrations are applied by
+# deploy/deploy.sh (story 067), not by this script.
 #
 # Usage (from anywhere):  bash deploy/migrate.sh
 set -euo pipefail
@@ -52,6 +53,14 @@ fi
 echo "applying $FILE"
 sed -n '/-- +goose Up/,/-- +goose Down/p' "$FILE" | sed '/-- +goose/d' | "${PSQL[@]}" --single-transaction -q
 echo "OK: schema created"
+# Record 0001 as applied (deploy/deploy.sh applies every later migration once and refuses a changed one).
+# The checksum is of the file as applied; the name table is created here, not by a migration file.
+if command -v sha256sum >/dev/null; then SUM=$(sha256sum < "$FILE" | cut -d' ' -f1); else SUM=$(shasum -a 256 < "$FILE" | cut -d' ' -f1); fi
+"${PSQL[@]}" -q -v fname=0001_init.sql -v csum="$SUM" <<'SQL'
+CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO schema_migrations (filename, checksum) VALUES (:'fname', :'csum') ON CONFLICT DO NOTHING;
+SQL
+echo "OK: 0001_init.sql recorded in schema_migrations"
 # The password goes in on stdin, not on the command line, so it is not visible in a process list.
 printf "ALTER ROLE macker_app PASSWORD '%s';\n" "$APP_PW" | "${PSQL[@]}" -q
 echo "OK: macker_app password set"
