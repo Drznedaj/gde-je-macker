@@ -9,6 +9,9 @@ header), `dist/qrcode.mjs` from the npm tarball (`npm install qrcode-generator@2
 `ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0` (also in `web/vendor/SHA256SUMS`). Used only by
 `web/js/poster.js`; the QR is drawn locally, no QR web service is called.
 
+Drawings (story 073): `web/img/og-image.svg` and `web/img/og-image.png` (link preview) are own work of the project,
+licensed MIT like the repo. The PNG is rendered from the SVG with macOS `sips`.
+
 ## Build steps
 1. `make vendor` downloads pinned JS/CSS/glyphs (`ASSETS_REF` is a commit SHA of protomaps/basemaps-assets) and
    checks `web/vendor/SHA256SUMS`. Vendored files are committed.

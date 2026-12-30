@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
   <title>Gde je Mačker</title>
   <rect width="1200" height="630" fill="#4F46E5"/>
-  <circle cx="930" cy="315" r="270" fill="#6366F1"/>
-  <g transform="translate(680 65) scale(0.95)">
+  <circle cx="960" cy="315" r="250" fill="#6366F1"/>
+  <g transform="translate(717 65) scale(0.95)">
     <path d="M256 450C256 450 120 330 120 232a136 136 0 0 1 272 0c0 98-136 218-136 218Z" fill="#fff"/>
     <polygon points="190,246 186,160 244,196" fill="#4F46E5"/>
     <polygon points="322,246 326,160 268,196" fill="#4F46E5"/>
@@ -11,5 +11,10 @@
     <circle cx="281" cy="238" r="9" fill="#fff"/>
     <polygon points="248,258 264,258 256,270" fill="#fff"/>
   </g>
-  <text x="80" y="340" font-family="Helvetica, Arial, sans-serif" font-size="80" font-weight="700" fill="#fff">Gde je Mačker</text>
+  <g font-family="Helvetica, Arial, sans-serif" fill="#fff">
+    <text x="80" y="280" font-size="84" font-weight="700">Gde je Mačker</text>
+    <text x="80" y="352" font-size="38">Nestali i pronađeni psi i mačke</text>
+    <text x="80" y="402" font-size="38">u Srbiji, na jednoj mapi</text>
+    <text x="80" y="500" font-size="32" font-weight="700">gdejemacker.rs</text>
+  </g>
 </svg>
