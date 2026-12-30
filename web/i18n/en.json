@@ -266,7 +266,7 @@
  "alerts.map_label": "Map for marking your alert spot. Arrow keys move the map, Enter puts the pin in the middle of the view.",
  "alerts.pin_label": "Alert spot pin. Arrow keys move it.",
  "alerts.spot_none": "No pin yet. Tap the map or use My location.",
- "alerts.spot_set": "Pin placed. The shaded area on the map is where alerts come from.",
+ "alerts.spot_set": "Pin placed. The shaded area is your neighbourhood: alerts come from it and from around it.",
  "alerts.spot_confirm": "Confirm this spot",
  "alerts.spot_back": "Back",
  "alerts.area_text": "You get alerts about pets lost near the marked spot: at first about 500 m to 1 km, wider after a day.",

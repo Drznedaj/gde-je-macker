@@ -7,7 +7,7 @@ import { ALERTS } from './config.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
 import { t, getLang } from './i18n.js';
 import { postHref } from './router.js';
-import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, cellFeature, isCityCentreCell } from './location.js';
+import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, cellFeature, drawCellArea, isCityCentreCell } from './location.js';
 
 const KEY = 'gjm.alerts';
 const ASKED_KEY = 'gjm.alerts.spot'; // "we already asked you to mark your own spot" (legacy city-centre registrations)
@@ -162,16 +162,7 @@ function drawArea(cell) {
   areaCell = cell;
   const m = amap;
   if (!m) return;
-  const apply = () => {
-    if (m !== amap) return;
-    const data = cell ? cellFeature(cell) : { type: 'FeatureCollection', features: [] };
-    const src = m.getSource('alert-area');
-    if (src) { src.setData(data); return; }
-    m.addSource('alert-area', { type: 'geojson', data });
-    m.addLayer({ id: 'alert-area-fill', type: 'fill', source: 'alert-area', paint: { 'fill-color': '#4F46E5', 'fill-opacity': 0.22 } });
-    m.addLayer({ id: 'alert-area-line', type: 'line', source: 'alert-area', paint: { 'line-color': '#4F46E5', 'line-width': 2 } });
-  };
-  if (m.isStyleLoaded()) apply(); else m.once('load', apply);
+  drawCellArea(m, cell, () => m === amap);
 }
 
 function makeMap(container, { center, zoom, interactive }) {
@@ -214,7 +205,7 @@ function startSpot() {
   if (dev && inSerbia(dev)) spotPt = { lat: +dev.lat.toFixed(5), lon: +dev.lon.toFixed(5) };
   else if (s && !isLegacy(s)) spotPt = cellCenter(s.cell); // changing an own spot: start at its middle
   view = 'spot';
-  paint();
+  paint(true);
 }
 
 /** Registers the confirmed spot: subscribes (prompting only here, from the tap), then sends the cell. */
@@ -228,6 +219,7 @@ async function confirmSpot() {
     await register({ cell, species: speciesOf(), lang: getLang() }, sub);
     view = 'main';
     spotPt = null;
+    focusHead = true;
   } catch (err) {
     if (!prev) { saveState(null); await releaseBrowserSub().catch(() => {}); }
     status = err instanceof ApiError && err.status === 429 ? t('alerts.err_429')
@@ -314,7 +306,7 @@ function spotKids() {
   const confirm = el('button', { type: 'button', className: 'primary' }, t('alerts.spot_confirm'));
   confirm.addEventListener('click', confirmSpot);
   const back = el('button', { type: 'button' }, t('alerts.spot_back'));
-  back.addEventListener('click', () => { view = 'main'; spotPt = null; paint(); });
+  back.addEventListener('click', () => { view = 'main'; spotPt = null; paint(true); });
   spotUi = { err, status: st, confirm, map };
   return [el('h2', { id: 'alerts-title' }, t('alerts.spot_title')), el('p', {}, t('alerts.spot_help')), loc, err, map, st,
     el('small', {}, t('alerts.privacy')), el('div', { className: 'row' }, confirm, back)];
@@ -346,8 +338,18 @@ function mountMaps(s) {
   }
 }
 
-function paint() {
+let focusHead = false; // the next paint follows a view switch: move focus to the heading
+function focusTitle() {
+  const h = body.querySelector('#alerts-title');
+  if (!h) return;
+  h.tabIndex = -1;
+  h.focus();
+}
+
+function paint(focusHeading = false) {
   if (!dlg) return;
+  focusHeading ||= focusHead;
+  focusHead = false;
   dropMap();
   spotUi = null;
   const s = loadState();
@@ -355,6 +357,7 @@ function paint() {
     body.replaceChildren(...spotKids());
     if (bell) bell.setAttribute('aria-label', t('alerts.open'));
     mountMaps(s);
+    if (focusHeading) focusTitle();
     return;
   }
   const kids = [el('h2', { id: 'alerts-title' }, t('alerts.title'))];
@@ -395,6 +398,7 @@ function paint() {
   body.replaceChildren(...kids);
   if (bell) bell.setAttribute('aria-label', t('alerts.open'));
   mountMaps(s);
+  if (focusHeading) focusTitle();
 }
 
 async function openDialog() {

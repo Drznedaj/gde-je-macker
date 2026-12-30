@@ -266,7 +266,7 @@
  "alerts.map_label": "Mapa za označavanje mesta obaveštenja. Strelice pomeraju mapu, Enter stavlja pin na sredinu prikaza.",
  "alerts.pin_label": "Pin mesta obaveštenja. Strelice ga pomeraju.",
  "alerts.spot_none": "Pin još nije postavljen. Dodirnite mapu ili izaberite Moja lokacija.",
- "alerts.spot_set": "Pin je postavljen. Osenčena oblast na mapi je odakle stižu obaveštenja.",
+ "alerts.spot_set": "Pin je postavljen. Osenčena oblast je vaš kraj: stižu obaveštenja iz nje i njene okoline.",
  "alerts.spot_confirm": "Potvrdi ovo mesto",
  "alerts.spot_back": "Nazad",
  "alerts.area_text": "Stižu obaveštenja o ljubimcima izgubljenim blizu označenog mesta: prvo oko 500 m do 1 km, a posle dana šire.",

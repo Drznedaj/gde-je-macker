@@ -83,6 +83,34 @@ export function cellFeature(cell) {
   const ring = [[b.west, b.south], [b.east, b.south], [b.east, b.north], [b.west, b.north], [b.west, b.south]];
   return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
 }
+/**
+ * Draws a cell as a filled shape on `map` as soon as its style accepts sources, whatever the tile state
+ * (isStyleLoaded() is also false while tiles load, and 'load' fires only once). `isCurrent()` guards a map that was replaced.
+ */
+const areaAsk = new WeakMap();
+export function drawCellArea(map, cell, isCurrent = () => true) {
+  const ask = {};
+  areaAsk.set(map, ask); // a newer call supersedes a pending retry
+  const apply = () => {
+    if (!isCurrent() || areaAsk.get(map) !== ask) return true;
+    const data = cell ? cellFeature(cell) : { type: 'FeatureCollection', features: [] };
+    const src = map.getSource('alert-area');
+    if (src) { src.setData(data); return true; }
+    try {
+      map.addSource('alert-area', { type: 'geojson', data });
+      map.addLayer({ id: 'alert-area-fill', type: 'fill', source: 'alert-area', paint: { 'fill-color': '#4F46E5', 'fill-opacity': 0.22 } });
+      map.addLayer({ id: 'alert-area-line', type: 'line', source: 'alert-area', paint: { 'line-color': '#4F46E5', 'line-width': 2 } });
+      return true;
+    } catch {
+      if (map.getSource('alert-area')) map.removeSource?.('alert-area');
+      return false; // style not ready yet
+    }
+  };
+  if (apply()) return;
+  const retry = () => { if (apply()) { map.off?.('styledata', retry); map.off?.('load', retry); } };
+  map.on('styledata', retry);
+  map.on('load', retry);
+}
 /** Pure: the cell to register for a chosen point, or null when the point is outside Serbia. Coordinates stop here. */
 export const spotCell = (pt, len = 6) => (pt && inSerbia(pt) ? geohash(pt.lat, pt.lon, len) : null);
 /** Pure: true when `cell` is the centre cell of any city in `list` (the old "pick a city" registration). */
