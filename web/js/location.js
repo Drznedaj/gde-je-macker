@@ -3,6 +3,7 @@
 import { t, getLang } from './i18n.js';
 import { track } from './stats.js';
 import { distanceKm } from './markers.js';
+import { SERBIA_BOX } from './config.js';
 
 const KEY = 'gjm.city';
 
@@ -48,6 +49,73 @@ export function homeCell(len = 6) {
   const o = origin();
   return o ? geohash(o.lat, o.lon, len) : null;
 }
+
+/** The device point of this session (memory only), or null. Never the picked city's centre. */
+export const devicePoint = () => (device ? { ...device } : null);
+
+/** Pure: true when the point lies inside the Serbia box used for posts. */
+export const inSerbia = ({ lat, lon }) =>
+  lat >= SERBIA_BOX.south && lat <= SERBIA_BOX.north && lon >= SERBIA_BOX.west && lon <= SERBIA_BOX.east;
+
+/** Pure: the rectangle {south, north, west, east} of a geohash cell. */
+export function cellBounds(cell) {
+  let latR = [-90, 90];
+  let lonR = [-180, 180];
+  let even = true;
+  for (const c of cell) {
+    const v = B32.indexOf(c);
+    for (let b = 4; b >= 0; b--) {
+      const r = even ? lonR : latR;
+      const mid = (r[0] + r[1]) / 2;
+      if ((v >> b) & 1) r[0] = mid; else r[1] = mid;
+      even = !even;
+    }
+  }
+  return { south: latR[0], north: latR[1], west: lonR[0], east: lonR[1] };
+}
+/** Pure: the middle of a cell as {lat, lon}. */
+export function cellCenter(cell) {
+  const b = cellBounds(cell);
+  return { lat: (b.south + b.north) / 2, lon: (b.west + b.east) / 2 };
+}
+/** Pure: a GeoJSON Feature (polygon) of the cell, for drawing the alert area. */
+export function cellFeature(cell) {
+  const b = cellBounds(cell);
+  const ring = [[b.west, b.south], [b.east, b.south], [b.east, b.north], [b.west, b.north], [b.west, b.south]];
+  return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
+}
+/**
+ * Draws a cell as a filled shape on `map` as soon as its style accepts sources, whatever the tile state
+ * (isStyleLoaded() is also false while tiles load, and 'load' fires only once). `isCurrent()` guards a map that was replaced.
+ */
+const areaAsk = new WeakMap();
+export function drawCellArea(map, cell, isCurrent = () => true) {
+  const ask = {};
+  areaAsk.set(map, ask); // a newer call supersedes a pending retry
+  const apply = () => {
+    if (!isCurrent() || areaAsk.get(map) !== ask) return true;
+    const data = cell ? cellFeature(cell) : { type: 'FeatureCollection', features: [] };
+    const src = map.getSource('alert-area');
+    if (src) { src.setData(data); return true; }
+    try {
+      map.addSource('alert-area', { type: 'geojson', data });
+      map.addLayer({ id: 'alert-area-fill', type: 'fill', source: 'alert-area', paint: { 'fill-color': '#4F46E5', 'fill-opacity': 0.22 } });
+      map.addLayer({ id: 'alert-area-line', type: 'line', source: 'alert-area', paint: { 'line-color': '#4F46E5', 'line-width': 2 } });
+      return true;
+    } catch (e) {
+      if (map.getSource('alert-area')) map.removeSource?.('alert-area');
+      return !/style/i.test(String(e?.message)); // retry only while the style is not ready; give up otherwise
+    }
+  };
+  if (apply()) return;
+  const retry = () => { if (apply()) { map.off?.('styledata', retry); map.off?.('load', retry); } };
+  map.on('styledata', retry);
+  map.on('load', retry);
+}
+/** Pure: the cell to register for a chosen point, or null when the point is outside Serbia. Coordinates stop here. */
+export const spotCell = (pt, len = 6) => (pt && inSerbia(pt) ? geohash(pt.lat, pt.lon, len) : null);
+/** Pure: true when `cell` is the centre cell of any city in `list` (the old "pick a city" registration). */
+export const isCityCentreCell = (cell, list, len = 6) => !!cell && list.some((c) => geohash(c.lat, c.lon, len) === cell);
 const homeListeners = [];
 export const onHomeChange = (fn) => { homeListeners.push(fn); };
 const homeChanged = () => { for (const fn of homeListeners) { try { fn(); } catch { /* ignore */ } } };
