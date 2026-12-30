@@ -83,6 +83,12 @@ services:
       TRUSTED_PROXIES: 172.30.10.0/24
     user: "65532:65532"
     read_only: true
+    # The server spools raw uploads in a private folder under /tmp (story 062); without a writable /tmp
+    # every photo upload answers 503 (story 066), and ENV=production refuses to start.
+    # Size: worst case is maxUploadReads (32) x 11 MiB = 352 MiB, so 384m. tmpfs lives in RAM (the VM has
+    # 4 GB), but only holds files while uploads are being read, and the kernel allocates it on use.
+    tmpfs:
+      - /tmp:size=384m,mode=1777,noexec,nosuid,nodev
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

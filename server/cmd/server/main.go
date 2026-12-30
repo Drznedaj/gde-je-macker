@@ -62,6 +62,9 @@ func run(log *slog.Logger) error {
 	log.Info("photo storage", "driver", scfg.Driver) // never log endpoint credentials
 
 	api := posts.New(pool, files, log)
+	if err := requireUploads(cfg.Env, api.UploadsAvailable()); err != nil {
+		return err
+	}
 	api.SetChipKey(cfg.ChipHMACKey)
 	api.SetTrustedProxies(cfg.TrustedProxies)
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
@@ -100,6 +103,16 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("listening", "port", cfg.Port)
 	return serve(ctx, srv, nil, cfg.ShutdownTimeout, log)
+}
+
+// requireUploads makes production refuse to start when the photo upload spool
+// directory is unusable (for example a read-only container without a /tmp
+// tmpfs). Development and test keep the warning and the 503 answers.
+func requireUploads(env string, ok bool) error {
+	if env == "production" && !ok {
+		return errors.New("photo upload spool directory is unusable (read-only container without a writable /tmp? see docs/deploy.md); refusing to start in production")
+	}
+	return nil
 }
 
 // sweepDisallowedEndpoints runs once at startup: alert subscriptions and owner-push

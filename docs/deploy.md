@@ -59,6 +59,8 @@ Artifacts: the throwaway `deploy/.env` is gitignored (`.env`). Put everything el
 4. Backup and restore: create an age pair (`age-keygen -o "$D/key.txt"`), put the public key in `BACKUP_AGE_RECIPIENT`, point `BACKUP_S3_*` at a local S3 (MinIO, or any stand-in; set `AWS_BIN`/`AGE_BIN` if `aws`/`age` are not on PATH), then `make deploy-backup` and `make deploy-restore-test AGE_IDENTITY="$D/key.txt"`.
 5. Check the logs of the dry-run stack hold no client IPs: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml logs --no-log-prefix caddy | bash deploy/count-log-ips.sh` must print 0 (the project is `gdm-dry` through `compose.dev.yml`; the plain `-f deploy/compose.yml` would read a different, empty project). First run `make deploy-selftest` once: it feeds IPv4 and IPv6 samples (`fe80::1`, `::1`, `2001:db8::5`) to the same pattern and must print OK, so a 0 is not a vacuous pass. The script also exits 1 with a warning when it reads no lines at all (for example when `docker compose logs` failed), so an empty result is never a pass. Then clean up: `docker compose -f deploy/compose.yml -f deploy/compose.dev.yml down -v`, delete `deploy/.env` and `rm -rf "$D"`.
 
+6. Upload one real photo (story 066; `verify.sh` does not cover it). Use a JPEG with GPS EXIF and `PHOTO_STORAGE=disk` with a throwaway tmpfs for `PHOTO_DIR` in an extra override file (do NOT add a `/tmp` there: the server service must bring its own, or the bug is hidden). Send `POST /api/v1/photos` (multipart, field per `docs/api/openapi.yaml`) through `https://localhost`, expect 201 (not 503 `uploads_unavailable`), attach the photo to a post, fetch it back and check it holds no EXIF (`exiftool` shows no GPS). The server log must not contain "upload spool directory refused"; in production mode the server refuses to start when the spool folder is unusable, so a missing `/tmp` tmpfs shows up as a crash loop.
+
 Only the real VM (from another machine) can check: a certificate from a public CA, the closed-port checks (5432 and 8080 are skipped locally because a dev Postgres may listen on the host), the firewall, and the pmtiles Range check (skipped until `web/tiles/serbia.pmtiles` is copied there).
 
 ## Secrets (`deploy/.env`)
@@ -128,8 +130,11 @@ export SERVER_TAG=$(git rev-parse --short HEAD)
 echo "SERVER_TAG=$SERVER_TAG" >> deploy/.env     # or edit the existing line
 docker compose -f deploy/compose.yml build server
 docker compose -f deploy/compose.yml up -d
+docker compose -f deploy/compose.yml up -d --force-recreate caddy   # when deploy/Caddyfile changed
 make deploy-verify URL=https://<domain>
 ```
+
+`deploy/Caddyfile` is mounted into caddy as a single file. A `git pull` that replaces the file (new inode) may not reach the running container, and `up -d` does not recreate caddy because the compose file did not change. So when `git diff <old-commit> HEAD -- deploy/Caddyfile` is not empty, run the `--force-recreate caddy` line above (certificates survive: they live in the `caddy_data` volume). Not checked in a dry run yet; the extra recreate is harmless.
 
 Take a backup first when the update changes the schema (`bash deploy/backup.sh`). Migrations: the schema is created by `bash deploy/migrate.sh` only on an empty database. After the first deploy, new migration files must be applied by hand with `psql` inside the `db` container before `up -d`, and the story that adds one updates this page. Static files in `web/` are served straight from the checkout, so `git pull` is the web deploy (the `no-cache` headers make browsers revalidate).
 

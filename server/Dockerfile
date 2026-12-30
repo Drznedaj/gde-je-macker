@@ -2,8 +2,8 @@
 # The two base images are pinned by digest (how to refresh: docs/deploy.md, "Pinned images").
 # Digests are the multi-arch index digests (docker buildx imagetools inspect <tag>).
 
-# tag: golang:1.26-alpine
-FROM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+# tag: golang:1.26-alpine (Go 1.26.12, multi-arch index digest, checked 2026-12-30)
+FROM golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS build
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download
