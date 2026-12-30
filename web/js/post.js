@@ -1,6 +1,7 @@
 // Post page (story 031): full page at #/p/{id}. Mobile: covers the screen. Desktop: left column, map stays visible.
 // Shows no raw coordinates and never the microchip number (the API does not send it).
 import { MAP } from './config.js';
+import { track } from './stats.js';
 import { reportPost } from './api.js';
 import { manageButton } from './postform.js';
 import { messageForm } from './messages.js';
@@ -136,6 +137,7 @@ function shareMenu(p, url) {
 }
 
 async function share(p) {
+  track('post_shared');
   const url = shareUrl(p.id);
   const title = `${t('kind.' + p.kind)}: ${p.name || t('species.' + p.species)}`;
   if (navigator.share) {

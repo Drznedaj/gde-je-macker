@@ -2,6 +2,7 @@
 // The device registers ONE precision-6 geohash cell of its home location. localStorage keeps only
 // {cell, species, lang, at}; coordinates never leave location.js. The VAPID key comes from GET /push/vapid-key.
 import { ALERTS } from './config.js';
+import { track } from './stats.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
 import { t, getLang } from './i18n.js';
 import { postHref } from './router.js';
@@ -166,7 +167,9 @@ async function turnOn() {
   try {
     const sub = await browserSubscribe();
     await register({ cell, species: speciesOf(), lang: getLang() }, sub);
+    track('alert_on');
   } catch (err) {
+    if (err?.message === 'denied') track('alert_blocked');
     saveState(null);
     await releaseBrowserSub().catch(() => {});
     status = err instanceof ApiError && err.status === 429 ? t('alerts.err_429') : err?.message === 'denied' ? '' : t('alerts.err');
@@ -175,6 +178,7 @@ async function turnOn() {
 }
 
 async function turnOff() {
+  track('alert_off');
   busy = true; status = ''; paint();
   try {
     const sub = await existingSub();
@@ -224,6 +228,10 @@ function paint() {
 function openDialog() {
   status = '';
   paint();
+  if (!dlg.open) {
+    track('alert_dialog_opened');
+    if (needsHomeScreen() || !pushSupported()) track('alert_unsupported');
+  }
   if (!dlg.open) dlg.showModal();
 }
 

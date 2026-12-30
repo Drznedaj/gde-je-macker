@@ -2,6 +2,7 @@
 // The manage token is only sent in the X-Manage-Token header by api.js.
 import { ApiError, sendMessage, listMessages, deleteMessage, reportMessage, setOwnerPush, clearOwnerPush } from './api.js';
 import { t, getLang } from './i18n.js';
+import { track } from './stats.js';
 import { OWNER_PUSH_KEY, loadPushConfig, pushSupported, permission, browserSubscribe, releaseBrowserSub } from './alerts.js';
 
 const el = (tag, props = {}, ...kids) => {
@@ -65,6 +66,7 @@ export function messageForm(p) {
     send.disabled = true;
     try {
       await sendMessage(p.id, body, num || undefined);
+      track('message_sent');
       area.value = '';
       if (chip) chip.value = '';
       upd();

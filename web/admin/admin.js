@@ -1,6 +1,7 @@
 import { adminRequest, createTokenSource, createUndo, errorMessage, KIND, SPECIES, STAGE, VERDICT } from './logic.js';
 
 import { mockEnabled, adminPhotoPath } from '../js/safe.js';
+import { mountStats } from './stats.js';
 
 const MOCK = mockEnabled(location.search, location.hostname);
 const API = '/api/v1/admin';
@@ -200,6 +201,22 @@ async function load() {
   }
 }
 
-$('refresh').addEventListener('click', load);
+// Statistika tab: same token and login as the queue.
+const stats = mountStats({
+  box: $('stat-body'), select: $('stat-days'), csvBtn: $('stat-csv'), mock: MOCK,
+  api: (p) => api('GET', p), mockStats: (d) => mock.mockStats(d), setStatus, errorMessage,
+});
+let tab = 'queue';
+function showTab(name) {
+  tab = name;
+  $('view-queue').hidden = name !== 'queue';
+  $('view-stats').hidden = name !== 'stats';
+  $('tab-queue').setAttribute('aria-pressed', String(name === 'queue'));
+  $('tab-stats').setAttribute('aria-pressed', String(name === 'stats'));
+  (name === 'stats' ? stats.load : load)();
+}
+$('tab-queue').addEventListener('click', () => showTab('queue'));
+$('tab-stats').addEventListener('click', () => showTab('stats'));
+$('refresh').addEventListener('click', () => (tab === 'stats' ? stats.load() : load()));
 if (MOCK) mock = await import('./mock.js');
 load();
