@@ -59,4 +59,10 @@ export function chartBars(daily, width, height) {
   });
 }
 
-export const dayLabel = (iso) => String(iso).split('-').reverse().slice(0, 2).join('.') + '.';
+export const dayLabel = (iso) => String(iso).split('-').reverse().slice(0, 2).map(Number).join('.') + '.';
+
+/** "2026-12-30" -> "30.12.2026." (the Serbian form used in text and tables). */
+export const fmtDate = (iso) => String(iso).split('-').reverse().join('.') + '.';
+
+/** Text of the city total from the server: "<5", "N+" or the number; "0" when the server sent none. */
+export const cityTotalText = (d) => (d?.city_picked_total ? String(d.city_picked_total.label ?? d.city_picked_total.n ?? 0) : '0');

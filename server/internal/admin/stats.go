@@ -40,8 +40,9 @@ type Stats struct {
 	From          string                `json:"from"`
 	To            string                `json:"to"`
 	Daily         []StatDay             `json:"daily"`
-	VisitorsSum   int64                 `json:"visitors_sum"` // sum of daily visitors, not unique people
-	Events        map[string][]StatItem `json:"events"`       // event -> dimension totals (event with no dimension: dim "")
+	VisitorsSum   int64                 `json:"visitors_sum"`      // sum of daily visitors, not unique people
+	Events        map[string][]StatItem `json:"events"`            // event -> dimension totals (event with no dimension: dim "")
+	CityTotal     StatItem              `json:"city_picked_total"` // all city picks together, never reveals a hidden city
 	Existing      StatExisting          `json:"existing"`
 	RestartedDays []string              `json:"restarted_days"`
 }
@@ -106,6 +107,25 @@ func shown(event string, n int64) (*int64, string) {
 	return &n, strconv.FormatInt(n, 10)
 }
 
+// cityTotal sums all city picks. Shown only from 5 up. If the hidden cities (1 to 4 each) add up to 1 to 4,
+// the exact total would reveal them by subtraction, so only the visible part is given, as "N+".
+func cityTotal(dims map[string]int64) StatItem {
+	var all, visible int64
+	for _, n := range dims {
+		all += n
+		if n >= minShown {
+			visible += n
+		}
+	}
+	if all < minShown {
+		return StatItem{Label: "<" + strconv.Itoa(minShown)}
+	}
+	if hidden := all - visible; hidden > 0 && hidden < minShown {
+		return StatItem{N: &visible, Label: strconv.FormatInt(visible, 10) + "+"}
+	}
+	return StatItem{N: &all, Label: strconv.FormatInt(all, 10)}
+}
+
 func belgrade() *time.Location {
 	if l, err := time.LoadLocation("Europe/Belgrade"); err == nil {
 		return l
@@ -162,6 +182,7 @@ func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 		out.Daily = append(out.Daily, *byDay[d.Format("2006-01-02")])
 	}
+	out.CityTotal = cityTotal(totals["city_picked"])
 	for ev, dims := range totals {
 		items := []StatItem{}
 		for dim, n := range dims {

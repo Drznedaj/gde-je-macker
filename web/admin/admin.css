@@ -8,7 +8,7 @@ main { padding-bottom: 90px; max-width: 640px; margin: 0 auto; }
 #status { margin: 8px 12px; color: #b91c1c; }
 .card { background: #fff; margin: 8px 12px; border-radius: 10px; padding: 12px; box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
 .card h3 { margin: 0 0 4px; font-size: 1.05rem; }
-.meta { color: #6b7280; font-size: .85rem; margin: 0 0 8px; }
+.meta { color: #4b5563; font-size: .85rem; margin: 0 0 8px; }
 .photos { display: flex; gap: 8px; overflow-x: auto; margin: 8px 0; }
 .photos img, .photos .ph { width: 160px; height: 120px; object-fit: cover; border-radius: 8px; background: #e5e7eb; flex: none; }
 .reasons, .reports { margin: 6px 0; padding-left: 18px; font-size: .9rem; }
@@ -20,14 +20,14 @@ main { padding-bottom: 90px; max-width: 640px; margin: 0 auto; }
 button.small { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 0; }
 .toast { position: fixed; left: 12px; right: 12px; bottom: 12px; background: #111827; color: #fff; border-radius: 10px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; z-index: 5; }
 .toast button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #fbbf24; font-weight: 600; }
-.empty { color: #6b7280; margin: 8px 12px; }
+.empty { color: #4b5563; margin: 8px 12px; }
 
 /* Statistika tab (story 078). Colours come from variables so the chart reads in light and dark. */
-:root { --stat-bar: #2563eb; --stat-bar-restart: #d97706; --stat-ink: #111827; --stat-line: #9ca3af; --stat-row: #e5e7eb; }
+:root { --stat-bar: #2563eb; --stat-bar-restart: #d97706; --stat-ink: #111827; --stat-line: #9ca3af; --stat-row: #e5e7eb; --stat-surface: #fff; --stat-muted: #4b5563; }
 @media (prefers-color-scheme: dark) {
-  :root { --stat-bar: #60a5fa; --stat-bar-restart: #fbbf24; --stat-ink: #f3f4f6; --stat-line: #6b7280; --stat-row: #374151; }
+  :root { --stat-bar: #60a5fa; --stat-bar-restart: #fbbf24; --stat-ink: #f3f4f6; --stat-line: #6b7280; --stat-row: #374151; --stat-surface: #1f2937; --stat-muted: #d1d5db; }
   body { background: #111827; color: #f3f4f6; }
-  .card, .stat-chart, .stat-table { background: #1f2937; }
+  .card { background: #1f2937; }
   .meta, .empty { color: #9ca3af; }
   #status { color: #fca5a5; }
 }
@@ -39,14 +39,19 @@ button.small { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 0;
 .stat-tools select { min-height: 36px; font: inherit; }
 #view-stats h3 { margin: 18px 12px 6px; font-size: 1rem; }
 #view-stats .meta, .stat-total { margin: 6px 12px; }
-.stat-chart { margin: 8px 12px; padding: 8px; background: #fff; border-radius: 10px; }
+.stat-chart { margin: 8px 12px; padding: 8px; background: var(--stat-surface); color: var(--stat-ink); border-radius: 10px; }
+.stat-chart figcaption { color: var(--stat-muted); }
 .stat-svg { width: 100%; height: auto; display: block; }
 .stat-bar { fill: var(--stat-bar); }
 .stat-bar.restarted { fill: var(--stat-bar-restart); }
 .stat-axis { stroke: var(--stat-line); stroke-width: 1; }
 .stat-tick { fill: var(--stat-ink); font-size: 11px; }
-.stat-table { width: calc(100% - 24px); margin: 8px 12px; border-collapse: collapse; background: #fff; border-radius: 10px; font-size: .9rem; }
-.stat-table caption { text-align: left; font-size: .8rem; color: #6b7280; padding: 4px 0; }
+.stat-table { width: calc(100% - 24px); margin: 8px 12px; border-collapse: collapse; background: var(--stat-surface); color: var(--stat-ink); border-radius: 10px; font-size: .9rem; }
+.stat-table caption { text-align: left; font-size: .8rem; color: var(--stat-muted); padding: 4px 8px; }
 .stat-table th, .stat-table td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--stat-row); }
 .stat-table tbody th { font-weight: 400; }
 .stat-table td:not(:first-of-type) { font-variant-numeric: tabular-nums; }
+.nowrap { white-space: nowrap; }
+.stat-days { margin: 8px 12px; }
+.stat-days summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.stat-days .stat-table { width: 100%; margin: 4px 0 8px; }

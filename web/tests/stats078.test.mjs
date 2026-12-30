@@ -3,7 +3,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { sourceOf, disabled } from '../js/stats.js';
-import { count, countText, percent, stepRows, sourceRows, chartBars } from '../admin/stats-logic.js';
+import { count, countText, percent, stepRows, sourceRows, chartBars, dayLabel, fmtDate, cityTotalText } from '../admin/stats-logic.js';
+
+test('dates are written 30.12.2026. and short ticks 1.12.', () => {
+  assert.equal(fmtDate('2026-12-30'), '30.12.2026.');
+  assert.equal(fmtDate('2026-01-05'), '05.01.2026.');
+  assert.equal(dayLabel('2026-12-01'), '1.12.');
+});
+
+test('city total comes from the server and shows its label (never a hidden city)', () => {
+  assert.equal(cityTotalText({ city_picked_total: { n: 49, label: '49' } }), '49');
+  assert.equal(cityTotalText({ city_picked_total: { n: null, label: '<5' } }), '<5');
+  assert.equal(cityTotalText({ city_picked_total: { n: 6, label: '6+' } }), '6+');
+  assert.equal(cityTotalText({}), '0');
+});
 
 const UA = 'Mozilla/5.0 (iPhone) Safari/604.1';
 

@@ -89,6 +89,11 @@ func TestStatsFromDatabase(t *testing.T) {
 		t.Errorf("cities %v", got)
 	}
 
+	// total over all cities: 3 + 4 + 5 = 12, the hidden part (7) is at least 5, so it is exact
+	if s.CityTotal.N == nil || *s.CityTotal.N != 12 || s.CityTotal.Label != "12" {
+		t.Errorf("city total %+v", s.CityTotal)
+	}
+
 	c := do(e.rt, "GET", "/admin/stats.csv?days=7", token, "")
 	if c.Code != 200 || !strings.HasPrefix(c.Header().Get("Content-Type"), "text/csv") {
 		t.Fatalf("csv %d %q", c.Code, c.Header().Get("Content-Type"))
@@ -97,5 +102,27 @@ func TestStatsFromDatabase(t *testing.T) {
 	if !strings.HasPrefix(body, "day,event,dim,count\n") || !strings.Contains(body, "2031-06-14,city_picked,nis,<5\n") ||
 		!strings.Contains(body, "2031-06-14,source,google,6\n") || strings.Contains(body, "city_picked,nis,3") {
 		t.Errorf("csv:\n%s", body)
+	}
+}
+
+func TestCityTotal(t *testing.T) {
+	cases := []struct {
+		name  string
+		dims  map[string]int64
+		label string
+		null  bool
+	}{
+		{"none", nil, "<5", true},
+		{"all small, under 5", map[string]int64{"a": 2, "b": 2}, "<5", true},
+		{"all small, 5 or more", map[string]int64{"a": 4, "b": 3}, "7", false},
+		{"visible only", map[string]int64{"a": 6, "b": 9}, "15", false},
+		{"one hidden city would show by subtraction", map[string]int64{"a": 6, "b": 2}, "6+", false},
+		{"hidden part of 5 or more is safe", map[string]int64{"a": 6, "b": 4, "c": 3}, "13", false},
+	}
+	for _, c := range cases {
+		got := cityTotal(c.dims)
+		if got.Label != c.label || (got.N == nil) != c.null {
+			t.Errorf("%s: %+v", c.name, got)
+		}
 	}
 }

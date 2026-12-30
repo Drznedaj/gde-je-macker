@@ -1,10 +1,11 @@
 // Statistika tab: anonymous daily totals (story 078). DOM calls only, no library, no inline script or style.
-import { DAYS, USE_LABEL, STEP_LABEL, ALERT_LABEL, KIND_LABEL, countText, stepRows, sourceRows, chartBars, dayLabel } from './stats-logic.js';
+import { DAYS, USE_LABEL, STEP_LABEL, ALERT_LABEL, KIND_LABEL, countText, stepRows, sourceRows, chartBars, dayLabel, fmtDate, cityTotalText } from './stats-logic.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const W = 600;
 const H = 160;
 
+const dateSpan = (iso) => el('span', 'nowrap', fmtDate(iso));
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -44,10 +45,11 @@ function chart(daily) {
   const every = Math.max(1, Math.ceil(bars.length / 8));
   bars.forEach((b, i) => {
     const r = svg('rect', { x: b.x, y: b.y, width: b.w, height: Math.max(b.h, b.visitors ? 1 : 0), class: b.restarted ? 'stat-bar restarted' : 'stat-bar' });
-    r.append(Object.assign(svg('title'), { textContent: `${b.day}: ${b.visitors}${b.restarted ? ' (restart)' : ''}` }));
+    r.append(Object.assign(svg('title'), { textContent: `${fmtDate(b.day)} ${b.visitors}${b.restarted ? ' (restart)' : ''}` }));
     s.append(r);
     if (i % every === 0) {
-      const tx = svg('text', { x: b.x + b.w / 2, y: H + 15, 'text-anchor': 'middle', class: 'stat-tick' });
+      const edge = i === 0 ? 'start' : i === bars.length - 1 ? 'end' : 'middle'; // keep the first and last date inside the box
+      const tx = svg('text', { x: edge === 'start' ? 2 : edge === 'end' ? W - 2 : b.x + b.w / 2, y: H + 15, 'text-anchor': edge, class: 'stat-tick' });
       tx.textContent = dayLabel(b.day);
       s.append(tx);
     }
@@ -63,26 +65,34 @@ function render(box, d) {
   const opens = (d.daily ?? []).reduce((a, x) => a + x.page_opens, 0);
   const kids = [];
   const totals = el('p', 'stat-total');
-  totals.append(el('strong', null, String(sum)), ` posetilaca (zbir dnevnih posetilaca), ${opens} otvaranja stranice, od ${d.from} do ${d.to}.`);
+  totals.append(el('strong', null, String(sum)), ` posetilaca (zbir dnevnih posetilaca), ${opens} otvaranja stranice, od `, dateSpan(d.from), ' do ', dateSpan(d.to), '.');
   kids.push(totals);
   kids.push(el('p', 'meta', 'Zbir dnevnih posetilaca nije broj različitih osoba: ista osoba koja dođe dva dana računa se dvaput. Broj različitih osoba za nedelju ili mesec se ne prati namerno.'));
-  if (d.restarted_days?.length) kids.push(el('p', 'meta', `Dani sa restartom servera (mogući duplikati): ${d.restarted_days.join(', ')}.`));
+  if (d.restarted_days?.length) {
+    const p = el('p', 'meta', 'Dani sa restartom servera (mogući duplikati): ');
+    d.restarted_days.forEach((x, i) => p.append(i ? ', ' : '', dateSpan(x)));
+    p.append('.');
+    kids.push(p);
+  }
   kids.push(chart(d.daily));
-  kids.push(table('Posetioci po danima (tabela za čitače ekrana)', ['Dan', 'Posetioci', 'Otvaranja stranice', 'Restart'],
-    (d.daily ?? []).map((x) => [x.day, String(x.visitors), String(x.page_opens), x.restarted ? 'da' : 'ne'])));
+  const det = el('details', 'stat-days');
+  det.append(el('summary', null, 'Tabela po danima'));
+  det.append(table('Posetioci po danima', ['Dan', 'Posetioci', 'Otvaranja stranice', 'Restart'],
+    (d.daily ?? []).map((x) => [fmtDate(x.day), String(x.visitors), String(x.page_opens), x.restarted ? 'da' : 'ne'])));
+  kids.push(det);
 
   const ev = d.events ?? {};
   kids.push(el('h3', null, 'Odakle dolaze'));
   kids.push(table('Izvori', ['Izvor', 'Broj', 'Udeo'], sourceRows(ev).map((r) => [r.label, String(r.n), r.pct])));
 
   kids.push(el('h3', null, 'Korišćenje'));
-  kids.push(table('Korišćenje', ['Radnja', 'Broj'], Object.entries(USE_LABEL).map(([k, l]) => [l, countText(ev, k)])));
+  kids.push(table('Korišćenje', ['Radnja', 'Broj'], Object.entries(USE_LABEL).map(([k, l]) => [l, k === 'city_picked' ? cityTotalText(d) : countText(ev, k)])));
   const cities = (ev.city_picked ?? []).slice().sort((a, b) => (b.n ?? 0) - (a.n ?? 0));
   if (cities.length) kids.push(table('Izabrani gradovi (1 do 4 se prikazuje kao "<5")', ['Grad', 'Broj'], cities.map((c) => [c.dim, c.label ?? String(c.n)])));
 
   for (const kind of ['lost', 'found']) {
     kids.push(el('h3', null, `Objavljivanje: ${KIND_LABEL[kind].toLowerCase()}`));
-    kids.push(table(`Koraci objavljivanja (${kind})`, ['Korak', 'Broj', 'Od početih'],
+    kids.push(table(`Koraci objavljivanja (${KIND_LABEL[kind].toLowerCase()})`, ['Korak', 'Broj', 'Od početih'],
       stepRows(ev, Object.keys(STEP_LABEL), STEP_LABEL, kind).map((r) => [r.label, String(r.n), r.pct])));
   }
 
