@@ -12,7 +12,10 @@ nano /home/deploy/.ssh/authorized_keys
 chown deploy:deploy /home/deploy/.ssh/authorized_keys
 chmod 600 /home/deploy/.ssh/authorized_keys
 usermod -aG sudo deploy      # only if you want sudo for admin work; see note below
+passwd deploy                # needed for sudo: the account is made without a password, and sudo asks for it
 ```
+
+SSH still accepts keys only (below); the password is used for `sudo` only.
 
 Create `/etc/ssh/sshd_config.d/10-hardening.conf`:
 
@@ -41,6 +44,13 @@ ufw allow 443/udp     # HTTP/3
 ufw enable
 ```
 
+Caddy uses HTTP/3 (UDP 443) and logs "failed to sufficiently increase receive buffer size" unless the kernel allows bigger UDP buffers. Set them once:
+
+```
+printf 'net.core.rmem_max=7500000\nnet.core.wmem_max=7500000\n' > /etc/sysctl.d/99-gdm-udp-buffers.conf
+sysctl --system
+```
+
 Docker publishes ports by editing iptables directly and can bypass ufw. That is fine here because only Caddy publishes ports (80, 443) and the compose file publishes nothing else. Still run `bash deploy/verify.sh <https-url>` from another machine: it checks that 5432 and 8080 are closed. If your provider has a cloud firewall, mirror the same three rules there.
 
 ## 3. Unattended security upgrades
@@ -64,12 +74,23 @@ systemctl enable --now docker
 ## 5. Backup tools
 
 ```
-apt-get install -y age awscli curl git netcat-openbsd
+apt-get install -y age curl git netcat-openbsd unzip
 ```
 
-**Required: protect the backups bucket.** In the provider's console, create a bucket (or key) used only for backups and turn on object lock (or versioning plus a lifecycle rule that keeps non-current versions) with a retention of at least 8 weeks, before the first backup runs. The backup key lives on this VM; without the lock, anyone who takes over the VM can delete every backup with it. The age private key stays offline. Optionally create a free healthchecks.io check (period 1 day) and keep its ping URL for `BACKUP_HEALTHCHECK_URL` in `deploy/.env` (docs/deploy.md, "Backups").
+Ubuntu 24.04 has no `awscli` package. Install AWS CLI v2 from the official zip (the `aws` binary lands in `/usr/local/bin`; `backup.sh` needs v2 or v1, both work). On an ARM VM use `aarch64` instead of `x86_64`:
 
-(If `awscli` is not available as v2 on your release, install AWS CLI v2 from the official zip; `backup.sh` works with either.)
+```
+cd /tmp
+curl -fsSLo awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+unzip -q awscliv2.zip
+./aws/install
+aws --version
+rm -rf aws awscliv2.zip
+```
+
+The `age` package of Ubuntu 24.04 is 1.1.1. It cannot encrypt to the post-quantum keys that `age-keygen` of age 1.4 or newer makes by default; see "Backups" in `docs/deploy.md` for how to make a compatible key.
+
+**Required: protect the backups bucket.** In the provider's console, create a bucket (or key) used only for backups and turn on object lock (or versioning plus a lifecycle rule that keeps non-current versions) with a retention of at least 8 weeks, before the first backup runs. The backup key lives on this VM; without the lock, anyone who takes over the VM can delete every backup with it. The age private key stays offline. Optionally create a free healthchecks.io check (period 1 day) and keep its ping URL for `BACKUP_HEALTHCHECK_URL` in `deploy/.env` (docs/deploy.md, "Backups").
 
 ## 6. Production marker and database volume
 

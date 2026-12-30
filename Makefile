@@ -339,6 +339,12 @@ deploy-selftest: ## self-test the log IP detector, caddy config, DB-wipe protect
 	  echo "FAIL: a deploy script contains a destructive command (see above)" >&2; exit 1; fi
 	@grep -q 'restore_test_\[0-9\]' deploy/restore-test.sh || { echo "FAIL: restore-test.sh must assert the restore_test_ name before DROP" >&2; exit 1; }
 	@echo "OK: no destructive command in deploy scripts"
+	@# ProtectHome hides the deploy user's home: the Docker CLI then needs DOCKER_CONFIG outside it (story 069).
+	@# (gdm-backup-failed.service only runs logger, no Docker.)
+	@for f in deploy/systemd/gdm-backup.service; do \
+	  if grep -q '^ProtectHome=' "$$f" && ! grep -qE '^Environment=.*DOCKER_CONFIG=/' "$$f"; then \
+	    echo "FAIL: $$f has ProtectHome without DOCKER_CONFIG (docker compose would lose its plugins)" >&2; exit 1; fi; done
+	@echo "OK: systemd units with ProtectHome set DOCKER_CONFIG"
 	@# deploy.sh must keep the compose image variable and the dry-run-only switches (story 067).
 	@grep -q 'SERVER_IMAGE:-gdm-server' deploy/compose.yml || { echo "FAIL: compose.yml server image must use SERVER_IMAGE (deploy.sh sets it)" >&2; exit 1; }
 	@# psql does not expand :'var' inside -c (fix round 1, story 067): such SQL must go on stdin. And Caddy has `admin off`: no reload.

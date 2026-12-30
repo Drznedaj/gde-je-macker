@@ -16,3 +16,6 @@ TimeoutStartSec=1h
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
+# ProtectHome hides /home/deploy, so the Docker CLI cannot read ~/.docker/config.json and would load
+# no plugins ("unknown shorthand flag: 'f'"). Point it at a path outside the home folder (it need not exist).
+Environment=DOCKER_CONFIG=/opt/gde-je-macker/.docker-backup
