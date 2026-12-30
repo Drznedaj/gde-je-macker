@@ -1,7 +1,7 @@
 import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS, DEFAULT_RADIUS_KM } from './config.js';
 import { listPosts, getPost, listReunited, MOCK } from './api.js';
 import { initPostForm, isPicking, presetKind } from './postform.js';
-import { attachLabels, buildBasemapStyle, loadStyleSpec } from './basemap.js';
+import { attachLabels, buildBasemapStyle, loadStyleSpec, loadKosovoNames } from './basemap.js';
 import { initPostPage } from './post.js';
 import { initRouter, openPostRoute, closeRoute, closePosterRoute } from './router.js';
 import { initPoster } from './poster.js';
@@ -48,14 +48,18 @@ async function initMap() {
   const glyphs = abs(MAP.glyphsUrl.slice(0, MAP.glyphsUrl.indexOf('{'))) + MAP.glyphsUrl.slice(MAP.glyphsUrl.indexOf('{'));
   map = new maplibregl.Map({
     container: 'map',
-    style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec }),
+    style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec, bordersUrl: abs(MAP.bordersUrl) }),
     // All of Serbia until a location is known (story 036).
     bounds: [[SERBIA_BOX.west, SERBIA_BOX.south], [SERBIA_BOX.east, SERBIA_BOX.north]], fitBoundsOptions: { padding: 8 },
     maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
     locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate.unavailable') },
   });
-  if (tilesUrl && styleSpec) labels = attachLabels(map, styleSpec, getLang);
+  if (tilesUrl && styleSpec) {
+    labels = attachLabels(map, styleSpec, getLang);
+    // Not awaited: the map renders at once; Kosovo labels stay hidden until the names are here (story 068).
+    loadKosovoNames(abs(MAP.kosovoNamesUrl)).then((names) => { if (names) labels.setKosovo(names); });
+  }
   if (!tilesUrl) {
     const msg = el('p', { className: 'map-msg', role: 'status' });
     msg.dataset.i18n = 'map.no_tiles';
