@@ -254,6 +254,21 @@ export async function reunitePost(id, token, keep = false) {
   return res.json();
 }
 
+/** Deletes the post and its photos (204). 401 wrong token, 404 already gone. */
+export async function deletePost(id, token) {
+  if (MOCK) {
+    await mockManage(id, token);
+    const list = await fixtures();
+    list.splice(list.findIndex((x) => x.id === id), 1);
+    for (const m of [mockTokens, mockChips, mockMessages]) m.delete(id);
+    createdIds.delete(id);
+    persistMock();
+    return;
+  }
+  const res = await fetch(`${API_BASE}/posts/${post(id)}`, jsonReq(token, undefined, 'DELETE'));
+  if (res.status !== 204) throw new ApiError(res.status);
+}
+
 /** Kept reunited posts, newest first: [{id, name, photo}]. */
 export async function listReunited({ limit = 24, offset = 0 } = {}) {
   if (MOCK) return (await keptFixtures()).filter((k) => !k.moderation || k.moderation === 'approved').slice(offset, offset + limit);

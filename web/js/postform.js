@@ -2,8 +2,8 @@
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
-import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, getPost, checkManage, ApiError, MOCK } from './api.js';
-import { acceptLinkToken, manageLinkUrl } from './safe.js';
+import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, deletePost, getPost, checkManage, ApiError, MOCK } from './api.js';
+import { acceptLinkToken, manageLinkUrl, removeSavedToken } from './safe.js';
 import { ownerInbox } from './messages.js';
 import { t, formatDate, getLang } from './i18n.js';
 
@@ -23,7 +23,7 @@ const readTokens = () => { try { return JSON.parse(localStorage.getItem(TOKENS_K
 const writeTokens = (o) => localStorage.setItem(TOKENS_KEY, JSON.stringify(o));
 export const getToken = (id) => readTokens()[id];
 const saveToken = (id, token) => writeTokens({ ...readTokens(), [id]: token });
-const forgetToken = (id) => { const o = readTokens(); delete o[id]; writeTokens(o); };
+const forgetToken = (id) => removeSavedToken(localStorage, TOKENS_KEY, id);
 const manageLink = (id, token) => manageLinkUrl(location.origin, location.pathname, id, token, MOCK);
 
 // ---- pure helpers (also used by tests) ----
@@ -579,6 +579,20 @@ async function openManage(id, linkResult) {
   });
   const forget = el('button', { type: 'button' }, t('manage.forget'));
   forget.addEventListener('click', () => { forgetToken(id); dlg.close(); });
+  const del = el('button', { type: 'button', className: 'danger' }, t('manage.delete'));
+  del.addEventListener('click', async () => {
+    if (!confirm(t('manage.delete_confirm'))) return;
+    try {
+      await deletePost(id, token);
+    } catch (err) {
+      const s = err instanceof ApiError ? err.status : 0;
+      if (s === 401) { forgetToken(id); say('manage.bad_token'); } else say('err.submit');
+      return;
+    }
+    forgetToken(id);
+    ctx.onChanged();
+    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'status' }, t('manage.deleted')), closeBtn(dlg));
+  });
   dlg.replaceChildren(
     el('h2', { id: 'mg-title' }, `${t('manage.title')}: `, p.name || t('unnamed'), ' ', p.kind ? el('span', { className: `tag ${p.kind}` }, p.status === 'reunited' ? t('status.reunited') : t('kind.' + p.kind)) : null),
     ...(matchBox ? [matchBox] : []), // replaceChildren(null) would render the text "null"
@@ -592,7 +606,9 @@ async function openManage(id, linkResult) {
     el('div', { className: 'row' }, save, renew, reunite),
     msg,
     ownerInbox(id, token, () => { forgetToken(id); say('manage.bad_token'); }),
-    el('div', { className: 'row' }, forget, closeBtn(dlg)));
+    el('div', { className: 'row' }, forget, closeBtn(dlg)),
+    el('small', {}, t('manage.forget_note')),
+    el('div', { className: 'row danger-zone' }, del));
   if (!dlg.open) dlg.showModal();
   if (linkResult) msg.scrollIntoView({ block: 'center' });
 }
