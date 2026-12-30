@@ -113,6 +113,8 @@ func (h *Handler) SetTrustedProxies(p []netip.Prefix) { h.trusted = p }
 // Mount registers the admin routes on the /api/v1 mux.
 func (h *Handler) Mount(v1 *http.ServeMux) {
 	v1.Handle("GET /admin/queue", h.guard(false, h.queue))
+	v1.Handle("GET /admin/stats", h.guard(false, h.stats))
+	v1.Handle("GET /admin/stats.csv", h.guard(false, h.statsCSV))
 	v1.Handle("GET /admin/media/{file}", h.guard(true, h.media))
 	v1.Handle("POST /admin/posts/{id}/decision", h.guard(false, h.decidePost))
 	v1.Handle("POST /admin/messages/{id}/decision", h.guard(false, h.decideMessage))

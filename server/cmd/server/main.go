@@ -23,6 +23,7 @@ import (
 	"github.com/Drznedaj/gde-je-macker/server/internal/moderation"
 	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
 	"github.com/Drznedaj/gde-je-macker/server/internal/push"
+	"github.com/Drznedaj/gde-je-macker/server/internal/stats"
 	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
@@ -93,16 +94,27 @@ func run(log *slog.Logger) error {
 		adm.SetOwnerNotifier(api.NotifyOwner) // approving a held message pushes the owner
 	}
 
+	collector := stats.New(stats.PgStore{Pool: pool}, log)
+	collector.SetTrustedProxies(cfg.TrustedProxies)
+	statsDone := make(chan struct{})
+	go func() { collector.Run(ctx); close(statsDone) }() // flushes once a minute and at shutdown
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api, alerts, adm)),
+		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api, alerts, adm, collector)),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 	}
 	log.Info("listening", "port", cfg.Port)
-	return serve(ctx, srv, nil, cfg.ShutdownTimeout, log)
+	err = serve(ctx, srv, nil, cfg.ShutdownTimeout, log)
+	stop() // makes the collector do its last flush before the pool closes
+	select {
+	case <-statsDone:
+	case <-time.After(10 * time.Second):
+	}
+	return err
 }
 
 // requireUploads makes production refuse to start when the photo upload spool
@@ -243,9 +255,12 @@ func setupAlerts(ctx context.Context, cfg config.Config, store push.SubStore, lo
 // mountV1 registers the API routes, plus the VAPID key route (and the alerts
 // subscription routes when alerts is non-nil) when push is configured, and the
 // admin routes when adm is non-nil.
-func mountV1(cfg config.Config, api *posts.Handler, alerts *push.Alerts, adm *admin.Handler) func(*http.ServeMux) {
+func mountV1(cfg config.Config, api *posts.Handler, alerts *push.Alerts, adm *admin.Handler, col *stats.Collector) func(*http.ServeMux) {
 	return func(v1 *http.ServeMux) {
 		api.Mount(v1)
+		if col != nil {
+			col.Mount(v1)
+		}
 		if adm != nil {
 			adm.Mount(v1)
 		}
