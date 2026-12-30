@@ -33,7 +33,7 @@ override GUARD_ENV_FILE := deploy/.env
 
 # The guard must finish before a destructive recipe starts, also under make -j.
 .NOTPARALLEL:
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
 
 # Project rule (allow-list, case-insensitive; compose lower-cases names too): only "gde-je-macker" or a throwaway
 # project matching gdm-t* / gdm-qa*. Everything else is refused, so "gdm" (production), "gdm-dry" and any other
@@ -235,6 +235,9 @@ tiles:        ## extract Serbia from a pinned Protomaps build into web/tiles/ser
 	@mkdir -p web/tiles
 	pmtiles extract "$(PM_URL)" web/tiles/serbia.pmtiles --bbox=$(TILES_BBOX) --maxzoom=$(TILES_MAXZOOM)
 	@ls -l web/tiles/serbia.pmtiles
+
+kosovo-data:  ## rebuild web/data/kosovo-names.json, kosovo-area.js, disputed-borders.geojson from OpenStreetMap (one Overpass request, story 068)
+	node web/tools/gen-kosovo.mjs
 
 vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/vendor/SHA256SUMS
 	@# Download into a temp folder shaped like web/, verify there, and only then move the files into web/.
