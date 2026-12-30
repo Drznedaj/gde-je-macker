@@ -33,7 +33,7 @@ override GUARD_ENV_FILE := deploy/.env
 
 # The guard must finish before a destructive recipe starts, also under make -j.
 .NOTPARALLEL:
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
 
 # Project rule (allow-list, case-insensitive; compose lower-cases names too): only "gde-je-macker" or a throwaway
 # project matching gdm-t* / gdm-qa*. Everything else is refused, so "gdm" (production), "gdm-dry" and any other
@@ -274,6 +274,17 @@ deploy-verify: ## post-deploy checks: make deploy-verify URL=https://example.org
 	@test -n "$(URL)" || { echo "usage: make deploy-verify URL=https://<domain>" >&2; exit 1; }
 	bash deploy/verify.sh "$(URL)"
 
+deploy-plan: ## on the VM: check a release without changing anything: make deploy-plan SHA=<40-hex commit on origin/main>
+	@test -n "$(SHA)" || { echo "usage: make deploy-plan SHA=<full 40-character commit id>" >&2; exit 1; }
+	bash deploy/deploy.sh --check-only "$(SHA)"
+
+deploy-release: ## on the VM: manual deploy or rollback: make deploy-release SHA=<commit>  (older commit: add OLDER=1)
+	@test -n "$(SHA)" || { echo "usage: make deploy-release SHA=<full 40-character commit id> [OLDER=1]" >&2; exit 1; }
+	bash deploy/deploy.sh $(if $(OLDER),--allow-older) "$(SHA)"
+
+deploy-forced-selftest: ## injection tests for the forced deploy command and the commit checks (bash + git only)
+	bash deploy/deploy-selftest.sh
+
 deploy-backup: ## encrypted pg_dump to the backup bucket (needs deploy/.env, age, aws)
 	bash deploy/backup.sh
 
@@ -322,10 +333,16 @@ deploy-selftest: ## self-test the log IP detector, caddy config, DB-wipe protect
 	@if env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml -f deploy/compose.dev.yml config 2>&1 | grep -q 'external: true'; then \
 	  echo "FAIL: the dry-run override must make the db volume a normal throwaway volume" >&2; exit 1; fi
 	@# No deploy script may delete a database or volume, except restore-test.sh dropping restore_test_* names.
-	@for f in deploy/backup.sh deploy/migrate.sh deploy/restore-test.sh deploy/verify.sh deploy/count-log-ips.sh deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup-failed.service deploy/systemd/gdm-backup.timer; do \
+	@for f in deploy/deploy.sh deploy/deploy-selftest.sh deploy/backup.sh deploy/migrate.sh deploy/restore-test.sh deploy/verify.sh deploy/count-log-ips.sh deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup-failed.service deploy/systemd/gdm-backup.timer; do \
 	  [ -f "$$f" ] || { echo "FAIL: $$f is missing, the destructive-command check cannot cover it" >&2; exit 1; }; done
 	@if grep -nsE 'down -v|down --volumes|volume (rm|prune)|system prune|DROP (DATABASE|SCHEMA|TABLE)|TRUNCATE' deploy/*.sh deploy/systemd/* | grep -v 'deploy/restore-test.sh:.*DROP DATABASE IF EXISTS'; then \
 	  echo "FAIL: a deploy script contains a destructive command (see above)" >&2; exit 1; fi
 	@grep -q 'restore_test_\[0-9\]' deploy/restore-test.sh || { echo "FAIL: restore-test.sh must assert the restore_test_ name before DROP" >&2; exit 1; }
 	@echo "OK: no destructive command in deploy scripts"
+	@# deploy.sh must keep the compose image variable and the dry-run-only switches (story 067).
+	@grep -q 'SERVER_IMAGE:-gdm-server' deploy/compose.yml || { echo "FAIL: compose.yml server image must use SERVER_IMAGE (deploy.sh sets it)" >&2; exit 1; }
+	@# psql does not expand :'var' inside -c (fix round 1, story 067): such SQL must go on stdin. And Caddy has `admin off`: no reload.
+	@if grep -nE "psql.* -c .*:'[A-Za-z_]" deploy/*.sh; then echo "FAIL: a psql -c line uses a :'var' variable (send the SQL on stdin)" >&2; exit 1; fi
+	@if grep -nE 'caddy +reload' deploy/deploy.sh; then echo "FAIL: deploy.sh must not call caddy reload (admin off; recreate caddy instead)" >&2; exit 1; fi
+	$(MAKE) deploy-forced-selftest
 	$(MAKE) db-guard-selftest

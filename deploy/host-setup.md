@@ -96,4 +96,22 @@ chmod 600 deploy/.env
 nano deploy/.env
 ```
 
+## 8. Automatic deploys: the forced-command key (after the first manual deploy)
+
+Needed once the first deploy works and you want releases from GitHub (docs/deploy.md, "Automatic deploys", has the whole owner setup). As `deploy`:
+
+```
+sudo apt-get install -y util-linux     # flock (already there on Debian and Ubuntu)
+chmod +x /opt/gde-je-macker/deploy/deploy.sh
+nano /home/deploy/.ssh/authorized_keys
+```
+
+Add this single line for the GitHub deploy key (public part only; your own key line stays as it is):
+
+```
+command="/opt/gde-je-macker/deploy/deploy.sh --forced",restrict ssh-ed25519 AAAA... gdm-github-deploy
+```
+
+`restrict` turns off the shell, terminal, port and agent forwarding, so this key can do exactly one thing: run `deploy.sh`, which accepts one 40-character commit id on `origin/main` and rejects everything else. The `deploy` user's Docker access is root-equivalent, which is why the script, not the key, is the boundary: review changes to `deploy/deploy.sh` like security code. Check from your machine: `ssh -i gdm-deploy deploy@<host> 'rm -rf /'` must print `REJECTED` and exit 2.
+
 Continue with `docs/deploy.md` ("First deploy"). DNS: create an A (and AAAA) record for the domain pointing at the VM before the first start, otherwise Caddy cannot get a certificate.
