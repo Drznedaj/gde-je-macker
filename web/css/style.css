@@ -45,6 +45,8 @@ input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(-
 .msgs li.unread{border-left:6px solid var(--accent)}
 .msgs p{margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .row{flex-wrap:wrap}
+.danger-zone{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+button.danger{color:var(--danger);border-color:var(--danger)}
 .keep{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
 .keep label{display:flex;gap:8px;align-items:flex-start;min-height:var(--tap)}
 .keep input{margin-top:2px;flex:none}

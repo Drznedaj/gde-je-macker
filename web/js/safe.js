@@ -14,6 +14,14 @@ export const manageLinkUrl = (origin, pathname, id, token, mock) =>
   `${origin}${pathname}${mock ? '?mock=1' : ''}#manage=${encodeURIComponent(id)}.${encodeURIComponent(token)}`;
 
 /** Mock demo store (localStorage `gjm.mock`, mock mode only): posts created in the demo with token, chip and messages. */
+/** Removes one post's manage token from the device store (a localStorage-like object). */
+export function removeSavedToken(storage, key, id) {
+  let o;
+  try { o = JSON.parse(storage.getItem(key)) ?? {}; } catch { o = {}; }
+  delete o[id];
+  storage.setItem(key, JSON.stringify(o));
+}
+
 export const MOCK_STORE_KEY = 'gjm.mock';
 
 /** Object URLs do not survive a reload, so photos keep their id but lose a blob: url. */
