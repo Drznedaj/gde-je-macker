@@ -116,7 +116,11 @@
 	}
 
 	# Photo upload: the server accepts 10 MiB of image plus 1 MiB of multipart overhead.
+	# Every /api/* answer carries X-Robots-Tag noindex (story 073). robots.txt does NOT disallow /api/:
+	# Google must be able to fetch /api/v1/posts to render the list, and a robots block would also hide
+	# this header. noindex keeps API JSON, single posts and photos out of the search index instead.
 	handle /api/v1/photos {
+		header X-Robots-Tag "noindex"
 		request_body {
 			max_size 11MiB
 		}
@@ -126,6 +130,7 @@
 	# Everything else in the API is small JSON (the server caps it at 64 KiB; push
 	# subscriptions at 8 KiB, which the server enforces itself).
 	handle /api/* {
+		header X-Robots-Tag "noindex"
 		request_body {
 			max_size 64KiB
 		}
