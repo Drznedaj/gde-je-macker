@@ -146,10 +146,11 @@ const BG = { id: 'background', type: 'background', paint: { 'background-color': 
 // `spec` is the parsed light.json. Without tiles (dev, not built) the map is just a blank background.
 export const BORDERS_SRC = 'disputed';
 
-// `bordersUrl`: web/data/disputed-borders.geojson. The tiles draw every disputed country line (Kosovo's whole outline
-// among them) as a country border. With it, the style stops drawing those from the tiles and draws the committed lines
-// instead, in two classes: "country" (as before) and "admin" (Kosovo with the rest of Serbia, styled exactly like
-// Vojvodina's line, i.e. like the style layer `boundaries`).
+// `bordersUrl`: web/data/disputed-borders.geojson. With it, the style stops drawing the tiles' country lines
+// (`boundaries_country`) and draws every country line of the map area from this committed file instead, in two classes:
+// "country" (same paint as `boundaries_country`) and "admin" (Kosovo with the rest of Serbia, the same paint as
+// Vojvodina's line, the style layer `boundaries`). A tile feature is merged per tile, so a tile filter could not
+// remove only the Kosovo - Serbia piece. Until the file has loaded no country line is drawn (never a wrong one).
 export function buildBasemapStyle({ glyphs, tilesUrl, lang, spec, bordersUrl }) {
   if (!tilesUrl || !spec) return { version: 8, glyphs, sources: {}, layers: [BG] };
   const text = labelExpr(lang);
@@ -158,7 +159,7 @@ export function buildBasemapStyle({ glyphs, tilesUrl, lang, spec, bordersUrl }) 
   const layers = [];
   for (const l of spec.layers) {
     if (bordersUrl && l.id === 'boundaries_country') {
-      layers.push({ ...l, filter: ['all', l.filter, ['!=', 'disputed', true]] });
+      continue; // replaced by boundaries_static_country below (same paint, drawn from the static file)
     } else if (labels.has(l.id)) {
       const layout = { ...l.layout, 'text-field': text };
       if (!KOSOVO_GROUPS[l.id]) { layers.push({ ...l, layout }); continue; }
@@ -169,8 +170,8 @@ export function buildBasemapStyle({ glyphs, tilesUrl, lang, spec, bordersUrl }) 
       layers.push(l);
     }
     if (bordersUrl && l.id === 'boundaries') {
-      layers.push({ id: 'boundaries_disputed_country', type: 'line', source: BORDERS_SRC, filter: ['==', ['get', 'class'], 'country'], paint: byId.boundaries_country.paint });
-      layers.push({ id: 'boundaries_disputed_admin', type: 'line', source: BORDERS_SRC, filter: ['==', ['get', 'class'], 'admin'], paint: byId.boundaries.paint });
+      layers.push({ id: 'boundaries_static_country', type: 'line', source: BORDERS_SRC, filter: ['==', ['get', 'class'], 'country'], paint: byId.boundaries_country.paint });
+      layers.push({ id: 'boundaries_static_admin', type: 'line', source: BORDERS_SRC, filter: ['==', ['get', 'class'], 'admin'], paint: byId.boundaries.paint });
     }
   }
   const sources = { [SRC]: { type: 'vector', url: `pmtiles://${tilesUrl}`, maxzoom: 15 } };

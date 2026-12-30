@@ -56,9 +56,15 @@ Overpass request, dev-time only) writes three committed files from OSM (ODbL): `
 `web/data/disputed-borders.geojson`. Label layers that can show Kosovo are split on the outline with the `within`
 filter: the original layer shows everything outside, a twin layer `<id>_xk` shows Kosovo with the Serbian name in all
 three UI languages (Latin by `translit`), an empty label where OSM has no Serbian name, and stays hidden until the names
-file has loaded. Boundaries: the style no longer draws `disputed` country lines from the tiles; it draws the GeoJSON
-instead, class `country` like the style layer `boundaries_country`, class `admin` (Kosovo with the rest of Serbia)
-like `boundaries`, which is Vojvodina's line. Rerun after OSM changes; the output is sorted, so the diff stays small.
+file has loaded. Boundaries: the style no longer draws `boundaries_country` from the tiles (a tile feature is merged per
+tile, so the Kosovo - Serbia piece could not be filtered out). It draws ALL country lines of the map area from
+`disputed-borders.geojson` instead: class `country` (same paint as `boundaries_country`: position, width, dashes) and
+class `admin` (Kosovo with the rest of Serbia, like `boundaries`, which is Vojvodina's line). Until the file has loaded no
+country line is drawn. The `admin` line is Serbia's own ways that are shared with Kosovo's relation or named
+"Serbia - Kosovo" (their `boundary` tags differ, some ways have none); the generator fails unless it is one unbroken line
+from the Montenegro point [20.35293, 42.83338] to the North Macedonia point [21.58695, 42.26284]. Lines are cut to the
+map area and simplified to 5 m (zoom 14 needs less); the file is about 140 KB gzipped, a limit of 150 KB is tested.
+Rerun after OSM changes; the output is sorted, so the diff stays small.
 
 If the tiles file is missing (or `pmtilesUrl` is empty), the map shows a blank background and a "tiles not built" message;
 post markers (including `?mock=1`) still render.

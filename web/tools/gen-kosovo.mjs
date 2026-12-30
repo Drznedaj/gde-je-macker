@@ -3,7 +3,7 @@
 //
 //   web/data/kosovo-names.json         Serbian (Cyrillic) names of Kosovo places, waters and major roads
 //   web/data/kosovo-area.js            simplified outline of Kosovo (the style splits its labels on it)
-//   web/data/disputed-borders.geojson  the disputed country lines of the map area, in two classes
+//   web/data/disputed-borders.geojson  all country lines of the map area, in two classes
 //                                      ("country" and "admin": Kosovo with the rest of Serbia)
 //
 // Usage (from the repo root):  make kosovo-data        (= node web/tools/gen-kosovo.mjs)
@@ -35,8 +35,9 @@ rel["boundary"="administrative"]["admin_level"="2"]["ISO3166-1"="RS"]->.rs;
 .xk map_to_area->.a;
 way(r.xk)->.xw;
 way(r.rs)->.rw;
-way.xw.rw->.shared;
 way["boundary"="disputed"]["admin_level"="2"]${bb}->.dw;
+rel["boundary"="administrative"]["admin_level"="2"]${bb}->.cr;
+way(r.cr)${bb}["maritime"!="yes"]->.cw;
 nwr(area.a)["place"]["name"];
 out tags center;
 (
@@ -47,9 +48,14 @@ out tags center;
   way(area.a)["highway"]["name"~"[а-яА-Я]"];
 );
 out tags;
-.shared out ids;
+out count;
+.rw out ids;
+out count;
+.xw out ids;
+out count;
 .xw out geom;
 .dw out geom;
+.cw out geom;
 `;
 }
 
@@ -73,14 +79,16 @@ export function parseReply(text) {
 
 // Sorts the elements of the one reply into the groups the outputs need.
 export function classify(elements) {
-  const out = { places: [], water: [], roads: [], borderWays: new Map(), shared: new Set() };
+  const out = { places: [], water: [], roads: [], borderWays: new Map(), serbia: new Set(), kosovo: new Set() };
+  let phase = 0; // the reply has markers ("count" elements): names, then the ids of Serbia's ways, of Kosovo's ways, then the lines
   const seen = new Set();
   for (const e of elements) {
     const key = `${e.type}/${e.id}`;
     const t = e.tags;
-    if (e.type === 'way' && !t && !e.geometry) { out.shared.add(e.id); continue; }
-    if (e.type === 'way' && e.geometry && t && (t.boundary === 'administrative' || t.boundary === 'disputed') && !t.place) {
-      out.borderWays.set(e.id, e);
+    if (e.type === 'count') { phase++; continue; }
+    if (e.type === 'way' && !t && !e.geometry) { (phase === 1 ? out.serbia : out.kosovo).add(e.id); continue; }
+    if (e.type === 'way' && e.geometry && !t?.place) {
+      out.borderWays.set(e.id, { ...e, tags: t || {} }); // way tags vary: some border ways have none at all
       continue;
     }
     if (!t || seen.has(key)) continue;
@@ -272,25 +280,71 @@ const roundPts = (pts, d) => {
   return r.filter((p, i) => i === 0 || !same(p, r[i - 1]));
 };
 
-// Which relation a border way belongs to decides its class: the Kosovo line that Serbia's own outline shares is the
-// administrative line with the rest of Serbia; every other disputed country line stays a country border.
+// The two points where the line between Kosovo and the rest of Serbia meets Montenegro and North Macedonia.
+export const ADMIN_ENDS = [[20.35293, 42.83338], [21.58695, 42.26284]];
+const END_TOL = 0.002; // degrees (about 200 m)
+const KOSOVO_SERBIA = 'Serbia - Kosovo';
+
+// A way of the line between Kosovo and the rest of Serbia: it is one of Serbia's own ways, and it is shared with
+// Kosovo's relation or named for that line. The tags of these ways differ (boundary=administrative, disputed,
+// claimed_administrative, none at all), so the tag decides nothing. Ways only Kosovo's relation has (its own claim
+// where the two lines differ) are not drawn at all.
+export function isAdminWay(parsed, w) {
+  return parsed.serbia.has(w.id) && (parsed.kosovo.has(w.id) || w.tags.int_name === KOSOVO_SERBIA);
+}
+
+// Throws unless `lines` (the admin class) is one unbroken line from the Montenegro to the North Macedonia point.
+export function checkAdminLine(lines, tol = END_TOL) {
+  if (lines.length !== 1) throw new Error(`the Kosovo - Serbia line is in ${lines.length} pieces, expected 1 (ends: ${lines.map((l) => JSON.stringify([l[0], l[l.length - 1]])).join(' ')})`);
+  const [l] = lines;
+  const near = (p, q) => Math.abs(p[0] - q[0]) <= tol && Math.abs(p[1] - q[1]) <= tol;
+  const [a, b] = [l[0], l[l.length - 1]];
+  const ok = (near(a, ADMIN_ENDS[0]) && near(b, ADMIN_ENDS[1])) || (near(a, ADMIN_ENDS[1]) && near(b, ADMIN_ENDS[0]));
+  if (!ok) throw new Error(`the Kosovo - Serbia line runs from ${JSON.stringify(a)} to ${JSON.stringify(b)}, expected ${JSON.stringify(ADMIN_ENDS)}`);
+}
+
+// Cuts a line into the runs inside the map area (plus one point outside at each cut, so the line leaves the edge);
+// border data beyond the map is not shipped.
+export function clipLine(pts, bb = BBOX) {
+  const inside = ([x, y]) => x >= bb.west && x <= bb.east && y >= bb.south && y <= bb.north;
+  const runs = [];
+  let run = [];
+  pts.forEach((p, i) => {
+    if (inside(p)) {
+      if (!run.length && i > 0) run.push(pts[i - 1]);
+      run.push(p);
+    } else if (run.length) {
+      run.push(p);
+      runs.push(run);
+      run = [];
+    }
+  });
+  if (run.length) runs.push(run);
+  return runs.filter((r) => r.length > 1);
+}
+
+// Every country line of the map area, in two classes: "admin" (Kosovo with the rest of Serbia, drawn like Vojvodina's
+// line) and "country" (all other country borders). The tiles' own country line is not drawn any more: a tile feature
+// is merged per tile, so it cannot be told from the admin line where the two meet.
 export function buildBorders(parsed) {
   const adminWays = [], countryWays = [];
   for (const w of parsed.borderWays.values()) {
-    if (w.tags.admin_level !== '2') continue;
-    const pts = wayPoints(w);
-    if (!inMap(pts)) continue;
-    (parsed.shared.has(w.id) && w.tags.boundary !== 'disputed' ? adminWays : countryWays).push(pts);
+    if (isAdminWay(parsed, w)) adminWays.push(wayPoints(w));
+    else if (w.tags.int_name !== KOSOVO_SERBIA && w.tags.maritime !== 'yes') countryWays.push(...clipLine(wayPoints(w)));
   }
-  const lines = (ways) => chainLines(ways)
+  const admin = chainLines(adminWays);
+  checkAdminLine(admin);
+  const lines = (chains) => chains
     .map((l) => roundPts(simplify(l, LINE_TOL), LINE_DIGITS))
     .filter((l) => l.length > 1)
     .sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1]);
+  const out = { admin: lines(admin), country: lines(chainLines(countryWays)) };
+  checkAdminLine(out.admin);
   return {
     type: 'FeatureCollection',
     features: [
-      { type: 'Feature', properties: { class: 'admin' }, geometry: { type: 'MultiLineString', coordinates: lines(adminWays) } },
-      { type: 'Feature', properties: { class: 'country' }, geometry: { type: 'MultiLineString', coordinates: lines(countryWays) } },
+      { type: 'Feature', properties: { class: 'admin' }, geometry: { type: 'MultiLineString', coordinates: out.admin } },
+      { type: 'Feature', properties: { class: 'country' }, geometry: { type: 'MultiLineString', coordinates: out.country } },
     ],
   };
 }
@@ -356,7 +410,7 @@ async function main() {
   const text = rawIn ? readFileSync(rawIn, 'utf8') : await fetchOverpass(buildQuery());
   if (arg('--save-raw')) writeFileSync(arg('--save-raw'), text);
   const parsed = classify(parseReply(text));
-  const kosovoIds = new Set([...parsed.borderWays.keys()].filter((id) => !parsed.borderWays.get(id).tags.boundary?.startsWith('disputed')));
+  const kosovoIds = parsed.kosovo;
   const { names, report } = buildNames(parsed);
   const area = buildArea(parsed, kosovoIds);
   const borders = buildBorders(parsed);

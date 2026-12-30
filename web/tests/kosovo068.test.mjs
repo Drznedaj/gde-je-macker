@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { buildBasemapStyle, kosovoLabelExpr, filterToExpr, translit, KOSOVO_GROUPS, XK } from '../js/basemap.js';
 import { KOSOVO_AREA } from '../data/kosovo-area.js';
+import { buildBorders, checkAdminLine, ADMIN_ENDS } from '../tools/gen-kosovo.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const namesText = read('../data/kosovo-names.json');
@@ -150,19 +151,20 @@ test('old-form filters become expressions with the same meaning', () => {
   for (const id of Object.keys(KOSOVO_GROUPS)) filterToExpr(spec.layers.find((l) => l.id === id).filter);
 });
 
-test('borders: tiles stop drawing disputed country lines; the GeoJSON draws them in two classes', () => {
+test('borders: the tiles stop drawing country lines; the GeoJSON draws both classes with the old paint', () => {
   const style = buildBasemapStyle({ glyphs: 'g', tilesUrl: 'http://x/t.pmtiles', lang: 'en', spec, bordersUrl: 'http://x/b.geojson' });
   const byId = Object.fromEntries(style.layers.map((l) => [l.id, l]));
   const country = spec.layers.find((l) => l.id === 'boundaries_country');
   const admin = spec.layers.find((l) => l.id === 'boundaries');
-  assert.deepEqual(byId.boundaries_country.filter, ['all', country.filter, ['!=', 'disputed', true]]);
+  assert.equal(byId.boundaries_country, undefined, 'no country line from the tiles');
+  assert.ok(!style.layers.some((l) => l.source === 'protomaps' && l['source-layer'] === 'boundaries' && l.filter?.[0] === '<='));
   assert.deepEqual(byId.boundaries.filter, admin.filter, 'Vojvodina line untouched');
-  assert.deepEqual(byId.boundaries_disputed_admin.paint, admin.paint, 'Kosovo admin line = Vojvodina paint');
-  assert.deepEqual(byId.boundaries_disputed_country.paint, country.paint);
-  assert.equal(byId.boundaries_disputed_admin.source, 'disputed');
+  assert.deepEqual(byId.boundaries_static_admin.paint, admin.paint, 'Kosovo admin line = Vojvodina paint');
+  assert.deepEqual(byId.boundaries_static_country.paint, country.paint, 'country line = the old country paint');
+  assert.equal(byId.boundaries_static_admin.source, 'disputed');
   assert.deepEqual(style.sources.disputed, { type: 'geojson', data: 'http://x/b.geojson' });
   const ids = style.layers.map((l) => l.id);
-  assert.ok(ids.indexOf('boundaries_disputed_admin') > ids.indexOf('boundaries'));
+  assert.ok(ids.indexOf('boundaries_static_admin') > ids.indexOf('boundaries'));
 });
 
 test('without a borders URL the border layers are exactly the tile ones', () => {
@@ -171,13 +173,85 @@ test('without a borders URL the border layers are exactly the tile ones', () => 
   assert.equal(style.sources.disputed, undefined);
 });
 
-test('disputed-borders.geojson: two classes, lines inside the map area', () => {
+const lineOf = (cls) => borders.features.find((f) => f.properties.class === cls).geometry.coordinates;
+// Distance (degrees) from a point to the nearest vertex of a class; the lines are dense (5 m) so this is enough.
+const nearest = (p, lines) => Math.min(...lines.flat().map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])));
+
+test('disputed-borders.geojson: two classes, lines inside the map area, small', () => {
   assert.deepEqual(borders.features.map((f) => f.properties.class), ['admin', 'country']);
   for (const f of borders.features) {
     assert.equal(f.geometry.type, 'MultiLineString');
     assert.ok(f.geometry.coordinates.length > 0);
     for (const line of f.geometry.coordinates) for (const [x, y] of line) assert.ok(x > 18 && x < 24 && y > 41 && y < 47);
   }
+  assert.ok(gzipSync(read('../data/disputed-borders.geojson')).length <= 150 * 1024);
+});
+
+test('the Kosovo - Serbia line is one unbroken line from the Montenegro point to the North Macedonia point', () => {
+  const admin = lineOf('admin');
+  assert.equal(admin.length, 1);
+  assert.doesNotThrow(() => checkAdminLine(admin));
+  const [l] = admin;
+  // Joined ways meet at exact OSM nodes, so the one line cannot hide a hole. Straight ridge sections of up to about
+  // 3 km exist in the source data; anything longer would be a missing way.
+  for (let i = 1; i < l.length; i++) assert.ok(Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]) < 0.035, `jump at point ${i}`);
+  // The two places the first version got wrong.
+  for (const p of [[20.7034, 43.227], [20.7283, 43.2487], [20.8038, 43.2677], [20.8284, 43.2658]]) assert.ok(nearest(p, admin) < 0.01, `admin line near ${p}`);
+});
+
+test('checkAdminLine fails on a gap or on a wrong end', () => {
+  const [a, b] = ADMIN_ENDS;
+  assert.doesNotThrow(() => checkAdminLine([[a, [20.8, 43], b]]));
+  assert.throws(() => checkAdminLine([[a, [20.8, 43]], [[20.8, 43.1], b]]), /2 pieces/);
+  assert.throws(() => checkAdminLine([[a, [20.8, 43]]]), /runs from/);
+});
+
+test('generator: ways with any boundary tag, or none, join the admin line; a hole makes it fail', () => {
+  const way = (id, tags, pts) => ({ type: 'way', id, tags, geometry: pts.map(([lon, lat]) => ({ lon, lat })) });
+  const mid1 = [20.8, 43.0], mid2 = [21.2, 43.1];
+  const [a, b] = ADMIN_ENDS;
+  const mk = (ways, serbia, kosovo) => ({ borderWays: new Map(ways.map((w) => [w.id, w])), serbia: new Set(serbia), kosovo: new Set(kosovo) });
+  const line = 'Serbia - Kosovo';
+  const ws = [
+    way(1, { boundary: 'administrative', int_name: line }, [a, mid1]),
+    way(2, { boundary: 'claimed_administrative', int_name: line }, [mid1, mid2]), // not in Kosovo's relation, Serbia's own
+    way(3, {}, [mid2, b]), // no tags at all, shared
+    way(4, { boundary: 'claimed_administrative', int_name: line }, [mid1, [20.9, 43.3], mid2]), // Kosovo's own claim
+  ];
+  const ok = buildBorders(mk(ws, [1, 2, 3], [1, 3, 4]));
+  assert.equal(ok.features[0].geometry.coordinates.length, 1);
+  assert.equal(ok.features[1].geometry.coordinates.length, 0, 'no country line from Kosovo claims or the admin ways');
+  assert.throws(() => buildBorders(mk(ws.filter((w) => w.id !== 2), [1, 3], [1, 3])), /pieces/);
+  assert.throws(() => buildBorders(mk(ws, [1, 3], [1, 3, 4])), /pieces/, 'a way missing from Serbia\'s relation breaks the line');
+});
+
+test('no country-class line lies on the Kosovo - Serbia line', () => {
+  const admin = lineOf('admin')[0];
+  const country = lineOf('country');
+  // Walk the admin line; no country vertex may come within about 30 m of its middle part. The ends are the meeting
+  // points with Montenegro and North Macedonia, where the country lines legitimately start.
+  const mid = admin.slice(5, -5);
+  for (const line of country) {
+    for (const q of line) {
+      for (let i = 0; i < mid.length; i += 1) assert.ok(Math.hypot(q[0] - mid[i][0], q[1] - mid[i][1]) > 0.0003, `country vertex ${q} on the admin line`);
+    }
+  }
+  // Both former trouble spots are covered by the admin class only.
+  for (const p of [[20.7034, 43.227], [20.8038, 43.2677]]) assert.ok(nearest(p, country) > 0.01, `country line near ${p}`);
+});
+
+test('country class: the borders the tiles used to draw are all there (sample points)', () => {
+  const country = lineOf('country');
+  const samples = {
+    'Hungary (Subotica)': [19.6, 46.17],
+    'Romania (Banat)': [21.2, 45.5],
+    'Bulgaria (Dimitrovgrad)': [22.75, 43.0],
+    'Croatia (Danube)': [19.05, 45.35],
+    'Bosnia (Drina)': [19.3, 44.0],
+    'Montenegro': [19.6, 43.4],
+    'North Macedonia': [21.9, 42.2],
+  };
+  for (const [n, p] of Object.entries(samples)) assert.ok(nearest(p, country) < 0.25, `${n}`);
 });
 
 test('data files: names at most 60 KB compressed, sorted and stable', () => {
