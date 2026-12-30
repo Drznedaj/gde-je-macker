@@ -213,7 +213,7 @@ async function confirmSpot() {
   const cell = spotCell(spotPt);
   if (!cell) { spotMsg = t('err.pin_outside'); paintSpotUi(); return; }
   const prev = loadState();
-  busy = true; status = ''; paint();
+  busy = true; status = ''; spotMsg = ''; paintSpotUi();
   try {
     const sub = (prev && await existingSub()) || await browserSubscribe();
     await register({ cell, species: speciesOf(), lang: getLang() }, sub);
@@ -225,8 +225,10 @@ async function confirmSpot() {
     status = err instanceof ApiError && err.status === 429 ? t('alerts.err_429')
       : err instanceof ApiError && err.status === 400 ? t('err.pin_outside')
         : err?.message === 'denied' ? '' : t('alerts.err');
+    spotMsg = status; // the spot view does not render `status`
   }
-  busy = false; paint();
+  busy = false;
+  if (view === 'spot') paintSpotUi(); else paint();
 }
 
 async function turnOff() {
@@ -287,7 +289,9 @@ function locateSpot(btn) {
   btn.disabled = true;
   spotMsg = '';
   paintSpotUi();
+  const ui = spotUi;
   askDevice().then((pt) => {
+    if (!ui || spotUi !== ui || !dlg.open) return; // dialog closed or rebuilt meanwhile
     btn.disabled = false;
     if (!pt) { spotMsg = t('alerts.locate_failed'); paintSpotUi(); return; }
     const p = { lat: +pt.lat.toFixed(5), lon: +pt.lon.toFixed(5) };

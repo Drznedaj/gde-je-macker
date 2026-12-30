@@ -46,6 +46,22 @@ test('area waits for a style that is not ready, and the newest cell wins', () =>
   assert.equal(m.layers.length, 2);
 });
 
+test('drawCellArea gives up on errors that are not style-not-ready', () => {
+  const m = fakeMap({ ready: true });
+  m.addSource = () => { throw new Error('boom'); };
+  drawCellArea(m, geohash(44.8, 20.46));
+  assert.equal((m.h.styledata ?? []).length, 0);
+  assert.equal((m.h.load ?? []).length, 0);
+});
+
+test('confirmSpot failure shows in the spot view without a full repaint; locate ignores a closed dialog', () => {
+  const fn = alertsSrc.slice(alertsSrc.indexOf('async function confirmSpot'), alertsSrc.indexOf('async function turnOff'));
+  assert.match(fn, /spotMsg = status/);
+  assert.doesNotMatch(fn.split('try {')[0], /paint\(\)/);
+  assert.match(fn, /if \(view === 'spot'\) paintSpotUi\(\)/);
+  assert.match(alertsSrc, /spotUi !== ui \|\| !dlg\.open/);
+});
+
 test('alerts.js no longer waits for load, and moves focus on view switches', () => {
   assert.doesNotMatch(alertsSrc, /once\('load'/);
   assert.match(alertsSrc, /function focusTitle\(\)/);

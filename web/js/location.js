@@ -101,9 +101,9 @@ export function drawCellArea(map, cell, isCurrent = () => true) {
       map.addLayer({ id: 'alert-area-fill', type: 'fill', source: 'alert-area', paint: { 'fill-color': '#4F46E5', 'fill-opacity': 0.22 } });
       map.addLayer({ id: 'alert-area-line', type: 'line', source: 'alert-area', paint: { 'line-color': '#4F46E5', 'line-width': 2 } });
       return true;
-    } catch {
+    } catch (e) {
       if (map.getSource('alert-area')) map.removeSource?.('alert-area');
-      return false; // style not ready yet
+      return !/style/i.test(String(e?.message)); // retry only while the style is not ready; give up otherwise
     }
   };
   if (apply()) return;
