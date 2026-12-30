@@ -156,4 +156,14 @@
 
 		file_server
 	}
+
+	# Errors raised by Caddy itself (file_server 404 for a missing file) must not carry the 30-day
+	# header set above: a browser could remember a missing map for a month. Successful answers
+	# (200, 206 for Range, 304) never reach this block and keep the long cache. The error body is
+	# the status line only (the same information as before, no internals).
+	handle_errors {
+		@longcache path /tiles/* /vendor/* /fonts/* /assets/* /img/*
+		header @longcache Cache-Control "no-store"
+		respond "{err.status_code} {err.status_text}"
+	}
 }
