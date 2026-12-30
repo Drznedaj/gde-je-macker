@@ -92,6 +92,18 @@ case "$tcode" in
   *) fail "pmtiles Range request gives 206" "got: $tcode" ;;
 esac
 
+# 6b. A missing file on a long-cache path answers 404 and must not be cacheable (a browser could
+# otherwise remember a missing map for 30 days).
+mh=$(curl "${curl_opts[@]}" -D - -o /dev/null "$URL/tiles/does-not-exist.pmtiles" 2>/dev/null | tr -d '\r' || true)
+mcode=$(printf '%s\n' "$mh" | head -n 1 | awk '{print $2}')
+if [ "$mcode" != "404" ]; then
+  fail "missing /tiles file answers 404" "got: ${mcode:-no answer}"
+elif printf '%s\n' "$mh" | grep -i '^cache-control:' | grep -qi 'max-age=[1-9]'; then
+  fail "404 on a long-cache path is not cacheable" "cache-control still has max-age"
+else
+  pass "404 on a long-cache path is not cacheable"
+fi
+
 # 7. Ports that must not be reachable from outside. Run this script from ANOTHER machine,
 # not from the VM itself, or the check says nothing about the firewall.
 if [ "${SKIP_PORT_CHECKS:-}" = "1" ]; then

@@ -108,7 +108,7 @@ To rotate either secret, change the value in `deploy/.env` and run `make deploy-
 ## First deploy
 
 1. DNS: point an A/AAAA record for `SITE_DOMAIN` at the VM. Ports 80 and 443 must be open (certificate issuance uses them).
-2. Basemap: the map needs `web/tiles/serbia.pmtiles` (not in git). Build it with `make tiles` on your machine and copy it to `/opt/gde-je-macker/web/tiles/` on the VM (for example with `scp`). Without it the map shows its "tiles not built" message; everything else works.
+2. Basemap: the map needs `web/tiles/serbia.pmtiles` (not in git). Build it with `make tiles` on your machine and copy it to `/opt/gde-je-macker/web/tiles/` on the VM. The folder is not in git, so make it first: `ssh deploy@<host> mkdir -p /opt/gde-je-macker/web/tiles`, then `scp web/tiles/serbia.pmtiles deploy@<host>:/opt/gde-je-macker/web/tiles/`. Without it the map shows its "tiles not built" message; everything else works.
 3. Create the database volume, once (the compose file declares it `external`, so `up` fails with "volume gdm_pgdata declared as external, but could not be found" without this; host-setup.md step 6 already does it): `docker volume create gdm_pgdata`. Then build and start the database first:
    ```
    docker compose -f deploy/compose.yml build server
@@ -179,6 +179,7 @@ Set up (once):
 # on your own machine, keep the private key offline (password manager, USB stick):
 age-keygen -o gdm-backup-key.txt      # prints the public key "age1..."; put that in BACKUP_AGE_RECIPIENT
 # on the VM:
+cd /opt/gde-je-macker
 sudo cp deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup-failed.service deploy/systemd/gdm-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now gdm-backup.timer
@@ -188,6 +189,18 @@ journalctl -u gdm-backup.service -n 20
 ```
 
 The unit files assume user `deploy` and path `/opt/gde-je-macker`; edit them if yours differ.
+
+Age key version: `age-keygen` of age 1.4 or newer makes a post-quantum key by default (the public key starts with `age1pq1` and is very long). Ubuntu 24.04 installs age 1.1.1, which cannot encrypt to it, and the backup fails. Make the key with age 1.1.x to 1.2.x (for example in a throwaway `docker run --rm -it ubuntu:24.04 bash -c 'apt-get update && apt-get install -y age && age-keygen'`, copying the output out), or check the public key before you use it: a compatible one is 62 characters, `age1` followed by 58 characters. Test it on the VM with `echo hi | age -r <public-key> | wc -c`.
+
+A changed unit file is not installed by a release: `deploy.sh` does not touch `/etc/systemd/system`. After a release that changes anything in `deploy/systemd/`, copy the files by hand and reload:
+
+```
+cd /opt/gde-je-macker
+sudo cp deploy/systemd/gdm-backup.service deploy/systemd/gdm-backup-failed.service deploy/systemd/gdm-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+`gdm-backup.service` keeps `ProtectHome=true`, so the Docker CLI cannot read `/home/deploy/.docker`; the unit sets `DOCKER_CONFIG=/opt/gde-je-macker/.docker-backup` (a path outside the home folder) so `docker compose` still finds its plugins. `make deploy-selftest` fails if a unit has `ProtectHome` without `DOCKER_CONFIG`.
 
 Restore test (do it monthly, and once before launch). The private key is not on the VM. Best: run the test from your own machine (it needs a checkout, Docker and SSH access to the VM's Docker, or a local copy of the stack). Otherwise copy the key to the VM only for this run and delete it right after (`shred -u`); never leave it there:
 
