@@ -375,7 +375,7 @@ function init() {
   });
   initMap().then(() => { initLocation(onLocation); initRouter(onRoute); });
   initReunited();
-  initAlerts({ before: $('lang-btn') });
+  initAlerts({ before: $('lang-btn'), getMap: () => map });
   initPostForm({ getMap: () => map, onChanged: () => load() });
 }
 

@@ -144,6 +144,8 @@ main{position:fixed;inset:0}
 .alerts-body small{display:block;color:var(--text-2);font-size:var(--fs-secondary)}
 .alerts-toggle{align-self:flex-start;white-space:normal;text-align:left}
 .alerts-area{font-weight:600}
+.alerts-map{height:min(260px,34dvh);min-height:180px;width:100%;box-sizing:border-box}
+.alerts-body .chip{align-self:flex-start}
 .city-dlg{display:none}
 .city-dlg[open]{display:flex;flex-direction:column;gap:8px}
 .city-dlg input{width:100%;min-height:var(--tap)}
