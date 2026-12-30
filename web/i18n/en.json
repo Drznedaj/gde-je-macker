@@ -286,5 +286,6 @@
  "alerts.err_429": "Too many attempts. Try again later.",
  "alerts.pick_first": "Choose a city first.",
  "alerts.notif_body": "Tap to see the post.",
- "alerts.mock_title": "Lost dog nearby"
+ "alerts.mock_title": "Lost dog nearby",
+ "intro": "Gde je Mačker is a free map of lost and found dogs and cats in Serbia. Lost your pet or found someone else's? Post a listing with a photo and a spot on the map, no account or sign-up needed. People nearby can get an alert."
 }

@@ -1,6 +1,12 @@
 // Single place for brand strings and map settings.
 export const BRAND = {
   appName: { 'sr-Latn': 'Gde je Mačker', 'sr-Cyrl': 'Где је Мачкер', en: 'Gde je Mačker' },
+  // Browser tab / search title. The Latin one equals the <title> in index.html (kept by a test).
+  title: {
+    'sr-Latn': 'Nestali i pronađeni psi i mačke u Srbiji | Gde je Mačker',
+    'sr-Cyrl': 'Нестали и пронађени пси и мачке у Србији | Где је Мачкер',
+    en: 'Lost and found dogs and cats in Serbia | Gde je Mačker',
+  },
   tagline: { 'sr-Latn': 'Mapa izgubljenih i pronađenih ljubimaca', 'sr-Cyrl': 'Мапа изгубљених и пронађених љубимаца', en: 'Map of lost and found pets' },
 };
 
