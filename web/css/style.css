@@ -19,6 +19,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}dt{font-weight:600}d
 textarea{width:100%;font:inherit}
 .primary{background:var(--primary);color:var(--on-primary);border:1px solid var(--primary);border-radius:var(--radius-control)}
 .primary:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
+.primary:disabled,.primary:disabled:hover{background:var(--surface-2);color:var(--text-2);border:1px dashed var(--border-strong);cursor:not-allowed;opacity:.85}
 #post-form label,#post-form fieldset{display:block;margin:8px 0;border:0;padding:0}
 #post-form legend{padding:0;font-weight:600}
 #post-form label>span:first-child{display:block;font-size:var(--fs-secondary)}
@@ -146,6 +147,8 @@ main{position:fixed;inset:0}
 .alerts-body small{display:block;color:var(--text-2);font-size:var(--fs-secondary)}
 .alerts-toggle{align-self:flex-start;white-space:normal;text-align:left}
 .alerts-area{font-weight:600}
+.alerts-map{height:min(260px,34dvh);min-height:180px;width:100%;box-sizing:border-box}
+.alerts-body .chip{align-self:flex-start}
 .city-dlg{display:none}
 .city-dlg[open]{display:flex;flex-direction:column;gap:8px}
 .city-dlg input{width:100%;min-height:var(--tap)}

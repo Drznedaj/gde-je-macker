@@ -1,13 +1,17 @@
 // Alerts opt-in (story 042) and the Web Push helpers shared with owner messages (story 017).
-// The device registers ONE precision-6 geohash cell of its home location. localStorage keeps only
-// {cell, species, lang, at}; coordinates never leave location.js. The VAPID key comes from GET /push/vapid-key.
+// The device registers ONE precision-6 geohash cell of the spot the user marks on a small map (story 072).
+// The spot is separate from browsing: city or device-location changes never touch it. localStorage keeps only
+// {cell, species, lang, at}; the pin's coordinates live in memory while the dialog is open and are never stored,
+// logged or sent. The VAPID key comes from GET /push/vapid-key.
 import { ALERTS } from './config.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
 import { t, getLang } from './i18n.js';
 import { postHref } from './router.js';
-import { homeCell, onHomeChange, openPicker, currentCity, cityLabel } from './location.js';
+import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, cellFeature, drawCellArea, isCityCentreCell } from './location.js';
 
 const KEY = 'gjm.alerts';
+const ASKED_KEY = 'gjm.alerts.spot'; // "we already asked you to mark your own spot" (legacy city-centre registrations)
+const PIN_STEP = { lat: 0.0009, lon: 0.0013 }; // about 100 m per arrow key press
 export const OWNER_PUSH_KEY = 'gjm.push'; // post ids with owner notifications on (messages.js)
 const params = new URLSearchParams(location.search);
 /** Mock only: `&push=1` pretends push works. `&perm=denied` makes the permission prompt answer "denied". */
@@ -132,8 +136,47 @@ let dlg;
 let body;
 let status = '';
 let busy = false;
-let wantOn = false; // user tapped "on" with no home location: continue once the picker answers
 let bell;
+let getMainMap = () => null;
+let view = 'main'; // 'main' | 'spot' (the "mark your neighbourhood" step)
+let spotPt = null; // the pin, memory only; cleared when the dialog closes
+let spotMsg = '';
+let spotUi = null; // live nodes of the spot step, so a pin move never repaints (and so never rebuilds) the map
+let amap = null; // the dialog's map (spot step, or the read-only area map)
+let amarker = null;
+let areaCell = null; // the cell drawn on amap
+let askedNow = false; // the one-time "mark your own spot" note is shown in this dialog opening
+
+const askedBefore = () => { try { return localStorage.getItem(ASKED_KEY) === '1'; } catch { return true; } };
+const markAsked = () => { try { localStorage.setItem(ASKED_KEY, '1'); } catch { /* ignore */ } };
+const isLegacy = (s) => !!s && isCityCentreCell(s.cell, cityList());
+
+function dropMap() {
+  try { amap?.remove(); } catch { /* ignore */ }
+  amap = null;
+  amarker = null;
+}
+
+/** Draws the cell as a filled shape (idempotent; waits for the style to load). */
+function drawArea(cell) {
+  areaCell = cell;
+  const m = amap;
+  if (!m) return;
+  drawCellArea(m, cell, () => m === amap);
+}
+
+function makeMap(container, { center, zoom, interactive }) {
+  dropMap();
+  if (typeof maplibregl === 'undefined') return;
+  let style;
+  try { style = getMainMap()?.getStyle(); } catch { style = null; }
+  style ??= { version: 8, sources: {}, layers: [] };
+  amap = new maplibregl.Map({ container, style, center, zoom, interactive, attributionControl: interactive ? undefined : false });
+  if (interactive) amap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  if (areaCell) drawArea(areaCell);
+}
+
+const SERBIA_CENTER = [20.8, 44.0];
 
 function bellIcon() {
   const ns = 'http://www.w3.org/2000/svg';
@@ -152,26 +195,40 @@ function bellIcon() {
   return svg;
 }
 
-async function turnOn() {
-  const cell = homeCell();
-  if (!cell) { // no home yet: the story-036 picker first, then carry on
-    wantOn = true;
-    dlg.close();
-    openPicker();
-    // A choice sets the home synchronously after closing; the close event comes later, so this only resets on cancel.
-    document.getElementById('city-dlg')?.addEventListener('close', () => { wantOn = false; }, { once: true });
-    return;
-  }
-  busy = true; status = ''; paint();
+/** Opens the "mark your neighbourhood" step. Nothing is registered until the user confirms the pin. */
+function startSpot() {
+  const s = loadState();
+  spotMsg = '';
+  spotPt = null;
+  areaCell = null;
+  const dev = devicePoint();
+  if (dev && inSerbia(dev)) spotPt = { lat: +dev.lat.toFixed(5), lon: +dev.lon.toFixed(5) };
+  else if (s && !isLegacy(s)) spotPt = cellCenter(s.cell); // changing an own spot: start at its middle
+  view = 'spot';
+  paint(true);
+}
+
+/** Registers the confirmed spot: subscribes (prompting only here, from the tap), then sends the cell. */
+async function confirmSpot() {
+  const cell = spotCell(spotPt);
+  if (!cell) { spotMsg = t('err.pin_outside'); paintSpotUi(); return; }
+  const prev = loadState();
+  busy = true; status = ''; spotMsg = ''; paintSpotUi();
   try {
-    const sub = await browserSubscribe();
+    const sub = (prev && await existingSub()) || await browserSubscribe();
     await register({ cell, species: speciesOf(), lang: getLang() }, sub);
+    view = 'main';
+    spotPt = null;
+    focusHead = true;
   } catch (err) {
-    saveState(null);
-    await releaseBrowserSub().catch(() => {});
-    status = err instanceof ApiError && err.status === 429 ? t('alerts.err_429') : err?.message === 'denied' ? '' : t('alerts.err');
+    if (!prev) { saveState(null); await releaseBrowserSub().catch(() => {}); }
+    status = err instanceof ApiError && err.status === 429 ? t('alerts.err_429')
+      : err instanceof ApiError && err.status === 400 ? t('err.pin_outside')
+        : err?.message === 'denied' ? '' : t('alerts.err');
+    spotMsg = status; // the spot view does not render `status`
   }
-  busy = false; paint();
+  busy = false;
+  if (view === 'spot') paintSpotUi(); else paint();
 }
 
 async function turnOff() {
@@ -185,9 +242,128 @@ async function turnOff() {
   busy = false; paint();
 }
 
-function paint() {
+// ---- spot step: a pin on a small map, the chosen cell drawn as a shape ----
+function paintSpotUi() {
+  if (!spotUi) return;
+  spotUi.err.textContent = spotMsg;
+  spotUi.status.textContent = spotPt ? t('alerts.spot_set') : t('alerts.spot_none');
+  spotUi.confirm.disabled = busy || !spotPt;
+}
+
+function placePin() {
+  if (!amap || !spotPt || typeof maplibregl === 'undefined') return;
+  if (!amarker) {
+    amarker = new maplibregl.Marker({ color: '#4F46E5', draggable: true });
+    amarker.on('dragend', () => { const ll = amarker.getLngLat(); setSpot({ lat: +ll.lat.toFixed(5), lon: +ll.lng.toFixed(5) }); });
+    const n = amarker.getElement();
+    n.tabIndex = 0;
+    n.setAttribute('role', 'button');
+    n.setAttribute('aria-label', t('alerts.pin_label'));
+    n.addEventListener('keydown', (e) => {
+      const d = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+      if (!d || !spotPt) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSpot({ lat: +(spotPt.lat + d[0] * PIN_STEP.lat).toFixed(5), lon: +(spotPt.lon + d[1] * PIN_STEP.lon).toFixed(5) });
+      amarker.getElement().focus();
+    });
+  }
+  amarker.setLngLat([spotPt.lon, spotPt.lat]).addTo(amap);
+}
+
+function setSpot(p) {
+  if (!inSerbia(p)) { // refused: the pin snaps back to the last valid point
+    spotMsg = t('err.pin_outside');
+    placePin();
+    paintSpotUi();
+    return;
+  }
+  spotMsg = '';
+  spotPt = p;
+  placePin();
+  drawArea(spotCell(p));
+  paintSpotUi();
+}
+
+function locateSpot(btn) {
+  btn.disabled = true;
+  spotMsg = '';
+  paintSpotUi();
+  const ui = spotUi;
+  askDevice().then((pt) => {
+    if (!ui || spotUi !== ui || !dlg.open) return; // dialog closed or rebuilt meanwhile
+    btn.disabled = false;
+    if (!pt) { spotMsg = t('alerts.locate_failed'); paintSpotUi(); return; }
+    const p = { lat: +pt.lat.toFixed(5), lon: +pt.lon.toFixed(5) };
+    setSpot(p);
+    if (inSerbia(p)) amap?.jumpTo({ center: [p.lon, p.lat], zoom: 15 });
+  });
+}
+
+function spotKids() {
+  const loc = el('button', { type: 'button', className: 'chip' }, t('alerts.locate'));
+  loc.addEventListener('click', () => locateSpot(loc));
+  const map = el('div', { className: 'wz-map alerts-map', role: 'application' });
+  map.setAttribute('aria-label', t('alerts.map_label'));
+  const err = el('p', { className: 'err', role: 'alert' });
+  const st = el('p', { className: 'alerts-area', role: 'status' });
+  const confirm = el('button', { type: 'button', className: 'primary' }, t('alerts.spot_confirm'));
+  confirm.addEventListener('click', confirmSpot);
+  const back = el('button', { type: 'button' }, t('alerts.spot_back'));
+  back.addEventListener('click', () => { view = 'main'; spotPt = null; paint(true); });
+  spotUi = { err, status: st, confirm, map };
+  return [el('h2', { id: 'alerts-title' }, t('alerts.spot_title')), el('p', {}, t('alerts.spot_help')), loc, err, map, st,
+    el('small', {}, t('alerts.privacy')), el('div', { className: 'row' }, confirm, back)];
+}
+
+/** After the dialog children are in the page: builds the spot map, or the read-only area map when alerts are on. */
+function mountMaps(s) {
+  if (!dlg.open) return;
+  if (view === 'spot' && spotUi) {
+    const city = currentCity();
+    const c = spotPt ? { center: [spotPt.lon, spotPt.lat], zoom: 15 }
+      : s && !isLegacy(s) ? { center: [cellCenter(s.cell).lon, cellCenter(s.cell).lat], zoom: 14 }
+        : city ? { center: [city.lon, city.lat], zoom: 12 } : { center: SERBIA_CENTER, zoom: 6 };
+    makeMap(spotUi.map, { ...c, interactive: true });
+    amap?.on('click', (e) => setSpot({ lat: +e.lngLat.lat.toFixed(5), lon: +e.lngLat.lng.toFixed(5) }));
+    // Keyboard: the focused map pans with the arrows; Enter drops the pin in the middle of the view.
+    spotUi.map.addEventListener('keydown', (e) => {
+      const onMap = e.target === spotUi?.map || e.target === spotUi?.map.querySelector('canvas');
+      if (e.key !== 'Enter' || !onMap) return;
+      const m = amap?.getCenter();
+      if (m) setSpot({ lat: +m.lat.toFixed(5), lon: +m.lng.toFixed(5) });
+    });
+    if (spotPt) { placePin(); drawArea(spotCell(spotPt)); }
+    paintSpotUi();
+  } else if (view === 'main' && s && body.querySelector('.alerts-map')) {
+    const m = cellCenter(s.cell);
+    areaCell = s.cell;
+    makeMap(body.querySelector('.alerts-map'), { center: [m.lon, m.lat], zoom: 13, interactive: false });
+  }
+}
+
+let focusHead = false; // the next paint follows a view switch: move focus to the heading
+function focusTitle() {
+  const h = body.querySelector('#alerts-title');
+  if (!h) return;
+  h.tabIndex = -1;
+  h.focus();
+}
+
+function paint(focusHeading = false) {
   if (!dlg) return;
+  focusHeading ||= focusHead;
+  focusHead = false;
+  dropMap();
+  spotUi = null;
   const s = loadState();
+  if (view === 'spot') {
+    body.replaceChildren(...spotKids());
+    if (bell) bell.setAttribute('aria-label', t('alerts.open'));
+    mountMaps(s);
+    if (focusHeading) focusTitle();
+    return;
+  }
   const kids = [el('h2', { id: 'alerts-title' }, t('alerts.title'))];
   if (needsHomeScreen()) {
     kids.push(el('p', {}, t('alerts.ios')), el('ol', {}, el('li', {}, t('alerts.ios1')), el('li', {}, t('alerts.ios2')), el('li', {}, t('alerts.ios3'))));
@@ -198,10 +374,16 @@ function paint() {
   } else {
     const tog = el('button', { type: 'button', className: 'chip alerts-toggle', disabled: busy }, t('alerts.toggle'));
     tog.setAttribute('aria-pressed', String(!!s));
-    tog.addEventListener('click', () => (loadState() ? turnOff() : turnOn()));
+    tog.addEventListener('click', () => (loadState() ? turnOff() : startSpot()));
     kids.push(tog);
-    const c = currentCity();
-    if (c) kids.push(el('p', { className: 'alerts-area' }, t('alerts.area', { city: cityLabel(c) })));
+    if (s) {
+      if (askedNow && isLegacy(s)) kids.push(el('p', { className: 'err', role: 'status' }, t('alerts.legacy')));
+      const map = el('div', { className: 'wz-map alerts-map', role: 'img' });
+      map.setAttribute('aria-label', t('alerts.area_map'));
+      const change = el('button', { type: 'button', className: 'chip', disabled: busy }, t('alerts.change'));
+      change.addEventListener('click', startSpot);
+      kids.push(el('p', { className: 'alerts-area' }, t('alerts.area_text')), map, change);
+    }
     if (s) {
       const seg = el('div', { className: 'seg' });
       for (const v of ['dog', 'cat', 'both']) {
@@ -219,19 +401,20 @@ function paint() {
   kids.push(el('div', { className: 'row' }, close));
   body.replaceChildren(...kids);
   if (bell) bell.setAttribute('aria-label', t('alerts.open'));
+  mountMaps(s);
+  if (focusHeading) focusTitle();
 }
 
-function openDialog() {
+async function openDialog() {
   status = '';
-  paint();
-  if (!dlg.open) dlg.showModal();
-}
-
-function homeChanged() {
+  view = 'main';
+  spotPt = null;
+  await loadCities(); // the one-time note below needs the city list
   const s = loadState();
-  const cell = homeCell();
-  if (wantOn && cell) { wantOn = false; openDialog(); turnOn(); return; }
-  if (s && cell && cell !== s.cell) refresh({ ...s, cell });
+  askedNow = isLegacy(s) && !askedBefore();
+  if (askedNow) markAsked();
+  if (!dlg.open) dlg.showModal(); // open first: the map needs a laid-out container
+  paint();
 }
 
 let langTimer;
@@ -263,7 +446,8 @@ export function mockAlertPush(postId) {
 }
 
 /** Adds the bell before `before` (a header button) when the server offers alerts. Safe to call on every page load. */
-export async function initAlerts({ before }) {
+export async function initAlerts({ before, getMap = () => null }) {
+  getMainMap = getMap;
   const c = await loadPushConfig();
   if (!c?.alerts_opt_in) return;
   bell = el('button', { type: 'button', id: 'alerts-btn', className: 'langbtn' }, bellIcon());
@@ -275,20 +459,19 @@ export async function initAlerts({ before }) {
   body = el('div', { className: 'alerts-body' });
   dlg.append(body);
   document.body.append(dlg);
-  bell.addEventListener('click', () => { wantOn = false; openDialog(); });
+  bell.addEventListener('click', openDialog);
+  dlg.addEventListener('close', () => { view = 'main'; spotPt = null; areaCell = null; spotUi = null; dropMap(); });
   if (mockPush && loadState()) mockGranted = params.get('perm') !== 'denied';
   document.addEventListener('langchange', langChanged);
-  onHomeChange(homeChanged);
   if (mockPush) {
     window.mockAlertPush = mockAlertPush;
     const id = params.get('alert_push');
     if (id && loadState()) setTimeout(() => mockAlertPush(id), 500);
   }
-  // Keep-alive: refresh last_seen at most once per day; also picks up a home change made before this ran.
+  // Keep-alive: refresh last_seen at most once per day.
   const s = loadState();
   if (s) {
     mirror(s);
-    const cell = homeCell() ?? s.cell;
-    if (cell !== s.cell || Date.now() - (s.at ?? 0) > ALERTS.refreshDays * 864e5) refresh({ ...s, cell });
+    if (Date.now() - (s.at ?? 0) > ALERTS.refreshDays * 864e5) refresh(s); // the registered spot never follows browsing
   }
 }

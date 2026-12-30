@@ -50,6 +50,8 @@ therefore makes every existing subscription unusable: push services reject sends
 
 ## Alerts opt-in (story 042)
 
+- Own spot (story 072): turning alerts on opens a small map ("Označite svoj kraj"); the user places a pin (or taps "Moja lokacija") and confirms, and only then the device subscribes and registers the one precision-6 cell of that pin. The city picker and the device location used for browsing never change the registered cell. Pin coordinates stay in memory; storage and requests carry the cell only, and the dialog redraws the area from the cell. A saved cell equal to a city-centre cell (the old behaviour) gets a one-time prompt to mark a real spot (`gjm.alerts.spot` in localStorage).
+
 - Flag `ALERTS_OPT_IN` (true/false). Default: on (since story 056, when the alert fan-out shipped; the deploy files set it to true, and the server itself defaults to on when `ENV` is `development` or `test`). It still needs the VAPID keys; without them it stays off. Set `ALERTS_OPT_IN=false` to turn both the opt-in and the alerts worker off.
 - With the flag off, `POST`/`DELETE /api/v1/alerts/subscriptions` answer 404. The web reads the flag from `alerts_opt_in` in `GET /api/v1/push/vapid-key`.
 - `POST` upserts by endpoint (cell, lang, species filter, keys, `last_seen`); `DELETE` removes by endpoint (204 either way). Web Push only, exactly one precision-6 geohash cell; the exact home point never leaves the device.
