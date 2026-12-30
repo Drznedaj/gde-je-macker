@@ -103,7 +103,7 @@ The owner approves or rejects held posts and held private messages at `https://<
 
 The server limits admin routes to 30 requests per minute per client, and blocks a client for 15 minutes after 5 wrong tokens within 15 minutes (counters live in memory, keyed by a salted hash of the address; no address is stored or logged). Logs carry only the action and the verdict, never post or message ids, post text or notes.
 
-To rotate either secret, change the value in `deploy/.env` and run `docker compose -f deploy/compose.yml up -d` (the token needs a server restart; the password a Caddy restart; compose does both when the values changed). Locally (`ENV=development`) leave `ADMIN_TOKEN_HASH` empty to switch the admin API off, or set it to try the page against the local server.
+To rotate either secret, change the value in `deploy/.env` and run `make deploy-release SHA=$(git rev-parse HEAD)` on the VM (the token needs a server restart; the password a Caddy restart; the release recreates both when the values changed). A bare `docker compose up -d` would start the old `gdm-server:local` image once automatic deploys are on. Locally (`ENV=development`) leave `ADMIN_TOKEN_HASH` empty to switch the admin API off, or set it to try the page against the local server.
 
 ## First deploy
 
@@ -133,7 +133,7 @@ What `deploy.sh` does, in order (a failure before the switch changes nothing tha
 2. Pulls the image (a public GHCR package, no login on the VM) and checks that its architecture matches the VM.
 3. Validates the new `deploy/compose.yml` (with the real `deploy/.env`) and the new `deploy/Caddyfile` (`caddy validate` in a throwaway container). An invalid one is refused here, before the switch.
 4. Migrations. The table `schema_migrations` (name, SHA-256 checksum, time) records what ran. The database made by the first deploy has no table yet: `0001_init.sql` is recognised as applied and recorded (with the checksum of the deployed checkout's file). A new file runs once, in name order, in one transaction together with its record. An applied file that has changed is refused; so is a new file that sorts before an applied one. When there are new files, `deploy/backup.sh` runs first and a failed backup stops the release before any change.
-5. Switches: `git checkout --detach <commit>`, then `docker compose up -d --no-build --no-deps server caddy` with the new image. The `db` container is never recreated, and `web/tiles/`, `deploy/.env` and the database volume are never touched. The Caddyfile is a single-file bind mount that a checkout replaces; `deploy.sh` compares what the running Caddy sees with the checkout, recreates caddy when it is stale (certificates live in a volume), reloads it when only the content changed, and runs `caddy validate` inside the container.
+5. Switches: `git checkout --detach <commit>`, then `docker compose up -d --no-build --no-deps server caddy` with the new image. The `db` container is never recreated, and `web/tiles/`, `deploy/.env` and the database volume are never touched. The Caddyfile is a single-file bind mount that a checkout replaces; `deploy.sh` compares what the running Caddy sees with the checkout, recreates caddy when the Caddyfile changed or the container sees a stale copy (certificates live in a volume; `admin off` means there is no reload), and runs `caddy validate` inside the container. After a failed release it checks health first and only then prints "rolled back" or "ROLLBACK FAILED"; the exit code stays 1.
 6. Health check: within 90 s the server must answer `/healthz` (asked from the caddy container) three times in a row, on the new image, without restarting. Otherwise it goes back to the previous commit and image, checks health again, and exits 1: the site answers again and the workflow run is red.
 7. Keeps the 5 newest server images (never the running or previous one).
 
@@ -143,7 +143,7 @@ Logs of a run are in the workflow log (the SSH session output). `make deploy-for
 
 A rollback only switches code back; it never reverses a schema change. So every migration must work with the PREVIOUS server version: add tables and columns (nullable or with a default) first, and remove or rename things in a later release, after no running server uses them (expand, then contract). No `CREATE INDEX CONCURRENTLY` or other statements that cannot run in a transaction. A new table or sequence needs its own `GRANT ... TO macker_app`. Never edit a migration that has been deployed: add a new file (the checksum check refuses the edit). If a migration itself is bad, restore the backup taken before it (see Backups).
 
-### Owner: one-time setup (do this after the first manual deploy, before merging the PR that adds the workflow)
+### Owner: one-time setup (order: steps 1 to 6 after the first manual deploy, then merge the PR that adds the workflow, then step 7, then approve the first release)
 
 1. On the VM, make a deploy key pair on your machine: `ssh-keygen -t ed25519 -f gdm-deploy -N '' -C gdm-github-deploy`. Add this ONE line to `/home/deploy/.ssh/authorized_keys` (host-setup.md step 8): `command="/opt/gde-je-macker/deploy/deploy.sh --forced",restrict ssh-ed25519 AAAA... gdm-github-deploy` (the public key from `gdm-deploy.pub`). `restrict` gives no shell, no forwarding and no terminal; the key can only run the script, which accepts one commit id.
 2. GitHub, Settings, Environments: create `production`. Required reviewers: yourself (allow self-review: agents and you share one GitHub account, so the click is yours only because agents are told never to approve). Deployment branches: selected branches, `main` only.
@@ -151,6 +151,7 @@ A rollback only switches code back; it never reverses a schema change. So every 
 4. Optional repository variable `DEPLOY_PLATFORM`: `linux/arm64` for a CAX (ARM) VM (default `linux/amd64`).
 5. After the first image is pushed, GitHub, your profile, Packages, `server`, Package settings: make it Public (a new package starts private; the VM pulls without a login). The first release fails at the pull, before any change, until you do.
 6. Remove the old `SERVER_TAG=` line from `deploy/.env` (not needed any more; `deploy.sh` sets the image itself).
+7. After the merge, on the VM, check out the merged commit by hand once (the VM has no `deploy/deploy.sh` before this): `cd /opt/gde-je-macker && git fetch origin && git checkout --detach origin/main`. Only then approve the first release in GitHub.
 
 ## Manual deploy and rollback
 
@@ -221,7 +222,7 @@ The web app has no inline scripts or styles and no external origins, so no `unsa
 
 - `VAPID_*`: see `docs/push.md`. Rotating them invalidates existing push subscriptions (devices must re-subscribe).
 - `CHIP_HMAC_KEY`: it cannot be rotated without losing chip matches. Stored microchip hashes were computed with the old key, and the original numbers are not kept, so they cannot be re-hashed. Treat it as permanent; back it up in a password manager.
-- `POSTGRES_PASSWORD`: change it with `ALTER USER macker PASSWORD '...'` inside the `db` container, then update `deploy/.env` and `docker compose -f deploy/compose.yml up -d`. Changing only the env var does not change an existing database.
-- `POSTGRES_APP_PASSWORD`: same way, with `ALTER ROLE macker_app PASSWORD '...'` (letters and digits only), then update `deploy/.env` and run `up -d` so the server restarts with the new URL.
-- S3 and backup keys: create new keys at the provider, update `deploy/.env`, `up -d` (and nothing to do for the timer, it reads the file on each run), then revoke the old keys.
+- `POSTGRES_PASSWORD`: change it with `ALTER USER macker PASSWORD '...'` inside the `db` container, then update `deploy/.env` and run `make deploy-release SHA=$(git rev-parse HEAD)`. Changing only the env var does not change an existing database.
+- `POSTGRES_APP_PASSWORD`: same way, with `ALTER ROLE macker_app PASSWORD '...'` (letters and digits only), then update `deploy/.env` and run `make deploy-release SHA=$(git rev-parse HEAD)` so the server restarts with the new URL.
+- S3 and backup keys: create new keys at the provider, update `deploy/.env`, run `make deploy-release SHA=$(git rev-parse HEAD)` (and nothing to do for the timer, it reads the file on each run), then revoke the old keys.
 - Age backup key: generate a new pair, put the new public key in `BACKUP_AGE_RECIPIENT`; keep the old private key until the old backups age out (8 weeks).

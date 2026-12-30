@@ -341,5 +341,8 @@ deploy-selftest: ## self-test the log IP detector, caddy config, DB-wipe protect
 	@echo "OK: no destructive command in deploy scripts"
 	@# deploy.sh must keep the compose image variable and the dry-run-only switches (story 067).
 	@grep -q 'SERVER_IMAGE:-gdm-server' deploy/compose.yml || { echo "FAIL: compose.yml server image must use SERVER_IMAGE (deploy.sh sets it)" >&2; exit 1; }
+	@# psql does not expand :'var' inside -c (fix round 1, story 067): such SQL must go on stdin. And Caddy has `admin off`: no reload.
+	@if grep -nE "psql.* -c .*:'[A-Za-z_]" deploy/*.sh; then echo "FAIL: a psql -c line uses a :'var' variable (send the SQL on stdin)" >&2; exit 1; fi
+	@if grep -nE 'caddy +reload' deploy/deploy.sh; then echo "FAIL: deploy.sh must not call caddy reload (admin off; recreate caddy instead)" >&2; exit 1; fi
 	$(MAKE) deploy-forced-selftest
 	$(MAKE) db-guard-selftest

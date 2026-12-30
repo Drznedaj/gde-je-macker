@@ -195,17 +195,22 @@ tracked=$(psql_db -qAt -c "SELECT to_regclass('public.schema_migrations') IS NOT
 : > "$TMP/applied"
 if [ "$tracked" = t ]; then
   psql_db -qAt -F ' ' -c "SELECT filename, checksum FROM schema_migrations ORDER BY filename" > "$TMP/applied"
-else
+fi
+if [ ! -s "$TMP/applied" ]; then
+  # No table, or an empty one (a failed earlier bootstrap): if posts exists, 0001 was applied by migrate.sh
+  # before story 067 and only its record is missing.
   has_posts=$(psql_db -qAt -c "SELECT to_regclass('public.posts') IS NOT NULL")
   [ "$has_posts" = t ] || die "the database is empty: run deploy/migrate.sh once (first deploy); nothing was changed"
-  # The first deploy (migrate.sh before story 067) applied 0001 without recording it. Record it with the
-  # checksum of the file as it was in the deployed checkout.
+  # Record it with the checksum of the file as it was in the deployed checkout.
   base=migrations/0001_init.sql
   base_sum=$(git show "$PREV:$base" | sha256)
   new_sum=$(git show "$SHA:$base" | sha256)
   [ "$base_sum" = "$new_sum" ] || die "$base changed since the first deploy; an applied migration must never be edited (add a new file); nothing was changed"
-  psql_db -q -c "CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())" || die "cannot create schema_migrations"
-  psql_db -q -v fname=0001_init.sql -v csum="$base_sum" -c "INSERT INTO schema_migrations (filename, checksum) VALUES (:'fname', :'csum') ON CONFLICT DO NOTHING" || die "cannot record 0001"
+  # SQL goes on stdin (psql does not expand :'var' inside -c); table and record in ONE transaction.
+  printf '%s\n' \
+    "CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());" \
+    "INSERT INTO schema_migrations (filename, checksum) VALUES (:'fname', :'csum') ON CONFLICT DO NOTHING;" |
+    psql_db -q --single-transaction -v fname=0001_init.sql -v csum="$base_sum" || die "cannot record 0001; nothing was changed"
   echo "0001_init.sql $base_sum" > "$TMP/applied"
   log "recorded 0001_init.sql as already applied"
 fi
@@ -277,15 +282,15 @@ healthy() { # 90 s at most; the server must answer /healthz 3 times in a row, on
 }
 
 # The Caddyfile is a single-file bind mount; a git checkout replaces the file (new inode), so the
-# running Caddy may still see the old one. Compare, recreate caddy if it is stale, else reload.
-caddy_sync() { # caddy_sync <changed: 0|1>
-  if ! dc exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - deploy/Caddyfile; then
-    log "caddy still sees the old Caddyfile: recreating caddy (certificates live in a volume)"
+# running Caddy may still see the old one. Caddy has `admin off` (no reload possible): when the file
+# changed in this release or the container sees a stale copy, recreate caddy (certificates live in a volume).
+CADDY_CHANGED=0
+git diff --quiet "$PREV" "$SHA" -- deploy/Caddyfile || CADDY_CHANGED=1
+caddy_sync() {
+  if [ "$CADDY_CHANGED" = 1 ] || ! dc exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - deploy/Caddyfile; then
+    log "recreating caddy to load the Caddyfile"
     dc up -d --no-build --no-deps --force-recreate caddy >/dev/null || return 1
     sleep 5
-  elif [ "$1" = 1 ]; then
-    log "reloading caddy"
-    dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || return 1
   fi
   dc exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - deploy/Caddyfile || return 1
   dc exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || return 1
@@ -294,9 +299,7 @@ caddy_sync() { # caddy_sync <changed: 0|1>
 release() { # the part that can be rolled back
   git checkout -q --detach "$SHA" || return 1
   dc up -d --no-build --no-deps server caddy >/dev/null || return 1
-  local changed=0
-  git diff --quiet "$PREV" "$SHA" -- deploy/Caddyfile || changed=1
-  caddy_sync "$changed" || return 1
+  caddy_sync || return 1
   healthy "$IMAGE:$TAG" || return 1
 }
 
@@ -307,7 +310,9 @@ if ! release; then
   if [ -n "$PREV_IMAGE" ]; then
     IMAGE=$PREV_IMAGE
     TAG=$PREV_TAG
-    if dc up -d --no-build --no-deps server caddy >/dev/null && caddy_sync 1 && healthy "$IMAGE:$TAG"; then
+    # Health first, then the message: it must tell the truth.
+    { dc up -d --no-build --no-deps server caddy >/dev/null && caddy_sync; } || true
+    if healthy "$IMAGE:$TAG"; then
       log "rolled back: $PREV is serving again" >&2
     else
       log "ROLLBACK FAILED: check 'docker compose -f deploy/compose.yml ps' and the logs on the VM" >&2
