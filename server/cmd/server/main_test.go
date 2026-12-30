@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+func TestRequireUploads(t *testing.T) {
+	if err := requireUploads("production", false); err == nil {
+		t.Error("production without a usable upload dir must refuse to start")
+	}
+	for _, c := range []struct {
+		env string
+		ok  bool
+	}{{"production", true}, {"development", false}, {"test", false}, {"", false}} {
+		if err := requireUploads(c.env, c.ok); err != nil {
+			t.Errorf("env=%q ok=%v: unexpected error %v", c.env, c.ok, err)
+		}
+	}
+}
+
 func TestServeGracefulShutdown(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})

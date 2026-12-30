@@ -107,6 +107,10 @@ func New(pool *pgxpool.Pool, files storage.Store, log *slog.Logger) *Handler {
 		trusted: defaultTrusted, spawn: func(f func()) { go f() }}
 }
 
+// UploadsAvailable reports whether a safe spool directory exists, so photo
+// uploads can work. Production startup refuses to run without it.
+func (h *Handler) UploadsAvailable() bool { return !h.uploadOff }
+
 // SetMediaConcurrency caps simultaneous media responses. Call it before serving.
 func (h *Handler) SetMediaConcurrency(n int) {
 	if n < 1 {

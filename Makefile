@@ -315,6 +315,10 @@ deploy-selftest: ## self-test the log IP detector, caddy config, DB-wipe protect
 	  || { echo "FAIL: deploy/compose.yml must hard-code ENV: production for the server" >&2; exit 1; }
 	@env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | grep -q 'DATABASE_URL: postgres://macker_app:' \
 	  || { echo "FAIL: the server must connect as macker_app" >&2; exit 1; }
+	@# A read-only server needs a /tmp tmpfs for the upload spool folder (story 066); the rendered service must have both.
+	@env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config --format json 2>/dev/null \
+	  | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["server"]; t=[str(x).split(":")[0] for x in s.get("tmpfs",[])]+[v.get("target") for v in s.get("volumes",[]) if v.get("type")=="tmpfs"]; sys.exit(0 if (not s.get("read_only") or "/tmp" in t) else 1)' \
+	  || { echo "FAIL: the read-only server service needs a tmpfs on /tmp (upload spool, story 066)" >&2; exit 1; }
 	@if env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml -f deploy/compose.dev.yml config 2>&1 | grep -q 'external: true'; then \
 	  echo "FAIL: the dry-run override must make the db volume a normal throwaway volume" >&2; exit 1; fi
 	@# No deploy script may delete a database or volume, except restore-test.sh dropping restore_test_* names.
