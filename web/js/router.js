@@ -2,6 +2,8 @@
 // Route values: { id } for a post page, null when the hash is empty (list/map), undefined for "not ours".
 // `#/p/{id}/plakat` (story 033) is the printable poster of the same post: { id, poster: true }.
 import { postFromSearch } from './inapp.js';
+import { postShareUrl } from './sharelink.js';
+import { mockEnabled } from './safe.js';
 const POST = /^#\/p\/([^/?#]+)(\/plakat)?$/;
 
 export const postHref = (id) => `#/p/${encodeURIComponent(id)}`;
@@ -64,4 +66,6 @@ export function closeRoute() {
 }
 
 /** Absolute, shareable URL of a post. Built from the id only: never the query string, never a manage fragment. */
-export const shareUrl = (id) => `${location.origin}${location.pathname}${postHref(id)}`;
+export const shareUrl = (id) => postShareUrl(id, {
+  origin: location.origin, pathname: location.pathname, mock: mockEnabled(location.search, location.hostname),
+});

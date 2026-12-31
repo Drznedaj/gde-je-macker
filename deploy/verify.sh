@@ -78,6 +78,18 @@ else
   pass "missing media leaks no internals"
 fi
 
+# 5a. Share page for an unknown post (story 074): 404, not indexed, no hint why, picture 404 too.
+sid=00000000-0000-4000-8000-000000000000
+for p in "p/$sid" "p/$sid/slika.jpg"; do
+  sh=$(curl "${curl_opts[@]}" -D - -o /dev/null "$URL/$p" 2>/dev/null | tr -d '\r' || true)
+  scode=$(printf '%s\n' "$sh" | head -n 1 | awk '{print $2}')
+  if [ "$scode" = "404" ] && printf '%s\n' "$sh" | grep -i '^x-robots-tag:' | grep -qi 'noindex'; then
+    pass "GET /$p of an unknown post is 404 with noindex"
+  else
+    fail "GET /$p of an unknown post is 404 with noindex" "got: ${scode:-no answer}"
+  fi
+done
+
 # 5b. Development-only files in web/ are not served.
 for p in fixtures/posts.json tests/helpers.test.mjs tools/run-tests.mjs README.md; do
   c=$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' "$URL/$p" 2>/dev/null || true)

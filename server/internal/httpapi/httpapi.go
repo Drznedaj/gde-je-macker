@@ -26,10 +26,16 @@ type Pinger interface {
 //
 // mountV1 (may be nil) registers the API routes on the versioned mux.
 func NewRouter(db Pinger, log *slog.Logger, mountV1 func(v1 *http.ServeMux)) http.Handler {
-	return newRouter(db, log, mountV1)
+	return newRouter(db, log, mountV1, nil)
 }
 
-func newRouter(db Pinger, log *slog.Logger, mountV1 func(v1 *http.ServeMux)) http.Handler {
+// NewRouterWithRoot is NewRouter plus mountRoot (may be nil), which registers routes on the
+// root mux outside /api/v1 (the share pages under /p/). Logs carry the matched pattern only.
+func NewRouterWithRoot(db Pinger, log *slog.Logger, mountV1 func(v1 *http.ServeMux), mountRoot func(root *http.ServeMux)) http.Handler {
+	return newRouter(db, log, mountV1, mountRoot)
+}
+
+func newRouter(db Pinger, log *slog.Logger, mountV1 func(v1 *http.ServeMux), mountRoot func(root *http.ServeMux)) http.Handler {
 	v1 := http.NewServeMux()
 	if mountV1 != nil {
 		mountV1(v1)
@@ -43,6 +49,9 @@ func newRouter(db Pinger, log *slog.Logger, mountV1 func(v1 *http.ServeMux)) htt
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz(db, log))
 	mux.Handle("/api/v1/", versioned(v1))
+	if mountRoot != nil {
+		mountRoot(mux)
+	}
 	return logging(log, mux)
 }
 

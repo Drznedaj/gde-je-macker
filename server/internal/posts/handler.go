@@ -89,6 +89,7 @@ type Handler struct {
 	endpointOK  func(string) bool // push host allowlist for owner-push endpoints; nil = format check only
 	push        Pusher            // nil = owner push not configured
 	spawn       func(func())      // runs push delivery; tests make it synchronous
+	siteURL     string            // public origin for the share pages; "" = DefaultSiteURL
 }
 
 // New creates a Handler that keeps photos in the given storage driver.
