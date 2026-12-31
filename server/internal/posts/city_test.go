@@ -15,7 +15,7 @@ import (
 func cityHarness(t *testing.T, posts []cityPost) *httptest.Server {
 	t.Helper()
 	c := &cityHandler{
-		lookup:  func(context.Context) ([]cityPost, error) { return posts, nil },
+		lookup:  func(context.Context, string) ([]cityPost, error) { return posts, nil },
 		log:     quiet,
 		trusted: defaultTrusted,
 		siteURL: "https://example.test",
@@ -46,8 +46,50 @@ func TestCityColumnsAllowList(t *testing.T) {
 			t.Errorf("city query mentions %q", bad)
 		}
 	}
-	if !strings.Contains(citySelect, publicPredicate) {
-		t.Error("city query must use the public predicate")
+	if !strings.Contains(citySelect, publicPredicate) || !strings.Contains(citySelect, "moderation = 'approved'") {
+		t.Error("city query must use the public predicate and list approved posts only")
+	}
+	if !strings.Contains(citySelect, "ST_DWithin(last_seen_point") || !strings.Contains(citySelect, "60000") {
+		t.Error("city query must limit posts to 60 km from the city before the nearest-city rule")
+	}
+}
+
+// Fix round 2: texts, script-keeping links, the empty found button.
+func TestCityPageLinksAndTexts(t *testing.T) {
+	_, lat := get(t, cityHarness(t, nil).URL+"/beograd/")
+	_, cyr := get(t, cityHarness(t, nil).URL+"/beograd/cirilica/")
+	for _, want := range []string{
+		`href="/?city=beograd&amp;lang=sr-Latn&amp;new=lost"`, `href="/?city=beograd&amp;lang=sr-Latn&amp;new=found"`,
+		`href="/?city=beograd&amp;lang=sr-Latn"`, `href="/privatnost/"`,
+		"Oglas je na mapi odmah po objavi i prolazi kratku automatsku proveru. Ako nešto nije jasno, sakriven je dok ga ne pogledamo.",
+		"Kad oglas prođe proveru, ljudi u blizini koji su uključili obaveštenja dobijaju poruku.",
+		"Za obaveštenja čuvamo samo oblast manju od kilometra, nikad vaše tačno mesto.",
+		"njegovo ćebe", "Pitajte komšije da provere šupe, garaže i podrume: mačka lako ostane zatvorena."} {
+		if !strings.Contains(lat, want) {
+			t.Errorf("Latin page lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"Vašu tačnu lokaciju", "ćebad", "čim ga postavite", "zatvorio u šupu"} {
+		if strings.Contains(lat, bad) {
+			t.Errorf("Latin page still has %q", bad)
+		}
+	}
+	for _, want := range []string{`href="/?city=beograd&amp;lang=sr-Cyrl&amp;new=lost"`, `href="/?city=beograd&amp;lang=sr-Cyrl&amp;new=found"`,
+		`href="/?city=beograd&amp;lang=sr-Cyrl"`, `href="/privatnost/cirilica/"`, "његово ћебе",
+		"За обавештења чувамо само област мању од километра, никад ваше тачно место."} {
+		if !strings.Contains(cyr, want) {
+			t.Errorf("Cyrillic page lacks %q", want)
+		}
+	}
+	if strings.Contains(cyr, `href="/privatnost/"`) || strings.Contains(cyr, "lang=sr-Latn") {
+		t.Error("Cyrillic page links lose the script")
+	}
+	// The empty "found" part leads to the found form, the empty lost parts to the lost form.
+	if n := strings.Count(lat, `<a class="primary" href="/?city=beograd&amp;lang=sr-Latn&amp;new=found">Prijavite ljubimca</a>`); n != 1 {
+		t.Errorf("found report buttons %d, want 1", n)
+	}
+	if n := strings.Count(lat, `<a class="primary" href="/?city=beograd&amp;lang=sr-Latn&amp;new=lost">Prijavite ljubimca</a>`); n != 2 {
+		t.Errorf("lost report buttons %d, want 2", n)
 	}
 }
 
@@ -183,7 +225,7 @@ func TestCityConfigNamesExistInCityList(t *testing.T) {
 }
 
 func TestCityRateLimit(t *testing.T) {
-	c := &cityHandler{lookup: func(context.Context) ([]cityPost, error) { return nil, nil }, log: quiet,
+	c := &cityHandler{lookup: func(context.Context, string) ([]cityPost, error) { return nil, nil }, log: quiet,
 		trusted: defaultTrusted, siteURL: "https://example.test", now: time.Now}
 	c.lim = newMsgLimits()
 	c.lim.perClient, c.lim.perPost, c.lim.window = 2, 1<<30, time.Hour
@@ -219,6 +261,10 @@ func TestCityIntegration(t *testing.T) {
 		if code != http.StatusCreated {
 			t.Fatalf("create %s: %d", name, code)
 		}
+		// New posts start as pending; the city page lists approved ones only (ADR 0013).
+		if _, err := e.pool.Exec(ctx, `UPDATE posts SET moderation = 'approved' WHERE id = $1`, p.ID); err != nil {
+			t.Fatal(err)
+		}
 		return p
 	}
 	_, ref := e.upload(jpegBytes(t))
@@ -226,6 +272,11 @@ func TestCityIntegration(t *testing.T) {
 	mkPost("Belgrade-dog", map[string]any{"species": "dog"})
 	mkPost("Belgrade-found", map[string]any{"kind": "found"})
 	mkPost("Novi-sad-cat", map[string]any{"last_seen_point": map[string]float64{"lat": 45.25, "lon": 19.84}})
+	pending := mkPost("Pending-cat", nil)
+	if _, err := e.pool.Exec(ctx, `UPDATE posts SET moderation = 'pending' WHERE id = $1`, pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	mkPost("Far-cat", map[string]any{"last_seen_point": map[string]float64{"lat": 44.0, "lon": 20.9}}) // > 60 km from Beograd
 	held := mkPost("Held-cat", nil)
 	deleted := mkPost("Deleted-cat", nil)
 	reunited := mkPost("Reunited-cat", nil)
@@ -252,7 +303,7 @@ func TestCityIntegration(t *testing.T) {
 			t.Errorf("lacks %s", want)
 		}
 	}
-	for _, bad := range []string{"Novi-sad", "Held-cat", "Deleted-cat", "Reunited-cat", "Expired-cat",
+	for _, bad := range []string{"Novi-sad", "Pending-cat", "Far-cat", "Held-cat", "Deleted-cat", "Reunited-cat", "Expired-cat",
 		"SECRET", "064", "44.81", "20.46", "Siva macka"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("page contains %q", bad)

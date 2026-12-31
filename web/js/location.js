@@ -158,11 +158,12 @@ export function setDevice(pt, quiet = false) {
   homeChanged();
 }
 
-function setCity(c) {
+// remember=false: the city is used for this visit only (a city page link), the saved city stays as it was.
+function setCity(c, remember = true) {
   device = null;
   city = c;
   picked = true;
-  try { localStorage.setItem(KEY, c.id); } catch { /* ignore */ }
+  if (remember) { try { localStorage.setItem(KEY, c.id); } catch { /* ignore */ } }
   onChange({ source: 'city' });
   homeChanged();
 }
@@ -273,9 +274,18 @@ export async function initLocation(cb) {
   await loadCities();
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* ignore */ }
-  // Story 075: the city pages link to /?city=beograd; a known id from the address is taken as the picked city.
-  const asked = new URLSearchParams(location.search).get('city');
-  const c = cities.find((x) => x.id === asked) ?? cities.find((x) => x.id === saved);
+  // Story 075: the city pages link to /?city=beograd. A known id from the address is used for this visit only (the saved
+  // city is not overwritten) and is then dropped from the address, like `new`.
+  const q = new URLSearchParams(location.search);
+  const asked = q.get('city');
+  if (asked !== null) {
+    q.delete('city');
+    const rest = q.toString();
+    history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
+  }
+  const visit = cities.find((x) => x.id === asked);
+  if (visit) { setCity(visit, false); return; }
+  const c = cities.find((x) => x.id === saved);
   if (c) { setCity(c); return; }
   whenHome(async () => {
     if (await denied()) { openPicker(); return; }

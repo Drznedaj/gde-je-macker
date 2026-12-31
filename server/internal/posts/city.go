@@ -1,7 +1,7 @@
 package posts
 
-// City pages (story 075, ADR 0012): GET /beograd/ (Latin) and /beograd/cirilica/ are server-rendered
-// lists of current posts whose nearest city is that city, plus plain advice text, so search engines
+// City pages (story 075, ADR 0013): GET /beograd/ (Latin) and /beograd/cirilica/ are server-rendered
+// lists of current approved posts whose nearest city is that city, plus plain advice text, so search engines
 // and assistants that do not run JavaScript can read them. A second city is one line in cityPages.
 // What a post may show here is the cityPost struct and cityColumns: photo, name, species, date and
 // a link to /p/{id}. Never the contact, the free text, coordinates, areas or any token.
@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -30,7 +31,6 @@ type cityPage struct {
 	In      string // "u Beogradu": the place in the locative case
 	InCyr   string
 	Enabled bool
-	Cities  string // reserved for later: nothing
 }
 
 // cityPages: one line per city. Only Beograd is on until there are enough posts elsewhere.
@@ -40,9 +40,15 @@ var cityPages = []cityPage{
 
 const (
 	cityPerPart      = 24
-	cityScanLimit    = 2000 // newest public posts read per request; the city filter runs on these
+	cityScanLimit    = 2000  // newest posts near the city read per request; the nearest-city rule runs on these
+	cityRadiusMeters = 60000 // SQL distance limit from the city centre, before the nearest-city rule
 	cityPagesPerHour = 300
 )
+
+// cityPredicate: the city page is indexed by search engines, so it lists only posts that passed the
+// check (approved). A pending post is public in the app (ADR 0002) but is not listed here (ADR 0013).
+// The public predicate stays in front so the partial indexes on posts are used.
+const cityPredicate = publicPredicate + ` AND moderation = 'approved'`
 
 // cityColumns is the allow list of what the list query reads from posts (plus the first photo).
 // A test pins it; a new column must be added here on purpose.
@@ -65,13 +71,24 @@ type cityPost struct {
 
 var citySelect = `SELECT ` + strings.Join(cityColumns, ", ") + `, ph.pid::text, ph.pw, ph.phh FROM posts
 	LEFT JOIN LATERAL (SELECT pp.id AS pid, pp.width AS pw, pp.height AS phh FROM post_photos pp WHERE pp.post_id = posts.id ORDER BY pp.position LIMIT 1) ph ON true
-	WHERE ` + publicPredicate + ` AND last_seen_point IS NOT NULL
-	ORDER BY last_seen_at DESC, created_at DESC, id DESC LIMIT ` + "2000"
+	WHERE ` + cityPredicate + ` AND last_seen_point IS NOT NULL
+	AND ST_DWithin(last_seen_point, ST_SetSRID(ST_MakePoint($2::float8, $1::float8), 4326)::geography, ` + strconv.Itoa(cityRadiusMeters) + `)
+	ORDER BY last_seen_at DESC, created_at DESC, id DESC LIMIT ` + strconv.Itoa(cityScanLimit)
 
-// CityPosts returns the newest public posts with their nearest city. Same visibility as the
-// public API: held, rejected, removed, expired, deleted and reunited posts are not selected.
-func (s *Store) CityPosts(ctx context.Context) ([]cityPost, error) {
-	rows, err := s.pool.Query(ctx, citySelect)
+// CityPosts returns the newest approved posts within cityRadiusMeters of the named city, with their
+// nearest city. Held, pending, rejected, removed, expired, deleted and reunited posts are not selected.
+func (s *Store) CityPosts(ctx context.Context, name string) ([]cityPost, error) {
+	var lat, lon float64
+	found := false
+	for _, c := range shareCities {
+		if c.Name == name {
+			lat, lon, found = c.Lat, c.Lon, true
+		}
+	}
+	if !found {
+		return nil, errors.New("city is not in cities.json")
+	}
+	rows, err := s.pool.Query(ctx, citySelect, lat, lon)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +112,7 @@ func (s *Store) CityPosts(ctx context.Context) ([]cityPost, error) {
 }
 
 type cityHandler struct {
-	lookup  func(ctx context.Context) ([]cityPost, error)
+	lookup  func(ctx context.Context, cityName string) ([]cityPost, error)
 	log     *slog.Logger
 	trusted []netip.Prefix
 	siteURL string
@@ -179,8 +196,8 @@ type cityCard struct {
 }
 
 type citySection struct {
-	Title, Empty string
-	Cards        []cityCard
+	Title, Empty, ReportURL string // ReportURL: where the empty-part button leads (lost or found form)
+	Cards                   []cityCard
 }
 
 type cityGuide struct {
@@ -193,6 +210,7 @@ type cityData struct {
 	Canonical, AltLat, AltCyr, Image     string
 	Brand, Home, Switch                  string
 	LatLabel, CyrLabel, Privacy, Back    string
+	PrivacyURL                           string
 	BtnLost, BtnFound, BtnMap, BtnReport string
 	LostURL, FoundURL, MapURL            string
 	Sections                             []citySection
@@ -256,7 +274,7 @@ var cityTmpl = template.Must(template.New("city").Parse(`<!doctype html>
 </a></li>
 {{end}}</ul>
 {{else}}<p class="city-empty">{{.Empty}}</p>
-<a class="primary" href="{{$.LostURL}}">{{$.BtnReport}}</a>
+<a class="primary" href="{{.ReportURL}}">{{$.BtnReport}}</a>
 {{end}}</section>
 {{end}}{{range .Guides}}<section class="city-guide">
 <h2>{{.Title}}</h2>
@@ -272,7 +290,7 @@ var cityTmpl = template.Must(template.New("city").Parse(`<!doctype html>
 </section>
 </main>
 <footer class="city-foot">
-<a href="{{.Home}}">{{.Back}}</a> · <a href="/privatnost/">{{.Privacy}}</a>
+<a href="{{.Home}}">{{.Back}}</a> · <a href="{{.PrivacyURL}}">{{.Privacy}}</a>
 </footer>
 </body>
 </html>
@@ -286,7 +304,7 @@ func (c *cityHandler) page(w http.ResponseWriter, r *http.Request, cp cityPage, 
 		http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 		return
 	}
-	posts, err := c.lookup(r.Context())
+	posts, err := c.lookup(r.Context(), cp.Name)
 	if err != nil {
 		c.log.Error("city lookup failed", "reason", httpapi.SafeErr(err))
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -328,39 +346,35 @@ func (c *cityHandler) build(cp cityPage, cyr bool, posts []cityPost) cityData {
 		}
 		return s
 	}
-	in, name := cp.In, cp.Name
+	in := cp.In
 	if cyr {
-		in, name = cp.InCyr, cp.NameCyr
+		in = cp.InCyr
 	}
-	_ = name
-	cityParam := "city=" + cp.Slug
+	lang := "sr-Latn"
+	privacy := "/privatnost/"
+	if cyr {
+		lang, privacy = "sr-Cyrl", "/privatnost/cirilica/"
+	}
+	// ?city= and ?lang= are for this visit only: the app uses them once and removes them from the address.
+	base := "/?city=" + cp.Slug + "&lang=" + lang
 	d := cityData{
 		Cyr:       cyr,
-		Lang:      map[bool]string{false: "sr-Latn", true: "sr-Cyrl"}[cyr],
+		Lang:      lang,
 		Canonical: c.siteURL + "/" + cp.Slug + "/",
 		AltLat:    c.siteURL + "/" + cp.Slug + "/",
 		AltCyr:    c.siteURL + "/" + cp.Slug + "/cirilica/",
 		Image:     c.siteURL + "/img/og-image.png",
-		Brand:     "Gde je Mačker", Home: "/",
+		Brand:     "Gde je Mačker", Home: base,
 		LatLabel: "Latinica", CyrLabel: "Ћирилица",
 		Switch:  tr("Izbor pisma"),
-		Privacy: tr("Privatnost"), Back: tr("Nazad na mapu"),
-		LostURL: "/?" + cityParam + "&new=lost", FoundURL: "/?" + cityParam + "&new=found", MapURL: "/?" + cityParam,
+		Privacy: tr("Privatnost"), PrivacyURL: privacy, Back: tr("Nazad na mapu"),
+		LostURL: base + "&new=lost", FoundURL: base + "&new=found", MapURL: base,
 		BtnLost: tr("Nestao mi je ljubimac"), BtnFound: tr("Našao sam"), BtnMap: tr("Otvori mapu"),
 		BtnReport: tr("Prijavite ljubimca"),
 	}
 	if cyr {
 		d.Brand = "Где је Мачкер"
 		d.Canonical = d.AltCyr
-		d.Home += "?lang=sr-Cyrl"
-	} else {
-		d.Home += "?lang=sr-Latn"
-	}
-	d.Title = tr("Nestali i pronađeni psi i mačke u "+cp.In) + " | " + d.Brand
-	if cyr {
-		d.Title = latToCyr("Nestali i pronađeni psi i mačke u ") + cp.InCyr + " | " + d.Brand
-	} else {
-		d.Title = "Nestali i pronađeni psi i mačke u " + in + " | " + d.Brand
 	}
 	pre := func(s string) string { // a Latin text that ends with the city name in the locative
 		if cyr {
@@ -368,9 +382,10 @@ func (c *cityHandler) build(cp cityPage, cyr bool, posts []cityPost) cityData {
 		}
 		return s + in
 	}
-	d.Heading = strings.TrimSuffix(d.Title, " | "+d.Brand)
-	d.Desc = pre("Pogledajte nestale i pronađene pse i mačke u ") + tr(". Šta da uradite prvih sati i kako da besplatno prijavite ljubimca.")
-	d.Lead = pre("Ovde su oglasi za nestale i pronađene pse i mačke u ") + tr(". Oglas može da postavi svako, besplatno, bez naloga.")
+	d.Heading = pre("Nestali i pronađeni psi i mačke u ")
+	d.Title = d.Heading + " | " + d.Brand
+	d.Desc = pre("Pogledajte nestale i pronađene pse i mačke u ") + tr(". Saznajte šta da uradite u prvim satima i kako da besplatno prijavite ljubimca.")
+	d.Lead = pre("Ovde su oglasi za nestale i pronađene pse i mačke u ") + tr(". Oglas može besplatno da postavi svako, bez naloga.")
 
 	card := func(p cityPost) cityCard {
 		nm := cleanName(p.Name)
@@ -404,11 +419,11 @@ func (c *cityHandler) build(cp cityPage, cyr bool, posts []cityPost) cityData {
 	}
 	d.Sections = []citySection{
 		{Title: tr("Nestali psi"), Cards: cards(pick(posts, cp.Name, lost("dog"))),
-			Empty: pre("Trenutno nema prijavljenih nestalih pasa u ")},
+			ReportURL: d.LostURL, Empty: pre("Trenutno nema prijavljenih nestalih pasa u ")},
 		{Title: tr("Nestale mačke"), Cards: cards(pick(posts, cp.Name, lost("cat"))),
-			Empty: pre("Trenutno nema prijavljenih nestalih mačaka u ")},
+			ReportURL: d.LostURL, Empty: pre("Trenutno nema prijavljenih nestalih mačaka u ")},
 		{Title: tr("Pronađeni ljubimci"), Cards: cards(pick(posts, cp.Name, func(p cityPost) bool { return p.Kind == "found" })),
-			Empty: pre("Trenutno nema prijavljenih pronađenih ljubimaca u ")},
+			ReportURL: d.FoundURL, Empty: pre("Trenutno nema prijavljenih pronađenih ljubimaca u ")},
 	}
 	for i := range d.Sections {
 		if len(d.Sections[i].Cards) == 0 {
@@ -426,30 +441,28 @@ func (c *cityHandler) build(cp cityPage, cyr bool, posts []cityPost) cityData {
 		{Title: tr("Šta da uradite kad vam nestane pas"), Items: trs(
 			"Prvo dobro pretražite okolinu: zovite ga po imenu, proverite dvorišta, podrume i prostor ispod parkiranih automobila.",
 			"Što pre prijavite nestanak ovde, sa jasnom fotografijom i mestom gde ste ga poslednji put videli.",
-			"Pitajte komšije, čuvare zgrada i obližnje radnje, i okačite oglas u komšiluku.",
-			"Ostavite blizu mesta nestanka nešto što miriše na vas ili na kuću, na primer njegovu ćebad.",
-			"Javite se obližnjim veterinarima i skloništima da znaju kako vaš pas izgleda.",
+			"Pitajte komšije, čuvare zgrada i obližnje radnje, a oglas okačite u komšiluku.",
+			"Ostavite blizu mesta nestanka nešto što miriše na vas ili na kuću, na primer njegovo ćebe.",
+			"Javite obližnjim veterinarima i skloništima da vam je pas nestao i kako izgleda.",
 			"Ne odustajte posle prvog dana. Nastavite da proveravate mesta gde voli da ide.")},
 		{Title: tr("Šta da uradite kad vam nestane mačka"), Items: trs(
 			"Mačke se često kriju vrlo blizu kuće. Prvo pretražite podrume, garaže, tavane, žbunje i prostor ispod automobila.",
 			"Tražite je uveče i noću, kad je tiše, uz baterijsku lampu, i zovite je tihim glasom.",
 			"Ostavite kod ulaza hranu, vodu i nešto što miriše na vas, jer se mačke često vrate same.",
-			"Prijavite nestanak ovde sa jasnom fotografijom i opišite znake po kojima se prepoznaje.",
-			"Pitajte komšije i pogledajte da li je neko slučajno zatvorio u šupu ili garažu.",
+			"Prijavite nestanak ovde sa jasnom fotografijom i opišite znake po kojima se može prepoznati.",
+			"Pitajte komšije da provere šupe, garaže i podrume: mačka lako ostane zatvorena.",
 			"Ne odustajte posle prvog dana. Mačke se ponekad pojave tek posle više dana.")},
 		{Title: tr("Šta da uradite kad nađete ljubimca"), Items: trs(
-			"Ako je bezbedno, privremeno ga primite. Uplašenoj životinji ne prilazite na silu.",
-			"Fotografišite ga i odmah prijavite ovde na dugme Našao sam, da ga vlasnik može pronaći.",
-			"Odvedite ga kod veterinara da proveri ima li mikročip. Tako se vlasnik često najbrže pronađe.",
-			"Ne predajte ljubimca nikome bez provere da je njegov vlasnik. Tražite da opiše znake koji nisu u oglasu ili da pokaže ranije fotografije.",
-			"Budite oprezni ako neko traži novac unapred, pre nego što vidite ljubimca ili ga vratite.")},
+			"Ako je bezbedno, privremeno ga primite kod sebe. Uplašenoj životinji ne prilazite na silu.",
+			"Fotografišite ga i odmah ga prijavite ovde, dugmetom Našao sam, da bi ga vlasnik mogao pronaći.",
+			"Odvedite ga veterinaru da proveri ima li mikročip. Tako se vlasnik često najbrže pronađe.",
+			"Ne predajte ljubimca nikome dok ne proverite da je to njegov vlasnik. Tražite da opiše znake koji nisu u oglasu ili da pokaže ranije fotografije.",
+			"Budite oprezni ako neko traži novac unapred, pre nego što se ljubimac vidi ili vrati.")},
 	}
 	d.Alerts = cityGuide{Title: tr("Kako rade obaveštenja"), Items: trs(
-		"Oglas se na mapi vidi čim ga postavite.",
-		"Ljudi u blizini koji su uključili obaveštenja dobijaju poruku kad se oglas proveri.",
-		"Ne treba vam nalog, a broj telefona ne morate da ostavite.",
-		"Vašu tačnu lokaciju ne čuvamo. Uređaj prati samo šire područje, a tačno poređenje radi na samom telefonu.")}
+		"Oglas je na mapi odmah po objavi i prolazi kratku automatsku proveru. Ako nešto nije jasno, sakriven je dok ga ne pogledamo.",
+		"Kad oglas prođe proveru, ljudi u blizini koji su uključili obaveštenja dobijaju poruku.",
+		"Nalog vam ne treba, a broj telefona ne morate da ostavite.",
+		"Za obaveštenja čuvamo samo oblast manju od kilometra, nikad vaše tačno mesto.")}
 	return d
 }
-
-var errCityUnknown = errors.New("unknown city")

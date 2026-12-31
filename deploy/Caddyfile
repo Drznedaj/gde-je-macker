@@ -128,7 +128,7 @@
 		reverse_proxy server:8080
 	}
 
-	# City pages (story 075, ADR 0012): /beograd/ and /beograd/cirilica/ are server-rendered lists of
+	# City pages (story 075, ADR 0013): /beograd/ and /beograd/cirilica/ are server-rendered lists of
 	# current posts, indexable. One path per city that is switched on in server/internal/posts/city.go
 	# (a second city = one more path here). GET/HEAD only. The server sets Cache-Control itself.
 	@citypages path /beograd /beograd/ /beograd/cirilica /beograd/cirilica/
