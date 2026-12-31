@@ -126,12 +126,12 @@
 <ul>
 <li>Oglas traje 30 dana, a možete ga obnoviti. Brišemo ga 14 dana posle isteka, zajedno sa fotografijama, porukama, prijavama, kontaktom i otiskom čipa. Isto važi kad označite da je ljubimac pronađen (osim ako izaberete odeljak opisan niže).</li>
 <li>Dugme „Obriši oglas“ briše oglas odmah.</li>
-<li>Ako označite da je ljubimac pronađen i izaberete odeljak „Pomogli smo da se pronađu“, ostaju samo ime i jedna fotografija, dok ih vi ne obrišete. Sve ostalo brišemo odmah, osim otvorenih prijava oglasa: one ostaju dok ih ne pregledamo.</li>
+<li>Ako označite da je ljubimac pronađen i izaberete odeljak „Pomogli smo da se pronađu“, ostaju samo ime i jedna fotografija, dok ih vi ne obrišete. Sve ostalo brišemo odmah, osim prijava tog oglasa (razlog i otisak prijavioca): one ostaju dok se sačuvani oglas ne obriše.</li>
 <li>Fotografije koje niste priložili oglasu brišemo posle oko 1 sata.</li>
 <li>Registracija za obaveštenja: 60 dana posle poslednje upotrebe ili odmah kad isključite obaveštenja.</li>
 <li>Spisak poslatih obaveštenja: 2 dana.</li>
 <li>Anonimni brojevi (statistika i ishodi): ostaju.</li>
-<li>Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija, a verzije kopija se mogu čuvati najmanje oko 8 nedelja, pa obrisan oglas može da ostane u kopiji najmanje toliko. Kopije koristimo samo za oporavak posle kvara. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for at least about 8 weeks (14 daily and 8 weekly copies; the bucket keeps versions at least 8 weeks, host-setup.md). Confirm you are happy to say so. --></li>
+<li>Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija, a stare verzije kopija se mogu čuvati još najmanje oko 8 nedelja, pa obrisan oglas može da ostane u kopiji do oko 16 nedelja. Kopije koristimo samo za oporavak posle kvara. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for up to about 16 weeks (8 weekly copies, then old versions kept at least 8 weeks more by the bucket lock, backup.sh:94-95, host-setup.md:93; the lock length is set in the provider console, so verify it). Confirm you are happy to say so. --></li>
 </ul>
 <p>Kopije koje prave drugi (snimci ekrana, pregledi linka na društvenim mrežama, odštampani plakati) nisu pod našom kontrolom.</p>
 </section>

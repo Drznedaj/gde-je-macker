@@ -126,12 +126,12 @@
 <ul>
 <li>A post lasts 30 days and you can renew it. We delete it 14 days after it ends, together with photos, messages, reports, contact and the chip fingerprint. The same applies when you mark the pet as found (unless you choose the section described below).</li>
 <li>The "Delete post" button deletes the post at once.</li>
-<li>If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once, except open reports of the post: they stay until we have looked at them.</li>
+<li>If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once, except the reports of that post (the reason and a fingerprint of the reporter): they stay until the kept post is deleted.</li>
 <li>Photos you did not attach to a post are deleted after about 1 hour.</li>
 <li>An alert registration: 60 days after last use, or at once when you turn alerts off.</li>
 <li>The list of sent alerts: 2 days.</li>
 <li>Anonymous numbers (statistics and outcomes): they stay.</li>
-<li>Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies, and copy versions can be kept for at least about 8 weeks, so a deleted post can stay in a copy for at least that long. We use the copies only to recover after a failure. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for at least about 8 weeks (14 daily and 8 weekly copies; the bucket keeps versions at least 8 weeks, host-setup.md). Confirm you are happy to say so. --></li>
+<li>Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies, and old versions of copies can be kept for at least about 8 weeks more, so a deleted post can stay in a copy for up to about 16 weeks. We use the copies only to recover after a failure. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for up to about 16 weeks (8 weekly copies, then old versions kept at least 8 weeks more by the bucket lock, backup.sh:94-95, host-setup.md:93; the lock length is set in the provider console, so verify it). Confirm you are happy to say so. --></li>
 </ul>
 <p>Copies made by others (screenshots, link previews on social networks, printed posters) are outside our control.</p>
 </section>
