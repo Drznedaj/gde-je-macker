@@ -33,7 +33,7 @@ override GUARD_ENV_FILE := deploy/.env
 
 # The guard must finish before a destructive recipe starts, also under make -j.
 .NOTPARALLEL:
-.PHONY: run build test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+.PHONY: run build test e2e db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
 
 # Project rule (allow-list, case-insensitive; compose lower-cases names too): only "gde-je-macker" or a throwaway
 # project matching gdm-t* / gdm-qa*. Everything else is refused, so "gdm" (production), "gdm-dry" and any other
@@ -265,6 +265,12 @@ vendor:       ## download pinned MapLibre, pmtiles JS and glyphs; verify web/ven
 
 test-web:     ## JS unit tests (node:test, no npm packages)
 	node web/tools/run-tests.mjs
+
+# --- Browser tests (story 092, ADR 0012, docs/testing.md) ---
+# Starts a throwaway stack (compose project gdm-t-e2e-*, free ports), runs the tests in a real browser, removes the stack.
+# Extra Playwright arguments: make e2e E2E_ARGS="--grep 088". Nothing here touches the dev database or production.
+e2e:          ## browser tests on a throwaway stack (real Caddy + server + database, fake AI and push)
+	cd e2e && npm ci --ignore-scripts && node run.mjs $(E2E_ARGS)
 
 # --- Production deploy on one VM (story 044, see docs/deploy.md) ---
 deploy-config: ## validate deploy/compose.yml (needs deploy/.env or the variables in the environment)
