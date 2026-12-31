@@ -142,13 +142,17 @@ func TestWideAndEdgeBoxesDoNotDependOnExactPoint(t *testing.T) {
 			}
 		}
 	}
-	for _, bb := range []string{"-10,0,10,10", "30,44,40,45", "20.4,50,20.5,60", "20.52,44.9,20.40,44.70"} {
+	for _, bb := range []string{"-10,0,10,10", "30,44,40,45", "20.4,50,20.5,60"} {
 		body := e.listIDs(bb)
 		for _, id := range ids {
 			if containsID(body, id) {
 				t.Errorf("box %s must not contain post %s", bb, id)
 			}
 		}
+	}
+	// An inverted box is rejected whatever the data is, so it reveals nothing.
+	if c, _ := e.do("GET", "/api/v1/posts?limit=500&bbox=20.52,44.9,20.40,44.70", "", nil); c != http.StatusUnprocessableEntity {
+		t.Errorf("inverted box: status %d, want 422", c)
 	}
 }
 
