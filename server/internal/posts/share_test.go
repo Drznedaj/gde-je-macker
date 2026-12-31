@@ -93,7 +93,8 @@ func TestShareTitles(t *testing.T) {
 			"Pas Bobi, Subotica. Pogledajte oglas i javite se ako je ovo vaš pas."},
 		{shareView{Kind: "lost", Species: "dog", City: "Beograd"}, "Nestao pas, Beograd",
 			"Pas, Beograd. Pogledajte oglas i javite se vlasniku ako ga vidite."},
-		{shareView{Reunited: true, Name: "Reks"}, "Reks je pronađen", "Pomogli smo da se pronađu."},
+		{shareView{Reunited: true, Name: "Reks"}, "Reks je ponovo kod kuće", "Pomogli smo da se pronađu."},
+		{shareView{Reunited: true}, "Ljubimac je ponovo kod kuće", "Pomogli smo da se pronađu."},
 	}
 	for _, c := range cases {
 		title, desc := shareText(c.v)
@@ -145,7 +146,7 @@ func TestSharePageTagsAndHeaders(t *testing.T) {
 		`og:site_name" content="Gde je Mačker"`, `og:locale" content="sr_RS"`,
 		`twitter:card" content="summary_large_image"`,
 		`<script src="/js/share-open.js" defer></script>`,
-		`<a href="/#/p/` + shareTestID + `">`,
+		`<a class="primary" href="/#/p/` + shareTestID + `">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s", want)
@@ -182,6 +183,16 @@ func TestShareNotFoundPages(t *testing.T) {
 					if !strings.Contains(body, `og:title" content="Gde je Mačker"`) || !strings.Contains(body, `href="/"`) || strings.Contains(body, "share-open.js") {
 						t.Errorf("404 page must be general with a link home and no redirect:\n%s", body)
 					}
+					for _, want := range []string{"<title>Oglas nije dostupan | Gde je Mačker</title>",
+						"<h1>Ovaj oglas više nije dostupan</h1>", "Možda je ljubimac pronađen ili je oglas istekao.",
+						`class="primary" href="/">Pogledajte mapu</a>`} {
+						if !strings.Contains(body, want) {
+							t.Errorf("404 page lacks %q", want)
+						}
+					}
+					if strings.Contains(body, `og:title" content="Oglas`) || strings.Contains(body, "og:image\" content=\"https://example.test/p/") {
+						t.Errorf("404 preview tags must stay general")
+					}
 					if strings.Contains(strings.ToLower(body), "obrisan") || strings.Contains(strings.ToLower(body), "odbij") {
 						t.Errorf("404 page hints why")
 					}
@@ -194,7 +205,7 @@ func TestShareNotFoundPages(t *testing.T) {
 func TestShareReunited(t *testing.T) {
 	_, srv, _ := shareHarness(t, shareView{Reunited: true, Name: "Reks", PhotoID: "ph"}, nil)
 	resp, body := get(t, srv.URL+"/p/"+shareTestID)
-	if resp.StatusCode != 200 || !strings.Contains(body, "Reks je pronađen") || !strings.Contains(body, "slika.jpg") {
+	if resp.StatusCode != 200 || !strings.Contains(body, "Reks je ponovo kod kuće") || !strings.Contains(body, "slika.jpg") {
 		t.Fatalf("reunited page: %d\n%s", resp.StatusCode, body)
 	}
 	if strings.Contains(body, "share-open.js") || strings.Contains(body, "Poslednji put") {
@@ -494,7 +505,7 @@ func TestShareIntegrationReunited(t *testing.T) {
 		}
 		resp, body := get(t, srv.URL+"/p/"+p.ID)
 		if keep {
-			if resp.StatusCode != 200 || !strings.Contains(body, "Maca je pronađen") || !strings.Contains(body, "slika.jpg") {
+			if resp.StatusCode != 200 || !strings.Contains(body, "Maca je ponovo kod kuće") || !strings.Contains(body, "slika.jpg") {
 				t.Errorf("kept: %d\n%s", resp.StatusCode, body)
 			}
 			if r, _ := get(t, srv.URL+"/p/"+p.ID+"/slika.jpg"); r.StatusCode != 200 {

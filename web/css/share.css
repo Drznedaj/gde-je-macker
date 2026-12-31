@@ -1,0 +1,11 @@
+/* Share pages /p/{id} (story 074): server-rendered, works without JS. Uses tokens.css, so light/dark follow the app. */
+*{box-sizing:border-box}
+body.share{margin:0;font:var(--fs-body)/1.45 var(--font);color:var(--text);background:var(--bg);display:flex;justify-content:center;padding:16px}
+.share-card{width:100%;max-width:560px}
+.share-brand{margin:0 0 12px;font-weight:700;color:var(--primary)}
+.share-card h1{font-size:1.4rem;line-height:1.25;margin:0 0 12px}
+.share-pic{display:block;width:100%;max-width:600px;height:auto;border-radius:var(--radius-card);margin:0 0 12px}
+.share-card p{margin:0 0 12px}
+a.primary{display:flex;align-items:center;justify-content:center;min-height:var(--tap);padding:6px 14px;margin:16px 0;text-align:center;text-decoration:none;font-weight:600;background:var(--primary);color:var(--on-primary);border:1px solid var(--primary);border-radius:var(--radius-control)}
+a.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}

@@ -17,9 +17,9 @@ Story 074, decision record: `docs/adr/0011-server-rendered-share-pages.md`. Thes
   (`web/data/cities.json`, embedded copy in `server/internal/posts/cities.json`, a test keeps them equal). Dates are in
   Europe/Belgrade time.
 - Visibility is the same as the public `GET /api/v1/posts/{id}` (active, moderation pending or approved, not
-  expired), plus kept reunited posts (ADR 0005), which show "Reks je pronađen" and the cover photo only, with no
+  expired), plus kept reunited posts (ADR 0005), which show "Reks je ponovo kod kuće" and the cover photo only, with no
   redirect script. Anything else (rejected, held, removed, deleted, expired, not reunited-and-kept, unknown id, bad
-  id) is the same 404 page: general tags, a link home, no hint why.
+  id) is the same 404 page ("Ovaj oglas više nije dostupan", a button "Pogledajte mapu"): general preview tags, no hint why. All pages use `/css/tokens.css` and `/css/share.css`, no inline style.
 - Headers: `X-Robots-Tag: noindex`, `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`.
 - Limit per client: 600 requests per hour (429 + Retry-After). Link-preview robots share addresses, so it is generous.
 
@@ -28,7 +28,7 @@ Story 074, decision record: `docs/adr/0011-server-rendered-share-pages.md`. Thes
   colour (`#4F46E5`). No metadata (re-encoded from pixels). Made on every request, nothing is stored.
 - Same visibility check as the page on every request; no photo or not visible = 404. A page without a photo uses
   `/img/og-image.png` as `og:image`.
-- At most 2 pictures are rendered at the same time; others get 503 with `Retry-After`. The stored WebP is read with
+- At most 2 pictures are rendered at the same time; others wait up to 3 seconds for a free slot (at most 16 waiting; a closed connection stops waiting), then get 503 with `Retry-After`. The stored WebP is read with
   a size limit (8 MiB) and a pixel limit (4 million) before decoding. Per client: 120 per hour.
 - Headers: `Cache-Control: public, max-age=300, must-revalidate`, `X-Robots-Tag: noindex`.
 

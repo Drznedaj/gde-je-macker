@@ -17,14 +17,14 @@ shared pet showed the same general preview, and our photos are WebP only, which 
    a new field must be added on purpose; a test enforces the list.
 3. **Same visibility as the public API** (ADR 0002): rejected, held, removed, deleted, expired and unknown posts give one
    identical 404 page with general tags and no hint why. A reunited post is shown only when the owner chose to keep it
-   (ADR 0005), as "Name je pronađen" with the cover photo, nothing else. Visibility is checked on every request, also for
+   (ADR 0005), as "Name je ponovo kod kuće" (neutral: a kept post no longer knows the sex) with the cover photo, nothing else. Visibility is checked on every request, also for
    the picture.
 4. **Noindex, on purpose.** Both routes send `X-Robots-Tag: noindex` and the page has a robots meta tag, but
    `robots.txt` does not block `/p/`, because preview robots must be able to read the page. Single posts stay out of
    search results; city pages (story 075) will bring searches. When an owner deletes a post, no copy stays in a search
    index. `Cache-Control: no-cache` on the page and `public, max-age=300, must-revalidate` on the picture keep stale
    copies short-lived.
-5. **Limits:** at most 2 pictures rendered at once (others 503 with `Retry-After`), a size and pixel limit before
+5. **Limits:** at most 2 pictures rendered at once (others wait up to 3 seconds for a free slot, at most 16 waiting, then 503 with `Retry-After`), a size and pixel limit before
    decoding the stored WebP, and a per-client request limit like the other public routes. No new dependency: the existing
    WebP library decodes, the standard library encodes the JPEG.
 6. **Logs** carry the route pattern only (`GET /p/{id}`), never the id, the name or the client address.

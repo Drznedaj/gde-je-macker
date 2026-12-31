@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata" // the container image has no zoneinfo
 
@@ -44,6 +45,8 @@ const (
 	shareMaxPixels       = 4_000_000 // stored photos are at most 1280 on a side
 	shareMaxName         = 80
 	sharePicCache        = "public, max-age=300, must-revalidate"
+	shareWaitFor         = 3 * time.Second // how long a picture waits for a free slot
+	shareMaxWaiting      = 16              // pictures allowed to wait at the same time
 
 	sharePagesPerHour = 600 // link-preview robots share addresses, so this is generous
 	sharePicsPerHour  = 120
@@ -131,13 +134,17 @@ type shareHandler struct {
 	siteURL string
 	now     func() time.Time
 	sem     chan struct{}
+	wait    time.Duration // max wait for a free slot; 0 = answer 503 at once
+	maxWait int32         // cap on waiting requests
+	waiting atomic.Int32
 	pageLim *msgLimits
 	picLim  *msgLimits
 }
 
 func newShareHandler(h *Handler) *shareHandler {
 	s := &shareHandler{lookup: h.store.ShareView, files: h.store.photos, log: h.log, trusted: h.trusted,
-		siteURL: DefaultSiteURL, now: h.now, sem: make(chan struct{}, shareMaxConcurrent)}
+		siteURL: DefaultSiteURL, now: h.now, sem: make(chan struct{}, shareMaxConcurrent),
+		wait: shareWaitFor, maxWait: shareMaxWaiting}
 	s.pageLim, s.picLim = newMsgLimits(), newMsgLimits()
 	s.pageLim.perClient, s.pageLim.perPost, s.pageLim.window = sharePagesPerHour, 1<<30, time.Hour
 	s.picLim.perClient, s.picLim.perPost, s.picLim.window = sharePicsPerHour, 1<<30, time.Hour
@@ -205,9 +212,9 @@ func shareText(v shareView) (title, desc string) {
 	name := cleanName(v.Name)
 	if v.Reunited {
 		if name == "" {
-			return "Ljubimac je pronađen", "Pomogli smo da se pronađu."
+			return "Ljubimac je ponovo kod kuće", "Pomogli smo da se pronađu."
 		}
-		return name + " je pronađen", "Pomogli smo da se pronađu."
+		return name + " je ponovo kod kuće", "Pomogli smo da se pronađu."
 	}
 	cat := v.Species == "cat"
 	noun, lostW, foundW := "pas", "Nestao", "Pronađen"
@@ -260,6 +267,9 @@ func shareText(v shareView) (title, desc string) {
 // ---- page ----
 
 type pageData struct {
+	OGTitle, OGDesc string // link-preview tags; on the "not available" page they differ from Title
+	Heading, Para   string // "not available" page: heading and sentence
+
 	Title, Desc, URL, Image, Alt, Home string
 	ImgW, ImgH                         int
 	OwnPic                             bool // the page shows its own picture
@@ -275,31 +285,35 @@ var pageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} | Gde je Mačker</title>
-<meta name="description" content="{{.Desc}}">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/share.css">
+<meta name="description" content="{{.OGDesc}}">
 <meta name="robots" content="noindex">
 <link rel="icon" href="/img/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gde je Mačker">
 <meta property="og:locale" content="sr_RS">
-<meta property="og:title" content="{{.Title}}">
-<meta property="og:description" content="{{.Desc}}">
+<meta property="og:title" content="{{.OGTitle}}">
+<meta property="og:description" content="{{.OGDesc}}">
 <meta property="og:url" content="{{.URL}}">
 <meta property="og:image" content="{{.Image}}">
 <meta property="og:image:width" content="{{.ImgW}}">
 <meta property="og:image:height" content="{{.ImgH}}">
 <meta property="og:image:alt" content="{{.Alt}}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="{{.Title}}">
-<meta name="twitter:description" content="{{.Desc}}">
+<meta name="twitter:title" content="{{.OGTitle}}">
+<meta name="twitter:description" content="{{.OGDesc}}">
 <meta name="twitter:image" content="{{.Image}}">
 {{if .Script}}<script src="/js/share-open.js" defer></script>
 {{end}}</head>
-<body>
-<main>
-<h1>{{.Title}}</h1>
-{{if .OwnPic}}<p><img src="{{.Image}}" width="600" alt="{{.Alt}}"></p>
+<body class="share">
+<main class="share-card">
+<p class="share-brand">Gde je Mačker</p>
+<h1>{{if .Heading}}{{.Heading}}{{else}}{{.Title}}{{end}}</h1>
+{{if .OwnPic}}<img class="share-pic" src="{{.Image}}" width="600" alt="{{.Alt}}">
+{{end}}{{if .Para}}<p>{{.Para}}</p>
 {{end}}{{if .Facts}}<p>{{.Facts}}</p>
-{{end}}<p><a href="{{.Link}}">{{.LinkText}}</a></p>
+{{end}}<a class="primary" href="{{.Link}}">{{.LinkText}}</a>
 </main>
 </body>
 </html>
@@ -319,12 +333,14 @@ func (s *shareHandler) writePage(w http.ResponseWriter, status int, d pageData) 
 }
 
 func (s *shareHandler) notFound(w http.ResponseWriter) {
+	const gen = "Besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji."
 	s.writePage(w, http.StatusNotFound, pageData{
-		Title: "Gde je Mačker",
-		Desc:  "Besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji.",
-		URL:   s.siteURL + "/", Image: s.siteURL + "/img/og-image.png", ImgW: shareImgW, ImgH: shareImgH,
+		Title: "Oglas nije dostupan", Heading: "Ovaj oglas više nije dostupan",
+		Para:    "Možda je ljubimac pronađen ili je oglas istekao.",
+		OGTitle: "Gde je Mačker", OGDesc: gen, Desc: gen,
+		URL: s.siteURL + "/", Image: s.siteURL + "/img/og-image.png", ImgW: shareImgW, ImgH: shareImgH,
 		Alt:  "Gde je Mačker: mapa nestalih i pronađenih ljubimaca u Srbiji",
-		Link: "/", LinkText: "Gde je Mačker: nazad na mapu",
+		Link: "/", LinkText: "Pogledajte mapu",
 	})
 }
 
@@ -349,15 +365,15 @@ func (s *shareHandler) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	title, desc := shareText(v)
-	d := pageData{Title: title, Desc: desc, URL: s.siteURL + "/p/" + id,
+	d := pageData{Title: title, Desc: desc, OGTitle: title, OGDesc: desc, URL: s.siteURL + "/p/" + id,
 		Image: s.siteURL + "/img/og-image.png", ImgW: shareImgW, ImgH: shareImgH,
-		Alt: title, Facts: desc, Link: "/#/p/" + id, LinkText: "Pogledajte oglas na Gde je Mačker", Script: true}
+		Alt: title, Facts: desc, Link: "/#/p/" + id, LinkText: "Pogledajte oglas", Script: true}
 	if v.PhotoID != "" {
 		d.Image, d.OwnPic = s.siteURL+"/p/"+id+"/slika.jpg", true
 	}
 	if v.Reunited {
 		// A kept post has no detail view in the app: the page only shows the happy end.
-		d.Link, d.LinkText, d.Script, d.Facts = "/", "Gde je Mačker: nazad na mapu", false, desc
+		d.Link, d.LinkText, d.Script, d.Facts = "/", "Pogledajte mapu", false, desc
 	}
 	s.writePage(w, http.StatusOK, d)
 }
@@ -389,15 +405,16 @@ func (s *shareHandler) picture(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-	select {
-	case s.sem <- struct{}{}:
-		defer func() { <-s.sem }()
-	default:
+	if !s.acquire(r.Context()) {
 		s.picLim.refundK("share", k64, k48)
+		if r.Context().Err() != nil {
+			return // the client left while waiting
+		}
 		w.Header().Set("Retry-After", "2")
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	defer func() { <-s.sem }()
 	src, err := s.loadPhoto(r.Context(), v.PhotoID)
 	if errors.Is(err, storage.ErrNotFound) {
 		gone()
@@ -418,6 +435,35 @@ func (s *shareHandler) picture(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", sharePicCache)
 	w.Header().Set("Content-Length", fmt.Sprint(len(out)))
 	_, _ = w.Write(out)
+}
+
+// acquire takes a render slot. A free slot is taken at once; otherwise the request waits
+// up to s.wait (a preview robot often asks for several pictures together) as one of at
+// most s.maxWait waiters, and stops when the client closes the connection.
+func (s *shareHandler) acquire(ctx context.Context) bool {
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	default:
+	}
+	if s.wait <= 0 {
+		return false
+	}
+	if s.waiting.Add(1) > s.maxWait {
+		s.waiting.Add(-1)
+		return false
+	}
+	defer s.waiting.Add(-1)
+	t := time.NewTimer(s.wait)
+	defer t.Stop()
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
 }
 
 var errShareImage = errors.New("stored photo unusable")
