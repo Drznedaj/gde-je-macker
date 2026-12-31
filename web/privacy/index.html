@@ -41,9 +41,9 @@
 <h2>In short</h2>
 <ul>
 <li>No accounts, no ads and no cookies, and no other company tracks you through us.</li>
-<li>A post is public to everyone while it is up. We keep the exact point only to work out who gets an alert. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees.</li>
+<li>A post is public to everyone while it is up. We keep the exact point in the database, but who gets an alert is worked out from the place rounded to about 100 m, which the public also sees. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees.</li>
 <li>Contact is optional. If you write one, it is public.</li>
-<li>Alerts: we keep your browser's push address and an area smaller than a kilometre, never the exact place.</li>
+<li>Alerts: we keep your browser's push address, up to five areas smaller than a kilometre and the radius you chose (2, 5 or 10 km), never the exact place.</li>
 <li>A post lasts 30 days and is deleted 14 days after it ends. The "Delete post" button deletes it at once.</li>
 <li>For the automatic check, the text and photos of a post go to Anthropic in the USA. Contact, place and chip number do not.</li>
 <li>Your rights and questions: write to <a href="mailto:info@gdejemacker.rs">info@gdejemacker.rs</a>.</li>
@@ -61,7 +61,7 @@
 <ul>
 <li>the kind of animal, name, description, sex, whether it is neutered, whether it goes outside, when it was seen and whether it is microchipped;</li>
 <li>photos. Your device makes them smaller, and we save them again and in doing so remove the data written into the photo, such as where it was taken. The picture itself can still show people, house numbers and the like;</li>
-<li>the place where the pet was seen. The database keeps the exact point: it is used only to work out who gets an alert. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees;</li>
+<li>the place where the pet was seen. The database keeps the exact point, but who gets an alert is worked out from the place rounded to about 100 m, which the public also sees. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees;</li>
 <li>contact, if you write one. It is shown behind a "Show contact" button, but anyone who opens the post can get it;</li>
 <li>a secret manage link. We keep only its fingerprint (hash), not the link itself. So we cannot give it back to you if you lose it.</li>
 </ul>
@@ -84,7 +84,7 @@
 <p>You turn alerts on yourself, with the bell in the app. We keep:</p>
 <ul>
 <li>the address of your browser for notifications, and encryption keys (your browser gives them);</li>
-<li>one area (cell) around the place you marked, about 0.6 × 0.9 km. The exact place never leaves your device;</li>
+<li>up to five areas (cells) around the places you marked (for example home, work), each about 0.6 × 0.9 km, and for each the radius you chose: 2, 5 or 10 km. The pin and the name of a place stay only on your device and are never sent. The exact place never leaves your device;</li>
 <li>the language and the animal you follow (dog, cat or both);</li>
 <li>the time of last use;</li>
 <li>a list of sent alerts (post and time, no text), for 2 days at most. It stops us from sending the same alert twice and from sending more than 10 a day.</li>
@@ -116,7 +116,7 @@
 <ul>
 <li>the manage links of the posts you published (localStorage);</li>
 <li>the language and the city you picked;</li>
-<li>alert settings: the area, the animal, the language, the time of last registration and the list of posts for which you turned on message notifications. A copy of the area, animal and language goes to IndexedDB so alerts work while the site is closed;</li>
+<li>alert settings: the places you marked (pin, name, area and radius), the animal, the language, the time of last registration and the list of posts for which you turned on message notifications. A copy of the areas and radii, animal and language (without pin and name) goes to IndexedDB so alerts work while the site is closed;</li>
 <li>an unfinished post, in this tab only until you close it (sessionStorage): the text, the contact and the exact place you marked. Photos and the chip number are not kept.</li>
 </ul>
 <p>If you clear the site data in your browser, all of this disappears, and you also lose the manage links. The map, fonts and images come from our own server. Share buttons take you to another site only when you click them.</p>

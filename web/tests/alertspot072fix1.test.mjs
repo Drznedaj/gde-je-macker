@@ -68,10 +68,10 @@ test('alerts.js no longer waits for load, and moves focus on view switches', () 
   assert.match(alertsSrc, /paint\(true\)/);
 });
 
-test('spot_set text says the area and its surroundings', () => {
-  assert.equal(JSON.parse(read('../i18n/sr-Latn.json'))['alerts.spot_set'], 'Pin je postavljen. Osenčena oblast je vaš kraj: stižu obaveštenja iz nje i njene okoline.');
-  assert.match(JSON.parse(read('../i18n/sr-Cyrl.json'))['alerts.spot_set'], /околине/);
-  assert.match(JSON.parse(read('../i18n/en.json'))['alerts.spot_set'], /around it/);
+test('spot_set text says the circle and what is around it', () => {
+  assert.equal(JSON.parse(read('../i18n/sr-Latn.json'))['alerts.spot_set'], 'Pin je postavljen. Krug pokazuje oko {km} km: stižu obaveštenja iz kruga i malo izvan njega.');
+  assert.match(JSON.parse(read('../i18n/sr-Cyrl.json'))['alerts.spot_set'], /круга/);
+  assert.match(JSON.parse(read('../i18n/en.json'))['alerts.spot_set'], /a little beyond/);
 });
 
 test('disabled primary buttons look inactive', () => {

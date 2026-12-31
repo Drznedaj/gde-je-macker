@@ -113,29 +113,33 @@ func (e *tenv) post(kind, species string, lat, lon float64) string {
 	return id
 }
 
-// sub registers a subscription in the cell holding (lat, lon).
+// sub registers a subscription with one 2 km place in the cell holding (lat, lon).
 func (e *tenv) sub(name string, lat, lon float64, lang string, filter []string) string {
 	e.t.Helper()
 	var id string
 	err := e.pool.QueryRow(context.Background(), `
-		INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, cells, lang, species_filter)
-		VALUES ('webpush', $1, 'p', 'a', ARRAY[$2]::text[], $3, $4::text[]::species[]) RETURNING id::text`,
-		e.ep(name), cellOf(lat, lon), lang, filter).Scan(&id)
+		INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, lang, species_filter)
+		VALUES ('webpush', $1, 'p', 'a', $2, $3::text[]::species[]) RETURNING id::text`,
+		e.ep(name), lang, filter).Scan(&id)
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	e.subs = append(e.subs, id)
+	e.place(id, lat, lon, 2000)
 	return id
+}
+
+// place adds a place (the cell holding the pin, never the pin) with a radius to a subscription.
+func (e *tenv) place(sub string, lat, lon float64, radius int) {
+	e.t.Helper()
+	e.exec(`INSERT INTO push_subscription_areas (subscription_id, cell, radius_m) VALUES ($1::uuid, $2, $3)`,
+		sub, CellOf(lat, lon), radius)
 }
 
 func (e *tenv) ep(name string) string { return "https://push.example.com/alerts-" + e.tag + "-" + name }
 
 func (e *tenv) worker(post string) *Worker {
-	rc, err := DefaultRadius()
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	w := NewWorker(e.pool, e.send, rc, testTopicKey, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := NewWorker(e.pool, e.send, testTopicKey, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.only = []string{post}
 	return w
 }
@@ -169,7 +173,7 @@ func TestStage1NearbyOnlyWithFiltersAndPayload(t *testing.T) {
 	e := newTEnv(t)
 	post := e.post("lost", "dog", bgLat, bgLon)
 	e.sub("home", bgLat, bgLon, "sr-Latn", nil)
-	la, lo := offset(bgLat, bgLon, 300, 90) // a neighbouring cell, inside the 800 m circle
+	la, lo := offset(bgLat, bgLon, 300, 90) // a neighbouring cell, inside the 2 km circle
 	e.sub("near-en", la, lo, "en", []string{"dog"})
 	e.sub("cats-only", bgLat, bgLon, "sr-Latn", []string{"cat"})
 	fa, fo := offset(bgLat, bgLon, 5000, 0)
@@ -178,7 +182,7 @@ func TestStage1NearbyOnlyWithFiltersAndPayload(t *testing.T) {
 	e.exec(`INSERT INTO post_owner_push (post_id, transport, endpoint, p256dh, auth) VALUES ($1, 'webpush', $2, 'p', 'a')`, post, e.ep("owner"))
 
 	rs := e.tick(e.worker(post))
-	if len(rs) != 1 || rs[0].Stage != 1 {
+	if len(rs) != 1 {
 		t.Fatalf("results = %+v", rs)
 	}
 	e.wantSent("home", 1)
@@ -186,7 +190,7 @@ func TestStage1NearbyOnlyWithFiltersAndPayload(t *testing.T) {
 	e.wantSent("cats-only", 0) // species filter
 	e.wantSent("far", 0)       // outside the radius
 	e.wantSent("owner", 0)     // never the post's own owner device
-	t.Logf("stage 1 dog, 800 m: %d cells, matched %d, sent %d", rs[0].Cells, rs[0].Matched, rs[0].Sent)
+	t.Logf("2/5/10 km search: %d cells, matched %d, sent %d", rs[0].Cells, rs[0].Matched, rs[0].Sent)
 
 	c := e.send.sentTo(e.ep("near-en"))[0]
 	if c.opts.TTL != 24*time.Hour || c.opts.Urgency != "high" || c.opts.Topic != push.TopicFor(testTopicKey, post) || len(c.opts.Topic) != 32 || !c.opts.Alert {
@@ -259,83 +263,6 @@ func TestNoiseCapDropsExtraAlerts(t *testing.T) {
 	e.wantSent("full", 1)
 }
 
-func TestStage2SendsOnlyTheRingOnce(t *testing.T) {
-	e := newTEnv(t)
-	post := e.post("lost", "dog", bgLat, bgLon) // dog: 800 m, then 1600 m
-	e.sub("home", bgLat, bgLon, "sr-Latn", nil)
-	// A point whose cell is in the ring: covered at 1600 m but not at 800 m.
-	var ra, ro float64
-	for d := 900.0; d <= 1500; d += 25 {
-		la, lo := offset(bgLat, bgLon, d, 0)
-		if !contains(Cover(bgLat, bgLon, 800), cellOf(la, lo)) && contains(Cover(bgLat, bgLon, 1600), cellOf(la, lo)) {
-			ra, ro = la, lo
-			break
-		}
-	}
-	if ra == 0 {
-		t.Fatal("test setup: no ring point found")
-	}
-	e.sub("ring", ra, ro, "sr-Latn", nil)
-	e.sub("both-cells", ra, ro, "sr-Latn", nil)
-	e.exec(`UPDATE push_subscriptions SET cells = ARRAY[$2, $3]::text[] WHERE id = $1`, e.subs[len(e.subs)-1], cellOf(ra, ro), cellOf(bgLat, bgLon))
-
-	w := e.worker(post)
-	e.tick(w)
-	e.wantSent("home", 1)
-	e.wantSent("ring", 0)
-	e.wantSent("both-cells", 1) // it has a stage 1 cell, so it was alerted at stage 1
-
-	if rs := e.tick(w); len(rs) != 0 {
-		t.Fatalf("stage 2 ran before it was due: %+v", rs)
-	}
-	e.exec(`UPDATE posts SET alert_due_at = now() - interval '1 minute' WHERE id = $1`, post)
-	rs := e.tick(w)
-	if len(rs) != 1 || rs[0].Stage != 2 {
-		t.Fatalf("results = %+v", rs)
-	}
-	e.wantSent("home", 1)       // not twice
-	e.wantSent("ring", 1)       // the ring
-	e.wantSent("both-cells", 1) // not twice
-	if st, due := e.stage(post); st != "widened" || due {
-		t.Errorf("stage = %s due = %v", st, due)
-	}
-	// Nothing more, even with a fresh worker (restart) and a stale due time.
-	e.exec(`UPDATE posts SET alert_due_at = now() - interval '1 minute' WHERE id = $1`, post)
-	if rs := e.tick(e.worker(post)); len(rs) != 0 {
-		t.Errorf("third alert stage: %+v", rs)
-	}
-	e.wantSent("ring", 1)
-}
-
-// A 5 km stage 2 in Beograd: one subscription in every ring cell, each alerted exactly once.
-func TestStage2FiveKmRingInBeograd(t *testing.T) {
-	e := newTEnv(t)
-	post := e.post("lost", "dog", bgLat, bgLon)
-	w := e.worker(post)
-	w.radius.Base.Dog.Stage2M = 5000 // test table: dog widens to the 5 km clamp
-	inner, outer := Cover(bgLat, bgLon, 800), Cover(bgLat, bgLon, 5000)
-	ring := Ring(outer, inner)
-	for i, c := range outer {
-		e.pool.QueryRow(context.Background(), `
-			INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, cells, lang)
-			VALUES ('webpush', $1, 'p', 'a', ARRAY[$2]::text[], 'sr-Latn') RETURNING id::text`,
-			e.ep(fmt.Sprintf("c%d", i)), c).Scan(new(string))
-	}
-	t.Cleanup(func() {
-		e.pool.Exec(context.Background(), `DELETE FROM push_subscriptions WHERE endpoint LIKE $1`, e.ep("c")+"%")
-	})
-	r1 := e.tick(w)[0]
-	e.exec(`UPDATE posts SET alert_due_at = now() - interval '1 minute' WHERE id = $1`, post)
-	r2 := e.tick(w)[0]
-	if r1.Sent != len(inner) || r2.Sent != len(ring) || r2.Cells != len(ring) {
-		t.Errorf("stage 1 sent %d (want %d); stage 2 cells %d sent %d (want %d)", r1.Sent, len(inner), r2.Cells, r2.Sent, len(ring))
-	}
-	for i := range outer {
-		e.wantSent(fmt.Sprintf("c%d", i), 1)
-	}
-	t.Logf("5 km stage 2 in Beograd: %d cells in the circle, stage 1 (800 m) %d, ring %d cells, %d sends", len(outer), len(inner), len(ring), r2.Sent)
-}
-
 func TestNoDoubleSendOnRestart(t *testing.T) {
 	e := newTEnv(t)
 	post := e.post("found", "cat", bgLat, bgLon)
@@ -363,32 +290,6 @@ func TestNoDoubleSendOnRestart(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("post claimed by 4 workers was sent %d times", n)
-	}
-}
-
-func TestReunitedBeforeStage2NeverWidens(t *testing.T) {
-	e := newTEnv(t)
-	post := e.post("lost", "cat", bgLat, bgLon)
-	ra, ro := offset(bgLat, bgLon, 1200, 0)
-	e.sub("ring", ra, ro, "sr-Latn", nil)
-	w := e.worker(post)
-	e.tick(w)
-	e.exec(`UPDATE posts SET status = 'reunited', alert_due_at = now() - interval '1 minute' WHERE id = $1`, post)
-	if rs := e.tick(w); len(rs) != 0 {
-		t.Fatalf("reunited post widened: %+v", rs)
-	}
-	e.wantSent("ring", 0)
-	if st, _ := e.stage(post); st != "initial" {
-		t.Errorf("stage = %s", st)
-	}
-	// Expired and removed posts likewise.
-	for _, status := range []string{"expired", "removed"} {
-		p := e.post("lost", "cat", bgLat, bgLon)
-		e.tick(e.worker(p))
-		e.exec(`UPDATE posts SET status = $2::post_status, alert_due_at = now() - interval '1 minute' WHERE id = $1`, p, status)
-		if rs := e.tick(e.worker(p)); len(rs) != 0 {
-			t.Errorf("%s post widened", status)
-		}
 	}
 }
 
@@ -505,7 +406,7 @@ func TestCapHoldsUnderConcurrency(t *testing.T) {
 	w := e.worker(sub)
 	var jobs [2]job
 	for i := range jobs {
-		jobs[i] = job{id: e.post("lost", "dog", bgLat, bgLon), stage: 1, kind: "lost", species: "dog"}
+		jobs[i] = job{id: e.post("lost", "dog", bgLat, bgLon), kind: "lost", species: "dog"}
 	}
 	s := subRow{id: sub, endpoint: e.ep("busy"), p256dh: "p", auth: "a", lang: "sr-Latn", recent: DailyCap - 1}
 	var wg sync.WaitGroup

@@ -2,9 +2,11 @@ package alerts
 
 import (
 	"math"
-	"os"
+	"math/rand"
 	"strings"
 	"testing"
+
+	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
 )
 
 // Beograd, city centre.
@@ -79,18 +81,56 @@ func TestCoverKeepsOnlyCellsWithinRadius(t *testing.T) {
 	}
 }
 
-func TestCoverRing(t *testing.T) {
-	inner, outer := Cover(bgLat, bgLon, 800), Cover(bgLat, bgLon, 1600)
-	ring := Ring(outer, inner)
-	if len(ring) == 0 || len(ring)+len(inner) != len(outer) {
-		t.Fatalf("inner %d ring %d outer %d", len(inner), len(ring), len(outer))
-	}
-	for _, c := range ring {
-		for _, i := range inner {
-			if c == i {
-				t.Fatalf("ring contains stage 1 cell %s", c)
+// Story 094: nobody inside the drawn circle is missed. The device pin is a random point of Serbia,
+// the post a random point inside the circle around it (distance at most the radius, as the web
+// draws it); the pin's cell must be among the cells matched for that post.
+func TestNobodyInsideTheCircleIsMissed(t *testing.T) {
+	rnd := rand.New(rand.NewSource(94))
+	for _, r := range AreaRadii {
+		for i := 0; i < 4000; i++ {
+			pinLat, pinLon := 42.3+rnd.Float64()*3.8, 19.0+rnd.Float64()*3.9
+			dist, bearing := float64(r)*math.Sqrt(rnd.Float64()), rnd.Float64()*360
+			if i%4 == 0 {
+				dist = float64(r) // right on the edge
+			}
+			la, lo := offset(pinLat, pinLon, dist, bearing)
+			la, lo = posts.Round3(la), posts.Round3(lo)
+			// The rounded point is what matching sees; the circle contains it up to the rounding (< 80 m),
+			// which the 1 % margin does not cover at 2 km, so measure the distance to the rounded point.
+			if haversineM(pinLat, pinLon, la, lo) > float64(r) {
+				continue
+			}
+			if !contains(CoverArea(la, lo, r), CellOf(pinLat, pinLon)) {
+				t.Fatalf("r=%d: pin %.5f,%.5f inside the circle of post %.3f,%.3f (%.0f m) is not matched", r, pinLat, pinLon, la, lo, dist)
 			}
 		}
+	}
+}
+
+// A place whose circle is clearly out of reach (more than the radius plus one cell and a half away) is never matched.
+func TestPostJustOutsideIsNotMatched(t *testing.T) {
+	for _, r := range AreaRadii {
+		for bearing := 0.0; bearing < 360; bearing += 15 {
+			la, lo := offset(bgLat, bgLon, float64(r)+1500, bearing)
+			if contains(CoverArea(bgLat, bgLon, r), CellOf(la, lo)) {
+				t.Errorf("r=%d bearing %.0f: pin 1.5 km beyond the radius is matched", r, bearing)
+			}
+		}
+	}
+}
+
+func TestCoverAreaSizesAndNesting(t *testing.T) {
+	prev := 0
+	for _, r := range AreaRadii {
+		n := len(CoverArea(bgLat, bgLon, r))
+		if n <= prev {
+			t.Errorf("r=%d covers %d cells, not more than the smaller radius (%d)", r, n, prev)
+		}
+		prev = n
+		t.Logf("%d m covers %d cells", r, n)
+	}
+	if prev > 800 {
+		t.Errorf("10 km covers %d cells, want about 700", prev)
 	}
 }
 
@@ -100,23 +140,6 @@ func TestCoverRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestEmbeddedRadiusEqualsConfig(t *testing.T) {
-	want, err := os.ReadFile("../../../config/radius.yaml")
-	if err != nil {
-		t.Skip("config/radius.yaml not reachable from this directory")
-	}
-	if string(want) != string(defaultRadius) {
-		t.Fatal("server/internal/alerts/default_radius.yaml differs from config/radius.yaml; copy the config over")
-	}
-	if _, err := DefaultRadius(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// BeogradFiveKm documents the stage 2 numbers the story report quotes.
-func TestBeogradFiveKmCells(t *testing.T) {
-	t.Logf("5 km circle at Beograd covers %d cells", len(Cover(bgLat, bgLon, 5000)))
-}
 
 // offset moves a point by dist metres along bearing (degrees from north).
 func offset(lat, lon, dist, bearing float64) (float64, float64) {
