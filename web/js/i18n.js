@@ -10,7 +10,10 @@ export async function initI18n() {
   const fromUrl = langFromSearch(location.search, LANGS); // story 077: set by the "open in browser" links
   lang = fromUrl.lang ?? (LANGS.includes(saved) ? saved : DEFAULT_LANG);
   if (fromUrl.lang) { // the address wins once: save it, then drop it so a later language choice sticks
-    try { localStorage.setItem(KEY, fromUrl.lang); } catch { /* storage blocked */ }
+    // Story 075: a link from a city page (?city=) uses the script of that page for this visit only; the saved language stays.
+    if (!new URLSearchParams(location.search).has('city')) {
+      try { localStorage.setItem(KEY, fromUrl.lang); } catch { /* storage blocked */ }
+    }
     history.replaceState(history.state, '', `${location.pathname}${fromUrl.search}${location.hash}`);
   }
   await Promise.all(LANGS.map(async (l) => {
