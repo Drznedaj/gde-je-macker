@@ -128,6 +128,19 @@
 		reverse_proxy server:8080
 	}
 
+	# City pages (story 075, ADR 0012): /beograd/ and /beograd/cirilica/ are server-rendered lists of
+	# current posts, indexable. One path per city that is switched on in server/internal/posts/city.go
+	# (a second city = one more path here). GET/HEAD only. The server sets Cache-Control itself.
+	@citypages path /beograd /beograd/ /beograd/cirilica /beograd/cirilica/
+	handle @citypages {
+		@writes method POST PUT PATCH DELETE OPTIONS
+		respond @writes 405
+		request_body {
+			max_size 1KiB
+		}
+		reverse_proxy server:8080
+	}
+
 	# Photo upload: the server accepts 10 MiB of image plus 1 MiB of multipart overhead.
 	# Every /api/* answer carries X-Robots-Tag noindex (story 073). robots.txt does NOT disallow /api/:
 	# Google must be able to fetch /api/v1/posts to render the list, and a robots block would also hide
