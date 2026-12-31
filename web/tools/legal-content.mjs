@@ -51,7 +51,7 @@ const sr = {
     summaryH: 'Ukratko',
     summary: [
       'Nema naloga, reklama ni kolačića, niti nas prate druge firme.',
-      'Oglas je javan za sve dok traje. Tačnu tačku čuvamo samo da bismo izračunali ko dobija obaveštenje. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost.',
+      'Oglas je javan za sve dok traje. U bazi čuvamo tačnu tačku, ali ko dobija obaveštenje računa se iz mesta zaokruženog na oko 100 m, koje vidi i javnost. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost.',
       'Kontakt je neobavezan. Ako ga upišete, javan je.',
       'Obaveštenja: čuvamo adresu vašeg pregledača, do pet oblasti manjih od kilometra i poluprečnik koji ste izabrali (2, 5 ili 10 km), nikad tačno mesto.',
       'Oglas traje 30 dana i briše se 14 dana posle isteka. Dugme „Obriši oglas“ briše ga odmah.',
@@ -69,7 +69,7 @@ const sr = {
         ['ul', [
           'vrstu životinje, ime, opis, pol, da li je kastriran/sterilisan, da li izlazi napolje, kada je viđen i da li je čipovan;',
           'fotografije. Vaš uređaj ih smanjuje, a mi ih ponovo snimamo i pri tom brišemo podatke upisane u fotografiju, na primer mesto snimanja. Na slici i dalje mogu da se vide ljudi, kućni brojevi i slično;',
-          'mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku: koristi se samo da izračunamo ko dobija obaveštenje. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost;',
+          'mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku, ali ko dobija obaveštenje računa se iz mesta zaokruženog na oko 100 m, koje vidi i javnost. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost;',
           'kontakt, ako ga upišete. Prikazuje se iza dugmeta „Prikaži kontakt“, ali ga može dobiti svako ko otvori oglas;',
           'tajni link za upravljanje oglasom. Čuvamo samo njegov otisak (heš), ne i sam link. Zato vam ga ne možemo vratiti ako ga izgubite.',
         ]],
@@ -247,7 +247,7 @@ const en = {
     summaryH: 'In short',
     summary: [
       'No accounts, no ads and no cookies, and no other company tracks you through us.',
-      'A post is public to everyone while it is up. We keep the exact point only to work out who gets an alert. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees.',
+      'A post is public to everyone while it is up. We keep the exact point in the database, but who gets an alert is worked out from the place rounded to about 100 m, which the public also sees. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees.',
       'Contact is optional. If you write one, it is public.',
       'Alerts: we keep your browser\'s push address, up to five areas smaller than a kilometre and the radius you chose (2, 5 or 10 km), never the exact place.',
       'A post lasts 30 days and is deleted 14 days after it ends. The "Delete post" button deletes it at once.',
@@ -265,7 +265,7 @@ const en = {
         ['ul', [
           'the kind of animal, name, description, sex, whether it is neutered, whether it goes outside, when it was seen and whether it is microchipped;',
           'photos. Your device makes them smaller, and we save them again and in doing so remove the data written into the photo, such as where it was taken. The picture itself can still show people, house numbers and the like;',
-          'the place where the pet was seen. The database keeps the exact point: it is used only to work out who gets an alert. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees;',
+          'the place where the pet was seen. The database keeps the exact point, but who gets an alert is worked out from the place rounded to about 100 m, which the public also sees. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees;',
           'contact, if you write one. It is shown behind a "Show contact" button, but anyone who opens the post can get it;',
           'a secret manage link. We keep only its fingerprint (hash), not the link itself. So we cannot give it back to you if you lose it.',
         ]],
