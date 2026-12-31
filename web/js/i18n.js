@@ -1,4 +1,5 @@
 import { DEFAULT_LANG, LANGS } from './config.js';
+import { langFromSearch } from './inapp.js';
 
 const dicts = {};
 let lang = DEFAULT_LANG;
@@ -6,8 +7,12 @@ const KEY = 'gjm.lang';
 
 export async function initI18n() {
   const saved = localStorage.getItem(KEY);
-  const asked = new URLSearchParams(location.search).get('lang'); // story 077: set by the "open in browser" links
-  lang = LANGS.includes(asked) ? asked : LANGS.includes(saved) ? saved : DEFAULT_LANG;
+  const fromUrl = langFromSearch(location.search, LANGS); // story 077: set by the "open in browser" links
+  lang = fromUrl.lang ?? (LANGS.includes(saved) ? saved : DEFAULT_LANG);
+  if (fromUrl.lang) { // the address wins once: save it, then drop it so a later language choice sticks
+    try { localStorage.setItem(KEY, fromUrl.lang); } catch { /* storage blocked */ }
+    history.replaceState(history.state, '', `${location.pathname}${fromUrl.search}${location.hash}`);
+  }
   await Promise.all(LANGS.map(async (l) => {
     dicts[l] = await (await fetch(new URL(`../i18n/${l}.json`, import.meta.url))).json();
   }));

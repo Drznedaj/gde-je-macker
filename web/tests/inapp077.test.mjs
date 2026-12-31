@@ -3,7 +3,7 @@
 // Meta's FBAN/FBAV tokens, TikTok's musical_ly/BytedanceWebview tokens).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectInApp, externalPageUrl, androidIntentUrl } from '../js/inapp.js';
+import { detectInApp, externalPageUrl, androidIntentUrl, stripTracking, langFromSearch, postFromSearch } from '../js/inapp.js';
 
 const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
 const AND = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko)';
@@ -69,4 +69,32 @@ test('android intent link has an https fallback and carries the post as ?p=', ()
   assert.ok(i.startsWith('intent://gdejemacker.rs/?utm_source=instagram&lang=en&p=abc-1#Intent;scheme=https;'));
   assert.ok(i.includes(`S.browser_fallback_url=${encodeURIComponent(https)}`));
   assert.ok(i.endsWith(';end'));
+});
+
+test('external link drops fbclid, igsh, igshid, ttclid and utm_* except utm_source', () => {
+  const u = externalPageUrl('https://gdejemacker.rs', '/', '?utm_source=instagram&utm_medium=x&fbclid=1&igsh=2&igshid=3&ttclid=4&kind=lost', '', 'en');
+  assert.equal(u, 'https://gdejemacker.rs/?utm_source=instagram&kind=lost&lang=en');
+});
+
+test('stripTracking removes tracking parameters and keeps the rest', () => {
+  assert.equal(stripTracking('?utm_source=instagram&utm_campaign=a&fbclid=1&igsh=2&igshid=3&ttclid=4'), '');
+  assert.equal(stripTracking('?mock=1&utm_source=tiktok&push=1&days=7'), '?mock=1&push=1&days=7');
+  assert.equal(stripTracking('?mock=1&kind=lost'), '?mock=1&kind=lost');
+  assert.equal(stripTracking(''), '');
+});
+
+test('?lang= is read once and removed from the address, other parameters stay', () => {
+  const L = ['sr-Latn', 'sr-Cyrl', 'en'];
+  assert.deepEqual(langFromSearch('?lang=sr-Cyrl', L), { lang: 'sr-Cyrl', search: '' });
+  assert.deepEqual(langFromSearch('?mock=1&lang=en&kind=lost', L), { lang: 'en', search: '?mock=1&kind=lost' });
+  assert.deepEqual(langFromSearch('?lang=xx&mock=1', L), { lang: null, search: '?lang=xx&mock=1' });
+  assert.deepEqual(langFromSearch('', L), { lang: null, search: '' });
+});
+
+test('?p= becomes a post route, keeps other parameters, ignores bad ids and existing hashes', () => {
+  assert.equal(postFromSearch('/', '?utm_source=instagram&p=abc-1', ''), '/?utm_source=instagram#/p/abc-1');
+  assert.equal(postFromSearch('/', '?p=abc-1', ''), '/#/p/abc-1');
+  assert.equal(postFromSearch('/', '?p=abc-1', '#manage=x'), null);
+  assert.equal(postFromSearch('/', '?p=../x', ''), null);
+  assert.equal(postFromSearch('/', '?mock=1', ''), null);
 });

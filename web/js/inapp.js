@@ -18,10 +18,23 @@ export function detectInApp(ua, standalone = false) {
   return app ? { app, os } : null;
 }
 
+const TRACKING = /^(utm_.*|fbclid|igsh|igshid|ttclid)$/;
+
+/** Search string without tracking parameters (utm_*, fbclid, igsh, igshid, ttclid); other parameters and order stay. Pure. */
+export function stripTracking(search) {
+  const q = new URLSearchParams(search);
+  let hit = false;
+  for (const k of [...q.keys()]) if (TRACKING.test(k)) { q.delete(k); hit = true; }
+  if (!hit) return search || '';
+  const qs = q.toString();
+  return qs ? `?${qs}` : '';
+}
+
 /** Page URL for another browser: same path, query (so utm_source stays) and post/language; never a manage token. */
 export function externalPageUrl(origin, pathname, search, hash, lang) {
   const q = new URLSearchParams(search);
   q.delete('inapp');
+  for (const k of [...q.keys()]) if (TRACKING.test(k) && k !== 'utm_source') q.delete(k); // only utm_source travels
   if (lang) q.set('lang', lang);
   const qs = q.toString();
   const h = /^#\/p\/[^/]+(\/plakat)?$/.test(hash || '') ? hash : ''; // only a post route; #manage=... is dropped
@@ -38,4 +51,24 @@ export function androidIntentUrl(httpsUrl) {
   }
   const rest = `${u.host}${u.pathname}${u.search}`;
   return `intent://${rest}#Intent;scheme=${u.protocol.replace(':', '')};action=android.intent.action.VIEW;S.browser_fallback_url=${encodeURIComponent(httpsUrl)};end`;
+}
+
+/** Pure: `?lang=` once at startup. Returns the language asked for (or null) and the search string without `lang`. */
+export function langFromSearch(search, langs) {
+  const q = new URLSearchParams(search);
+  const asked = q.get('lang');
+  if (!langs.includes(asked)) return { lang: null, search: search || '' };
+  q.delete('lang');
+  const qs = q.toString();
+  return { lang: asked, search: qs ? `?${qs}` : '' };
+}
+
+/** Pure: `?p=<id>` (no hash yet) becomes `#/p/<id>`. Returns the new path+query+hash or null. */
+export function postFromSearch(pathname, search, hash) {
+  const q = new URLSearchParams(search);
+  const pid = q.get('p');
+  if (!pid || hash || !/^[\w-]{1,64}$/.test(pid)) return null;
+  q.delete('p');
+  const qs = q.toString();
+  return `${pathname}${qs ? `?${qs}` : ''}#/p/${encodeURIComponent(pid)}`;
 }
