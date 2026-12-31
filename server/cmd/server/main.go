@@ -71,6 +71,9 @@ func run(log *slog.Logger) error {
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
 	api.SetMediaConcurrency(cfg.MediaMaxConcurrent)
 	api.SetEndpointCheck(push.AllowedEndpoint)
+	if u, _ := os.LookupEnv("SITE_URL"); strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://localhost") {
+		api.SetSiteURL(u) // absolute URLs in the share pages; default https://gdejemacker.rs
+	}
 	sweepDisallowedEndpoints(ctx, api, pool, log)
 	sender, err := setupPush(cfg, api, log)
 	if err != nil {
@@ -101,7 +104,7 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewRouter(pool, log, mountV1(cfg, api, alerts, adm, collector)),
+		Handler:           httpapi.NewRouterWithRoot(pool, log, mountV1(cfg, api, alerts, adm, collector), api.MountRoot),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,

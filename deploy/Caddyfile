@@ -115,6 +115,19 @@
 		reverse_proxy server:8080
 	}
 
+	# Share pages (story 074, ADR 0011): /p/{id} is a small server-rendered HTML page with link-preview
+	# tags, /p/{id}/slika.jpg its preview picture. The server sets X-Robots-Tag noindex and
+	# Cache-Control itself. GET/HEAD only: nothing is read from a request body.
+	@sharepages path /p/*
+	handle @sharepages {
+		@writes method POST PUT PATCH DELETE OPTIONS
+		respond @writes 405
+		request_body {
+			max_size 1KiB
+		}
+		reverse_proxy server:8080
+	}
+
 	# Photo upload: the server accepts 10 MiB of image plus 1 MiB of multipart overhead.
 	# Every /api/* answer carries X-Robots-Tag noindex (story 073). robots.txt does NOT disallow /api/:
 	# Google must be able to fetch /api/v1/posts to render the list, and a robots block would also hide
