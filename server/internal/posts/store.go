@@ -89,8 +89,29 @@ type publicPoint struct {
 	Lon float64 `json:"lon"`
 }
 
-// round3 rounds to 3 decimals (about 100 m).
-func round3(f float64) float64 { return math.Round(f*1000) / 1000 }
+// round3 rounds to 3 decimals (about 100 m), half away from zero. This is the
+// one public-location rule: sqlRound3 spells out the same arithmetic
+// (multiply, add one half to the absolute value, floor, restore the sign,
+// divide) in IEEE doubles, so SQL and JSON always give the same number.
+func round3(f float64) float64 {
+	r := math.Floor(math.Abs(f)*1000+0.5) / 1000
+	if f < 0 && r != 0 {
+		return -r
+	}
+	return r
+}
+
+// sqlRound3 is round3 as a SQL expression over a float8 expression.
+func sqlRound3(expr string) string {
+	return `(sign(` + expr + `) * floor(abs(` + expr + `) * 1000 + 0.5) / 1000)`
+}
+
+const (
+	sqlLat = `ST_Y(last_seen_point::geometry)`
+	sqlLon = `ST_X(last_seen_point::geometry)`
+	// roundingSlack widens the index box beyond the rounding error (0.0005).
+	roundingSlack = 0.001
+)
 
 func photoURL(id string) string { return "/api/v1/media/" + id + ".webp" }
 
@@ -327,9 +348,15 @@ type ListFilter struct {
 // List returns public posts in a bounding box, newest sighting first
 // (last_seen_at DESC, then created_at DESC, then id DESC).
 func (s *Store) List(ctx context.Context, f ListFilter) ([]Post, error) {
-	args := []any{f.West, f.South, f.East, f.North}
+	// The box is decided on the rounded point the response shows, never on the
+	// exact one (ADR 0002): the GiST index narrows with a box widened by the
+	// rounding error, then the rounded point is compared with the asked box.
+	args := []any{f.West - roundingSlack, f.South - roundingSlack, f.East + roundingSlack, f.North + roundingSlack,
+		f.West, f.South, f.East, f.North}
 	q := `SELECT ` + postColumns + ` FROM posts WHERE ` + publicPredicate +
-		` AND last_seen_point && ST_MakeEnvelope($1, $2, $3, $4, 4326)::geography`
+		` AND last_seen_point && ST_MakeEnvelope($1::float8, $2::float8, $3::float8, $4::float8, 4326)::geography` +
+		` AND ` + sqlRound3(sqlLon) + ` BETWEEN $5::float8 AND $7::float8` +
+		` AND ` + sqlRound3(sqlLat) + ` BETWEEN $6::float8 AND $8::float8`
 	if f.Kind != "" {
 		args = append(args, f.Kind)
 		q += fmt.Sprintf(` AND kind = $%d::post_kind`, len(args))

@@ -228,11 +228,22 @@ func (s *Store) ListKept(ctx context.Context, limit, offset int) ([]KeptPost, er
 	return out, rows.Err()
 }
 
-// keptPredicate selects kept reunited posts whose cover photo may be served:
-// moderation has not hidden them (pending still shows to the owner's own view).
-func keptPredicate(alias string) string {
+// keptReportablePredicate selects kept reunited posts that moderation has not
+// hidden (pending still shows to the owner's own view). Only reporting uses it
+// as is, so a post with an open report can still be reported.
+func keptReportablePredicate(alias string) string {
 	return alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND ` + alias + `name IS NOT NULL AND ` +
 		alias + `moderation IN ('pending', 'approved')`
+}
+
+// keptPredicate selects kept reunited posts that may be shown publicly (post
+// page, cover photo and its address): the reportable ones without an open,
+// unhandled abuse report, the same rule as the gallery.
+func keptPredicate(alias string) string {
+	if alias == "" {
+		alias = "posts." // inside the subquery a bare id would mean reports.id
+	}
+	return keptReportablePredicate(alias) + ` AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.post_id = ` + alias + `id AND r.handled_at IS NULL)`
 }
 
 // galleryPredicate selects kept posts shown in the public gallery: approved by
