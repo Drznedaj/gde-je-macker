@@ -79,7 +79,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := setupAlertWorker(ctx, cfg, os.LookupEnv, pool, sender, log); err != nil {
+	if err := setupAlertWorker(ctx, cfg, pool, sender, log); err != nil {
 		return err
 	}
 	go api.RunExpiry(ctx, time.Minute)
@@ -172,16 +172,12 @@ func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) (*push.S
 // setupAlertWorker starts the alert fan-out when web push is configured and the
 // alerts opt-in is on. With the flag off no alert is sent, and jobs that wait
 // longer than 12 hours are dropped when it is switched on later (ADR 0009).
-// The radius table is the embedded copy of config/radius.yaml, or RADIUS_CONFIG.
-func setupAlertWorker(ctx context.Context, cfg config.Config, lookup func(string) (string, bool), pool *pgxpool.Pool, sender *push.Sender, log *slog.Logger) error {
+// The radius is each device's own choice (2, 5 or 10 km, ADR 0014); config/radius.yaml is not read.
+func setupAlertWorker(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, sender *push.Sender, log *slog.Logger) error {
 	if sender == nil || !cfg.AlertsOptIn {
 		return nil
 	}
-	rc, err := alerts.LoadRadiusFromEnv(lookup)
-	if err != nil {
-		return err
-	}
-	go alerts.NewWorker(pool, sender, rc, cfg.PushTopicKey, log).Run(ctx, 10*time.Second)
+	go alerts.NewWorker(pool, sender, cfg.PushTopicKey, log).Run(ctx, 10*time.Second)
 	return nil
 }
 

@@ -101,6 +101,10 @@ func round3(f float64) float64 {
 	return r
 }
 
+// Round3 is the public-location rounding for other packages: the alert match uses the
+// rounded point of a post, never the exact one (ADR 0014).
+func Round3(f float64) float64 { return round3(f) }
+
 // sqlRound3 is round3 as a SQL expression over a float8 expression.
 func sqlRound3(expr string) string {
 	return `(sign(` + expr + `) * floor(abs(` + expr + `) * 1000 + 0.5) / 1000)`

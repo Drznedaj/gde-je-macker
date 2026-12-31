@@ -164,6 +164,22 @@ func TestSubscribeValidationTable(t *testing.T) {
 		{"Vienna cell", func(m map[string]any) { m["cells"] = []string{"u2edhw"} }, false},
 		{"Paris cell", func(m map[string]any) { m["cells"] = []string{"u09tvk"} }, false},
 		{"Tokyo cell", func(m map[string]any) { m["cells"] = []string{"xn76fx"} }, false},
+		{"areas ok", func(m map[string]any) { delete(m, "cells"); m["areas"] = areas(a("srywce", 2000), a("srywcg", 10000)) }, true},
+		{"areas five", func(m map[string]any) {
+			delete(m, "cells")
+			m["areas"] = areas(a("srywce", 2000), a("srywcg", 5000), a("srywcd", 5000), a("srywcf", 2000), a("srywc9", 10000))
+		}, true},
+		{"areas six", func(m map[string]any) {
+			delete(m, "cells")
+			m["areas"] = areas(a("srywce", 2000), a("srywcg", 5000), a("srywcd", 5000), a("srywcf", 2000), a("srywc9", 10000), a("srywc8", 2000))
+		}, false},
+		{"areas empty and no cells", func(m map[string]any) { delete(m, "cells"); m["areas"] = []any{} }, false},
+		{"areas and cells together", func(m map[string]any) { m["areas"] = areas(a("srywce", 2000)) }, false},
+		{"radius 400", func(m map[string]any) { delete(m, "cells"); m["areas"] = areas(a("srywce", 400)) }, false},
+		{"radius 3000", func(m map[string]any) { delete(m, "cells"); m["areas"] = areas(a("srywce", 3000)) }, false},
+		{"radius 0", func(m map[string]any) { delete(m, "cells"); m["areas"] = areas(a("srywce", 0)) }, false},
+		{"area outside Serbia", func(m map[string]any) { delete(m, "cells"); m["areas"] = areas(a("u2edhw", 2000)) }, false},
+		{"area bad cell", func(m map[string]any) { delete(m, "cells"); m["areas"] = areas(a("srywc", 2000)) }, false},
 		{"bad lang", func(m map[string]any) { m["lang"] = "de" }, false},
 		{"bad species", func(m map[string]any) { m["species_filter"] = []string{"bird"} }, false},
 	}
@@ -210,7 +226,7 @@ func TestSubscribeUpsertAndDelete(t *testing.T) {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
 	ep := m["endpoint"].(string)
-	if got := e.store.rows[ep]; got.Cell != "srywce" || got.Lang != "en" || got.SpeciesFilter != nil {
+	if got := e.store.rows[ep]; !got.Legacy || len(got.Areas) != 1 || got.Areas[0] != (Area{"srywce", 2000}) || got.Lang != "en" || got.SpeciesFilter != nil {
 		t.Errorf("stored %+v", got)
 	}
 	m["cells"] = []string{"srywcg"}
@@ -221,7 +237,7 @@ func TestSubscribeUpsertAndDelete(t *testing.T) {
 		t.Fatalf("update: %d", rec.Code)
 	}
 	got := e.store.rows[ep]
-	if len(e.store.rows) != 1 || got.Cell != "srywcg" || got.Lang != "sr-Cyrl" || len(got.SpeciesFilter) != 1 || got.SpeciesFilter[0] != "cat" {
+	if len(e.store.rows) != 1 || len(got.Areas) != 1 || got.Areas[0].Cell != "srywcg" || got.Lang != "sr-Cyrl" || len(got.SpeciesFilter) != 1 || got.SpeciesFilter[0] != "cat" {
 		t.Errorf("after update %+v (%d rows)", got, len(e.store.rows))
 	}
 	if !e.store.lastSeen[ep].Equal(e.now) {

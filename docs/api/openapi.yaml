@@ -402,11 +402,21 @@ paths:
         "404": { description: Web push is not configured }
   /alerts/subscriptions:
     post:
-      summary: Register or refresh a device (upsert by endpoint) with one coarse geohash cell. The exact home point never leaves the device.
+      summary: Register or refresh a device (upsert by endpoint) with 1 to 5 alert places, each a coarse geohash cell plus a radius. The exact pin and its label never leave the device.
       description: >
-        Web Push only for now (`transport` must be `webpush`), exactly one cell of precision 6. Call again to
-        change the cell or refresh `last_seen`; subscriptions not refreshed for 60 days are deleted.
+        Web Push only for now (`transport` must be `webpush`). Send `areas`: 1 to 5 places, each a precision-6
+        cell and a radius of 2000, 5000 or 10000 m. The list REPLACES the places stored for this endpoint, so a
+        removed place stays removed (send all the places every time, also on `pushsubscriptionchange`). Two places
+        in one cell count as one (the larger radius wins). A post alerts a device when the distance from the post's
+        public (rounded) point to the nearest point of the place's cell box is at most the radius, so somebody up
+        to about 1 km outside the drawn circle may be alerted. A device with several matching places gets one alert.
+        The old body `cells: [one cell]` (an open old page or old service worker) still works: it makes one
+        place of 2000 m when the device has no places yet, and when the device already has places it changes
+        none of them and only refreshes keys, `lang`, `species_filter` and `last_seen`. Sending both `areas` and
+        `cells` is a 400. Call again to change places or refresh `last_seen`; subscriptions not refreshed for 60
+        days are deleted with all their places.
         404 when the alerts opt-in is off. 400 (`invalid_subscription`) never echoes the endpoint.
+        429 `cell_full` when one of the cells already holds 2000 devices (nothing is changed).
         At most 20 registrations per client address per hour (429); the address is not stored.
       requestBody:
         required: true
@@ -691,18 +701,33 @@ components:
         endpoint: { type: string, maxLength: 2048, description: "FCM token, or an https Web Push endpoint" }
         p256dh: { type: string, description: "Required for webpush" }
         auth: { type: string, description: "Required for webpush" }
+    AlertArea:
+      type: object
+      required: [cell, radius_m]
+      properties:
+        cell: { type: string, minLength: 6, maxLength: 6, pattern: "^[0-9b-hjkmnp-z]{6}$", description: "geohash, precision 6, must touch Serbia. The pin inside the cell is never sent." }
+        radius_m: { type: integer, enum: [2000, 5000, 10000], description: "The person's choice. Default 2000." }
     Subscription:
       type: object
-      required: [transport, endpoint, cells]
+      required: [transport, endpoint]
+      description: "Exactly one of `areas` (current) or `cells` (old body, one 2 km place) is required."
       properties:
         transport: { type: string, enum: [webpush], description: "fcm is rejected with 400 until native apps exist" }
         endpoint: { type: string, maxLength: 2048, description: "https push service URL; non-public hosts are rejected" }
         p256dh: { type: string, description: "base64url, 65-byte uncompressed P-256 point (required for webpush)" }
         auth: { type: string, description: "base64url, 16 bytes (required for webpush)" }
-        cells:
+        areas:
           type: array
           minItems: 1
+          maxItems: 5
+          description: "The device's alert places. Replaces all stored places of this endpoint."
+          items: { $ref: "#/components/schemas/AlertArea" }
+        cells:
+          type: array
+          deprecated: true
+          minItems: 1
           maxItems: 1
+          description: "Old body. One cell becomes one place of 2000 m, only when the device has no places yet; it never changes existing places."
           items: { type: string, minLength: 6, maxLength: 6, pattern: "^[0-9b-hjkmnp-z]{6}$", description: "geohash, precision 6" }
         lang: { type: string, enum: [sr-Latn, sr-Cyrl, en], default: sr-Latn }
         species_filter:
