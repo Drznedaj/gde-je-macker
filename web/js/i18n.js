@@ -1,4 +1,4 @@
-import { DEFAULT_LANG, LANGS } from './config.js';
+import { DEFAULT_LANG, LANGS, legalPath } from './config.js';
 import { langFromSearch } from './inapp.js';
 
 const dicts = {};
@@ -38,6 +38,20 @@ export function apply(root = document) {
   document.documentElement.lang = lang === 'en' ? 'en' : lang === 'sr-Cyrl' ? 'sr-Cyrl' : 'sr-Latn';
   root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-label]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nLabel)); });
+  // Story 084: links to the privacy and terms pages point at the page in the current language.
+  root.querySelectorAll('a[data-legal]').forEach((a) => { a.href = legalPath(a.dataset.legal, lang); });
+}
+
+/** A link to the privacy or terms page. Opens in a new tab so a half-typed post or message is not lost. */
+export function legalLink(kind) {
+  const a = document.createElement('a');
+  a.dataset.legal = kind;
+  a.dataset.i18n = `legal.${kind}`;
+  a.href = legalPath(kind, lang);
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = t(`legal.${kind}`);
+  return a;
 }
 
 export function formatDate(iso) {

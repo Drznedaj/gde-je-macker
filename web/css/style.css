@@ -265,3 +265,7 @@ main{position:fixed;inset:0}
 a.btn{display:inline-flex;align-items:center;min-height:var(--tap);padding:6px 14px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);color:var(--text);text-decoration:none}
 a.btn:hover{background:var(--surface-2)}
 #post-form input[readonly]{background:var(--surface-2)}
+/* Story 084: links to the privacy and terms pages */
+.legal-links{display:flex;flex-wrap:wrap;gap:4px 16px;padding:12px 4px 4px;font-size:var(--fs-secondary)}
+.legal-links a,.legal-note a,.msg-form small a,.alerts-body small a{color:var(--primary);display:inline-block;padding:4px 0;min-height:24px}
+.legal-note{margin:12px 0 0;font-size:var(--fs-secondary);color:var(--text-2)}
