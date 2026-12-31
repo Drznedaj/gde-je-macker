@@ -71,6 +71,7 @@ button.danger{color:var(--danger);border-color:var(--danger)}
 .searchbar h1{margin:0;font-size:var(--fs-card);font-weight:700;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #area{margin:0;font-size:var(--fs-meta);color:var(--text-2);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .langbtn{min-width:var(--tap);padding:0 10px;font-weight:600;background:var(--surface-2);border-color:var(--border-strong)}
+#alerts-btn{display:inline-flex;align-items:center;justify-content:center}#alerts-btn svg{display:block;flex:none}
 .chips{display:flex;gap:6px;overflow-x:auto;padding:0 0 6px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none;min-height:var(--tap);padding:0 12px;border-radius:999px;font-size:var(--fs-secondary);font-weight:500;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);box-shadow:var(--shadow-bar)}
