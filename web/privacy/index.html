@@ -41,7 +41,7 @@
 <h2>In short</h2>
 <ul>
 <li>No accounts, no ads, no cookies and no tracking by other companies.</li>
-<li>A post is public to everyone while it is up. We keep the exact place, but show the public a point rounded to about 100 m.</li>
+<li>A post is public to everyone while it is up. We keep the exact place. The app shows it rounded to about 100 m, but that is not a protection: someone determined can work it out.</li>
 <li>Contact is optional. If you write one, it is public.</li>
 <li>Alerts: we keep your browser's push address and an area smaller than a kilometre, never the exact place.</li>
 <li>A post lasts 30 days and is deleted 14 days after it ends. The "Delete post" button deletes it at once.</li>
@@ -61,7 +61,7 @@
 <ul>
 <li>the kind of animal, name, description, sex, whether it is neutered, whether it goes outside, when it was seen and whether it is microchipped;</li>
 <li>photos. Your device makes them smaller, and we save them again and in doing so remove the data written into the photo, such as where it was taken. The picture itself can still show people, house numbers and the like;</li>
-<li>the place where the pet was seen. The database keeps the exact point, and everyone sees a point rounded to about 100 m;</li>
+<li>the place where the pet was seen. The database keeps the exact point. The app shows a point rounded to about 100 m, but the list of posts can be filtered on the exact place, so someone determined can work out the exact place. Rounding is not a protection;</li>
 <li>contact, if you write one. It is shown behind a "Show contact" button, but anyone who opens the post can get it;</li>
 <li>a secret manage link. We keep only its fingerprint (hash), not the link itself. So we cannot give it back to you if you lose it.</li>
 </ul>
@@ -77,7 +77,7 @@
 <h2>Private messages</h2>
 <p>Anyone can leave a short private message on a post, up to 500 characters. Only the person with the manage link can see it. We keep the message text and the time. We do not keep who sent it.</p>
 <p>Simple automatic rules check messages: a message with a link waits until a person has read it. Messages are not sent to Anthropic. We read messages that are held or reported.</p>
-<p>A message is deleted when the owner of the post deletes it, or when the post is deleted. The owner can turn on a notice for new messages. Then we keep the address of their browser for notifications with that post, without the message text.</p>
+<p>A message is deleted when the post is deleted. The owner of the post can delete the messages they can see, but not held or rejected ones: those stay until the post is deleted. The owner can turn on a notice for new messages. Then we keep the address of their browser for notifications with that post, without the message text.</p>
 </section>
 <section id="s5">
 <h2>Alerts about lost pets</h2>
@@ -103,6 +103,7 @@
 <p>Nothing is left on your device for this. Nothing is sent if Do Not Track or Global Privacy Control is on, and our server does not count such requests either.</p>
 <p>To count different visitors in one day, the server keeps in memory a fingerprint (made from the address and browser details) with a key that changes every midnight. At the end of the day only the number is kept, and the fingerprints are deleted.</p>
 <p>When a post is closed, we keep one anonymous row with no link to the post: the kind, the outcome (found, expired or removed), a wider area (about 5 km, or the municipality), the month, how many days it lasted, the number of photos, whether a contact was written and the size of the alert area. It does not show who or exactly where. These numbers stay.</p>
+<p>When you mark a pet as found, the server can also receive the distance to where it was found. We then keep one anonymous row with no link to the post: the kind of animal, whether it goes outside, sex, whether it is neutered, the type of surroundings, the distance in metres and the number of days until it was found. This row stays for ever. The current app does not send this distance.</p>
 </section>
 <section id="s8">
 <h2>IP address and the map</h2>
@@ -125,12 +126,12 @@
 <ul>
 <li>A post lasts 30 days and you can renew it. We delete it 14 days after it ends, together with photos, messages, reports, contact and the chip fingerprint. The same applies when you mark the pet as found (unless you choose the section described below).</li>
 <li>The "Delete post" button deletes the post at once.</li>
-<li>If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once.</li>
+<li>If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once, except open reports of the post: they stay until we have looked at them.</li>
 <li>Photos you did not attach to a post are deleted after about 1 hour.</li>
 <li>An alert registration: 60 days after last use, or at once when you turn alerts off.</li>
 <li>The list of sent alerts: 2 days.</li>
 <li>Anonymous numbers (statistics and outcomes): they stay.</li>
-<li>Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies, so a deleted post can stay in a copy for up to about 8 weeks. We use the copies only to recover after a failure. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for up to about 8 weeks (14 daily and 8 weekly copies). Confirm you are happy to say so. --></li>
+<li>Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies, and copy versions can be kept for at least about 8 weeks, so a deleted post can stay in a copy for at least that long. We use the copies only to recover after a failure. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for at least about 8 weeks (14 daily and 8 weekly copies; the bucket keeps versions at least 8 weeks, host-setup.md). Confirm you are happy to say so. --></li>
 </ul>
 <p>Copies made by others (screenshots, link previews on social networks, printed posters) are outside our control.</p>
 </section>
@@ -138,7 +139,7 @@
 <h2>Who else sees data</h2>
 <ul>
 <li>Hetzner (EU): rents us servers and photo storage. <!-- OWNER-CHECK hosting: Hetzner as the host of the servers and the photo store (docs/storage.md names Hetzner Object Storage, Cloudflare R2 EU as fallback). Confirm the production provider, EU location and a processing agreement. --></li>
-<li>Backup storage: we keep encrypted copies of the database with a separate provider. <!-- OWNER-CHECK backups: Backups: the repo docs do not name the provider or location of the backups bucket. Confirm it is in the EU before the sentence goes live. --></li>
+<li>Backup storage: we keep encrypted copies of the database in a separate storage bucket, apart from the photos. <!-- OWNER-CHECK backups: Backups: the repo docs do not name the provider or location of the backups bucket. Confirm it is in the EU before the sentence goes live. --></li>
 <li>Anthropic (USA): the automatic check of posts. It receives whether the pet is lost or found, the animal, the name, the description and the photos (made smaller, at most 10). It does not receive contact, place, chip number, manage link or IP address. It does not receive private messages. <!-- OWNER-CHECK anthropic: Anthropic as processor: confirm the commercial terms, data processing terms and retention you actually have, before publishing the sentence that only moderation data goes there. --></li>
 <li>The notification services of browsers (Google, Mozilla, Apple, Microsoft): the device address and encrypted content.</li>
 <li>The email provider: letters you send to <a href="mailto:info@gdejemacker.rs">info@gdejemacker.rs</a> pass through its system. <!-- OWNER-CHECK mail: Mail provider of info@gdejemacker.rs is not named anywhere in the repo. Name it, or keep the generic sentence. --></li>

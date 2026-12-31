@@ -100,7 +100,7 @@ test('Cyrillic pages are the Latin text in Cyrillic (no Latin words left except 
     const t = text(page(kind, 'sr-Cyrl')).replace(/\s+/g, ' ');
     const left = t
       .replaceAll(CONTROLLER.email, '').replaceAll('Kepler 22b', '').replaceAll('poverenik.rs', '')
-      .replace(/HMAC|Do Not Track|Global Privacy Control|localStorage|sessionStorage|IndexedDB/g, '')
+      .replace(/Anthropic|Hetzner|HMAC|Do Not Track|Global Privacy Control|localStorage|sessionStorage|IndexedDB/g, '')
       .replace(/Latinica|English/g, '');
     assert.ok(!/[A-Za-zČĆŠŽĐčćšžđ]/.test(left), `Latin letters left in the Cyrillic ${kind} page: ${left.match(/\S*[A-Za-zČĆŠŽđčćšž]\S*/)?.[0]}`);
   }

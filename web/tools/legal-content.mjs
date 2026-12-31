@@ -15,7 +15,7 @@ export const UPDATED = '2026-12-31';
 export const CONTROLLER = { name: 'Kepler 22b', street: 'Branka Radičevića 57', town: 'Lazarevac', email: 'info@gdejemacker.rs' };
 export const SITE = 'https://gdejemacker.rs';
 export const NAMES = {
-  Hetzner: 'Хецнер', Anthropic: 'Антропик', Google: 'Гугл', Apple: 'Епл', Microsoft: 'Мајкрософт', Mozilla: 'Мозила',
+  Hetzner: 'Hetzner', Anthropic: 'Anthropic', Google: 'Гугл', Apple: 'Епл', Microsoft: 'Мајкрософт', Mozilla: 'Мозила',
   Facebook: 'Фејсбук', Instagram: 'Инстаграм', TikTok: 'Тикток', Viber: 'Вајбер',
 };
 
@@ -30,7 +30,7 @@ export const OWNER_CHECKS = {
   push: 'Push services (Google, Apple, Microsoft, Mozilla) may handle the device address outside Serbia and the EU. Confirm the wording is enough.',
   basis: 'Legal basis per purpose is a proposal, not legal advice. A lawyer should confirm it.',
   stats: 'Statistics are called anonymous. The daily visitor count uses a keyed fingerprint of address and browser in memory (ADR 0010). Confirm "anonymous" is the right word.',
-  backupkeep: 'A deleted post can stay in an encrypted database backup for up to about 8 weeks (14 daily and 8 weekly copies). Confirm you are happy to say so.',
+  backupkeep: 'A deleted post can stay in an encrypted database backup for at least about 8 weeks (14 daily and 8 weekly copies; the bucket keeps versions at least 8 weeks, host-setup.md). Confirm you are happy to say so.',
   proof: 'Identification for rights requests without accounts: the manage link is the proof, otherwise we may ask for more. Confirm the process.',
   age: 'Minimum age 15 for giving consent alone (čl. 16). Confirm the wording for posting and for alerts.',
   licence: 'Licence to display posts: not in the story, added because the site must show what people post. Confirm.',
@@ -58,7 +58,7 @@ const sr = {
     summaryH: 'Ukratko',
     summary: [
       'Nema naloga, reklama, kolačića ni praćenja drugih firmi.',
-      'Oglas je javan za sve dok traje. Tačno mesto čuvamo, ali ga javnosti prikazujemo zaokruženo na oko 100 m.',
+      'Oglas je javan za sve dok traje. Tačno mesto čuvamo. Aplikacija ga prikazuje zaokruženo na oko 100 m, ali to nije zaštita: ko se potrudi, može da ga izračuna.',
       'Kontakt je neobavezan. Ako ga upišete, javan je.',
       'Obaveštenja: čuvamo adresu vašeg pregledača i oblast manju od kilometra, nikad tačno mesto.',
       'Oglas traje 30 dana i briše se 14 dana posle isteka. Dugme „Obriši oglas“ briše ga odmah.',
@@ -76,7 +76,7 @@ const sr = {
         ['ul', [
           'vrstu životinje, ime, opis, pol, da li je kastriran ili sterilisana, da li izlazi napolje, kada je viđen i da li je čipovan;',
           'fotografije. Vaš uređaj ih smanjuje, a mi ih ponovo snimamo i pri tom brišemo podatke upisane u fotografiju, na primer mesto snimanja. Na slici i dalje mogu da se vide ljudi, kućni brojevi i slično;',
-          'mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku, a svima prikazujemo tačku zaokruženu na oko 100 m;',
+          'mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku. Aplikacija prikazuje tačku zaokruženu na oko 100 m, ali se lista oglasa može filtrirati po tačnom mestu, pa neko ko se potrudi može da izračuna tačno mesto. Zaokruživanje nije zaštita;',
           'kontakt, ako ga upišete. Prikazuje se iza dugmeta „Prikaži kontakt“, ali ga može dobiti svako ko otvori oglas;',
           'tajni link za upravljanje oglasom. Čuvamo samo njegov otisak (heš), ne i sam link. Zato vam ga ne možemo vratiti ako ga izgubite.',
         ]],
@@ -90,7 +90,7 @@ const sr = {
       { h: 'Privatne poruke', body: [
         ['p', 'Svako može da ostavi kratku privatnu poruku uz oglas, do 500 znakova. Vidi je samo ko ima link za upravljanje oglasom. Čuvamo tekst poruke i vreme. Ne čuvamo ko je poslao poruku.'],
         ['p', 'Poruke proveravaju jednostavna automatska pravila: poruka sa vezom (linkom) čeka dok je čovek ne pregleda. Poruke se ne šalju kompaniji {{N:Anthropic}}. Poruke koje su zadržane ili prijavljene čitamo mi.'],
-        ['p', 'Poruka se briše kad je obriše vlasnik oglasa ili kad se obriše oglas. Vlasnik može da uključi obaveštenje o novoj poruci. Tada uz oglas čuvamo adresu njegovog pregledača za obaveštenja, bez teksta poruke.'],
+        ['p', 'Poruka se briše kad se obriše oglas. Vlasnik oglasa može da obriše poruke koje vidi, ali ne i zadržane ili odbijene: one ostaju dok se ne obriše oglas. Vlasnik može da uključi obaveštenje o novoj poruci. Tada uz oglas čuvamo adresu njegovog pregledača za obaveštenja, bez teksta poruke.'],
       ] },
       { h: 'Obaveštenja o nestalim ljubimcima', body: [
         ['p', 'Obaveštenja uključujete sami, zvonom u aplikaciji. Čuvamo:'],
@@ -113,6 +113,7 @@ const sr = {
         ['p', 'Na vašem uređaju za ovo ne ostaje ništa. Ništa se ne šalje ako su uključeni {{K:Do Not Track}} ili {{K:Global Privacy Control}}, a naš server takve zahteve i ne broji.'],
         ['p', 'Da bismo izbrojali različite posetioce u jednom danu, server u memoriji drži otisak (iz adrese i podataka o pregledaču) napravljen ključem koji se menja svake ponoći. Na kraju dana ostaje samo broj, a otisci se brišu.'],
         ['p', 'Kad se oglas zatvori, čuvamo jedan anonimni red bez veze sa oglasom: vrstu, ishod (pronađen, istekao ili uklonjen), širu oblast (oko 5 km ili opštinu), mesec, koliko je dana trajao, broj fotografija, da li je bio upisan kontakt i veličinu oblasti obaveštenja. Ne vidi se ko ni gde tačno. Ovi brojevi ostaju.'],
+        ['p', 'Kad označite da je ljubimac pronađen, server može da primi i udaljenost do mesta nalaza. Tada čuvamo jedan anonimni red bez veze sa oglasom: vrstu, životinju, da li izlazi napolje, pol, da li je kastriran, vrstu okoline, udaljenost u metrima i broj dana do nalaza. Ovaj red ostaje zauvek. Sadašnja aplikacija tu udaljenost ne šalje.'],
       ] },
       { h: 'IP adresa i mapa', body: [
         ['p', 'IP adresu vaše veze koristimo samo kratko, u memoriji servera, da zaustavimo zloupotrebu (na primer previše poruka ili prijava). Tada je pretvaramo u otisak. Ne upisujemo je u bazu i ne beležimo je u dnevnike (logove) servera.'],
@@ -132,19 +133,19 @@ const sr = {
         ['ul', [
           'Oglas traje 30 dana, a možete ga obnoviti. Brišemo ga 14 dana posle isteka, zajedno sa fotografijama, porukama, prijavama, kontaktom i otiskom čipa. Isto važi kad označite da je ljubimac pronađen (osim ako izaberete odeljak opisan niže).',
           'Dugme „Obriši oglas“ briše oglas odmah.',
-          'Ako označite da je ljubimac pronađen i izaberete odeljak „Pomogli smo da se pronađu“, ostaju samo ime i jedna fotografija, dok ih vi ne obrišete. Sve ostalo brišemo odmah.',
+          'Ako označite da je ljubimac pronađen i izaberete odeljak „Pomogli smo da se pronađu“, ostaju samo ime i jedna fotografija, dok ih vi ne obrišete. Sve ostalo brišemo odmah, osim otvorenih prijava oglasa: one ostaju dok ih ne pregledamo.',
           'Fotografije koje niste priložili oglasu brišemo posle oko 1 sata.',
           'Registracija za obaveštenja: 60 dana posle poslednje upotrebe ili odmah kad isključite obaveštenja.',
           'Spisak poslatih obaveštenja: 2 dana.',
           'Anonimni brojevi (statistika i ishodi): ostaju.',
-          'Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija, pa obrisan oglas može da ostane u kopiji do oko 8 nedelja. Kopije koristimo samo za oporavak posle kvara. {{OC:backupkeep}}',
+          'Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija, a verzije kopija se mogu čuvati najmanje oko 8 nedelja, pa obrisan oglas može da ostane u kopiji najmanje toliko. Kopije koristimo samo za oporavak posle kvara. {{OC:backupkeep}}',
         ]],
         ['p', 'Kopije koje prave drugi (snimci ekrana, pregledi linka na društvenim mrežama, odštampani plakati) nisu pod našom kontrolom.'],
       ] },
       { h: 'Ko još vidi podatke', body: [
         ['ul', [
           '{{N:Hetzner}} (EU): iznajmljuje nam servere i skladište fotografija. {{OC:hosting}}',
-          'Skladište rezervnih kopija: šifrovane kopije baze čuvamo kod posebnog pružaoca usluge. {{OC:backups}}',
+          'Skladište rezervnih kopija: šifrovane kopije baze čuvamo u posebnom skladištu (bucket), odvojenom od fotografija. {{OC:backups}}',
           '{{N:Anthropic}} (SAD): automatska provera oglasa. Dobija podatak da li je ljubimac izgubljen ili pronađen, vrstu životinje, ime, opis i fotografije (smanjene, najviše 10). Ne dobija kontakt, mesto, broj čipa, link za upravljanje ni IP adresu. Ne dobija privatne poruke. {{OC:anthropic}}',
           'Usluge obaveštenja pregledača ({{N:Google}}, {{N:Mozilla}}, {{N:Apple}}, {{N:Microsoft}}): adresa uređaja i šifrovan sadržaj.',
           'Pružalac e-pošte: pisma koja pošaljete na {{EMAIL}} prolaze kroz njegov sistem. {{OC:mail}}',
@@ -256,7 +257,7 @@ const en = {
     summaryH: 'In short',
     summary: [
       'No accounts, no ads, no cookies and no tracking by other companies.',
-      'A post is public to everyone while it is up. We keep the exact place, but show the public a point rounded to about 100 m.',
+      'A post is public to everyone while it is up. We keep the exact place. The app shows it rounded to about 100 m, but that is not a protection: someone determined can work it out.',
       'Contact is optional. If you write one, it is public.',
       'Alerts: we keep your browser\'s push address and an area smaller than a kilometre, never the exact place.',
       'A post lasts 30 days and is deleted 14 days after it ends. The "Delete post" button deletes it at once.',
@@ -274,7 +275,7 @@ const en = {
         ['ul', [
           'the kind of animal, name, description, sex, whether it is neutered, whether it goes outside, when it was seen and whether it is microchipped;',
           'photos. Your device makes them smaller, and we save them again and in doing so remove the data written into the photo, such as where it was taken. The picture itself can still show people, house numbers and the like;',
-          'the place where the pet was seen. The database keeps the exact point, and everyone sees a point rounded to about 100 m;',
+          'the place where the pet was seen. The database keeps the exact point. The app shows a point rounded to about 100 m, but the list of posts can be filtered on the exact place, so someone determined can work out the exact place. Rounding is not a protection;',
           'contact, if you write one. It is shown behind a "Show contact" button, but anyone who opens the post can get it;',
           'a secret manage link. We keep only its fingerprint (hash), not the link itself. So we cannot give it back to you if you lose it.',
         ]],
@@ -288,7 +289,7 @@ const en = {
       { h: 'Private messages', body: [
         ['p', 'Anyone can leave a short private message on a post, up to 500 characters. Only the person with the manage link can see it. We keep the message text and the time. We do not keep who sent it.'],
         ['p', 'Simple automatic rules check messages: a message with a link waits until a person has read it. Messages are not sent to {{N:Anthropic}}. We read messages that are held or reported.'],
-        ['p', 'A message is deleted when the owner of the post deletes it, or when the post is deleted. The owner can turn on a notice for new messages. Then we keep the address of their browser for notifications with that post, without the message text.'],
+        ['p', 'A message is deleted when the post is deleted. The owner of the post can delete the messages they can see, but not held or rejected ones: those stay until the post is deleted. The owner can turn on a notice for new messages. Then we keep the address of their browser for notifications with that post, without the message text.'],
       ] },
       { h: 'Alerts about lost pets', body: [
         ['p', 'You turn alerts on yourself, with the bell in the app. We keep:'],
@@ -311,6 +312,7 @@ const en = {
         ['p', 'Nothing is left on your device for this. Nothing is sent if {{K:Do Not Track}} or {{K:Global Privacy Control}} is on, and our server does not count such requests either.'],
         ['p', 'To count different visitors in one day, the server keeps in memory a fingerprint (made from the address and browser details) with a key that changes every midnight. At the end of the day only the number is kept, and the fingerprints are deleted.'],
         ['p', 'When a post is closed, we keep one anonymous row with no link to the post: the kind, the outcome (found, expired or removed), a wider area (about 5 km, or the municipality), the month, how many days it lasted, the number of photos, whether a contact was written and the size of the alert area. It does not show who or exactly where. These numbers stay.'],
+        ['p', 'When you mark a pet as found, the server can also receive the distance to where it was found. We then keep one anonymous row with no link to the post: the kind of animal, whether it goes outside, sex, whether it is neutered, the type of surroundings, the distance in metres and the number of days until it was found. This row stays for ever. The current app does not send this distance.'],
       ] },
       { h: 'IP address and the map', body: [
         ['p', 'We use the IP address of your connection only briefly, in the server\'s memory, to stop abuse (for example too many messages or reports). We then turn it into a fingerprint. We do not write it to the database and we do not record it in the server logs.'],
@@ -330,19 +332,19 @@ const en = {
         ['ul', [
           'A post lasts 30 days and you can renew it. We delete it 14 days after it ends, together with photos, messages, reports, contact and the chip fingerprint. The same applies when you mark the pet as found (unless you choose the section described below).',
           'The "Delete post" button deletes the post at once.',
-          'If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once.',
+          'If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once, except open reports of the post: they stay until we have looked at them.',
           'Photos you did not attach to a post are deleted after about 1 hour.',
           'An alert registration: 60 days after last use, or at once when you turn alerts off.',
           'The list of sent alerts: 2 days.',
           'Anonymous numbers (statistics and outcomes): they stay.',
-          'Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies, so a deleted post can stay in a copy for up to about 8 weeks. We use the copies only to recover after a failure. {{OC:backupkeep}}',
+          'Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies, and copy versions can be kept for at least about 8 weeks, so a deleted post can stay in a copy for at least that long. We use the copies only to recover after a failure. {{OC:backupkeep}}',
         ]],
         ['p', 'Copies made by others (screenshots, link previews on social networks, printed posters) are outside our control.'],
       ] },
       { h: 'Who else sees data', body: [
         ['ul', [
           '{{N:Hetzner}} (EU): rents us servers and photo storage. {{OC:hosting}}',
-          'Backup storage: we keep encrypted copies of the database with a separate provider. {{OC:backups}}',
+          'Backup storage: we keep encrypted copies of the database in a separate storage bucket, apart from the photos. {{OC:backups}}',
           '{{N:Anthropic}} (USA): the automatic check of posts. It receives whether the pet is lost or found, the animal, the name, the description and the photos (made smaller, at most 10). It does not receive contact, place, chip number, manage link or IP address. It does not receive private messages. {{OC:anthropic}}',
           'The notification services of browsers ({{N:Google}}, {{N:Mozilla}}, {{N:Apple}}, {{N:Microsoft}}): the device address and encrypted content.',
           'The email provider: letters you send to {{EMAIL}} pass through its system. {{OC:mail}}',

@@ -41,7 +41,7 @@
 <h2>Ukratko</h2>
 <ul>
 <li>Nema naloga, reklama, kolačića ni praćenja drugih firmi.</li>
-<li>Oglas je javan za sve dok traje. Tačno mesto čuvamo, ali ga javnosti prikazujemo zaokruženo na oko 100 m.</li>
+<li>Oglas je javan za sve dok traje. Tačno mesto čuvamo. Aplikacija ga prikazuje zaokruženo na oko 100 m, ali to nije zaštita: ko se potrudi, može da ga izračuna.</li>
 <li>Kontakt je neobavezan. Ako ga upišete, javan je.</li>
 <li>Obaveštenja: čuvamo adresu vašeg pregledača i oblast manju od kilometra, nikad tačno mesto.</li>
 <li>Oglas traje 30 dana i briše se 14 dana posle isteka. Dugme „Obriši oglas“ briše ga odmah.</li>
@@ -61,7 +61,7 @@
 <ul>
 <li>vrstu životinje, ime, opis, pol, da li je kastriran ili sterilisana, da li izlazi napolje, kada je viđen i da li je čipovan;</li>
 <li>fotografije. Vaš uređaj ih smanjuje, a mi ih ponovo snimamo i pri tom brišemo podatke upisane u fotografiju, na primer mesto snimanja. Na slici i dalje mogu da se vide ljudi, kućni brojevi i slično;</li>
-<li>mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku, a svima prikazujemo tačku zaokruženu na oko 100 m;</li>
+<li>mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku. Aplikacija prikazuje tačku zaokruženu na oko 100 m, ali se lista oglasa može filtrirati po tačnom mestu, pa neko ko se potrudi može da izračuna tačno mesto. Zaokruživanje nije zaštita;</li>
 <li>kontakt, ako ga upišete. Prikazuje se iza dugmeta „Prikaži kontakt“, ali ga može dobiti svako ko otvori oglas;</li>
 <li>tajni link za upravljanje oglasom. Čuvamo samo njegov otisak (heš), ne i sam link. Zato vam ga ne možemo vratiti ako ga izgubite.</li>
 </ul>
@@ -77,7 +77,7 @@
 <h2>Privatne poruke</h2>
 <p>Svako može da ostavi kratku privatnu poruku uz oglas, do 500 znakova. Vidi je samo ko ima link za upravljanje oglasom. Čuvamo tekst poruke i vreme. Ne čuvamo ko je poslao poruku.</p>
 <p>Poruke proveravaju jednostavna automatska pravila: poruka sa vezom (linkom) čeka dok je čovek ne pregleda. Poruke se ne šalju kompaniji Anthropic. Poruke koje su zadržane ili prijavljene čitamo mi.</p>
-<p>Poruka se briše kad je obriše vlasnik oglasa ili kad se obriše oglas. Vlasnik može da uključi obaveštenje o novoj poruci. Tada uz oglas čuvamo adresu njegovog pregledača za obaveštenja, bez teksta poruke.</p>
+<p>Poruka se briše kad se obriše oglas. Vlasnik oglasa može da obriše poruke koje vidi, ali ne i zadržane ili odbijene: one ostaju dok se ne obriše oglas. Vlasnik može da uključi obaveštenje o novoj poruci. Tada uz oglas čuvamo adresu njegovog pregledača za obaveštenja, bez teksta poruke.</p>
 </section>
 <section id="s5">
 <h2>Obaveštenja o nestalim ljubimcima</h2>
@@ -103,6 +103,7 @@
 <p>Na vašem uređaju za ovo ne ostaje ništa. Ništa se ne šalje ako su uključeni Do Not Track ili Global Privacy Control, a naš server takve zahteve i ne broji.</p>
 <p>Da bismo izbrojali različite posetioce u jednom danu, server u memoriji drži otisak (iz adrese i podataka o pregledaču) napravljen ključem koji se menja svake ponoći. Na kraju dana ostaje samo broj, a otisci se brišu.</p>
 <p>Kad se oglas zatvori, čuvamo jedan anonimni red bez veze sa oglasom: vrstu, ishod (pronađen, istekao ili uklonjen), širu oblast (oko 5 km ili opštinu), mesec, koliko je dana trajao, broj fotografija, da li je bio upisan kontakt i veličinu oblasti obaveštenja. Ne vidi se ko ni gde tačno. Ovi brojevi ostaju.</p>
+<p>Kad označite da je ljubimac pronađen, server može da primi i udaljenost do mesta nalaza. Tada čuvamo jedan anonimni red bez veze sa oglasom: vrstu, životinju, da li izlazi napolje, pol, da li je kastriran, vrstu okoline, udaljenost u metrima i broj dana do nalaza. Ovaj red ostaje zauvek. Sadašnja aplikacija tu udaljenost ne šalje.</p>
 </section>
 <section id="s8">
 <h2>IP adresa i mapa</h2>
@@ -125,12 +126,12 @@
 <ul>
 <li>Oglas traje 30 dana, a možete ga obnoviti. Brišemo ga 14 dana posle isteka, zajedno sa fotografijama, porukama, prijavama, kontaktom i otiskom čipa. Isto važi kad označite da je ljubimac pronađen (osim ako izaberete odeljak opisan niže).</li>
 <li>Dugme „Obriši oglas“ briše oglas odmah.</li>
-<li>Ako označite da je ljubimac pronađen i izaberete odeljak „Pomogli smo da se pronađu“, ostaju samo ime i jedna fotografija, dok ih vi ne obrišete. Sve ostalo brišemo odmah.</li>
+<li>Ako označite da je ljubimac pronađen i izaberete odeljak „Pomogli smo da se pronađu“, ostaju samo ime i jedna fotografija, dok ih vi ne obrišete. Sve ostalo brišemo odmah, osim otvorenih prijava oglasa: one ostaju dok ih ne pregledamo.</li>
 <li>Fotografije koje niste priložili oglasu brišemo posle oko 1 sata.</li>
 <li>Registracija za obaveštenja: 60 dana posle poslednje upotrebe ili odmah kad isključite obaveštenja.</li>
 <li>Spisak poslatih obaveštenja: 2 dana.</li>
 <li>Anonimni brojevi (statistika i ishodi): ostaju.</li>
-<li>Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija, pa obrisan oglas može da ostane u kopiji do oko 8 nedelja. Kopije koristimo samo za oporavak posle kvara. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for up to about 8 weeks (14 daily and 8 weekly copies). Confirm you are happy to say so. --></li>
+<li>Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija, a verzije kopija se mogu čuvati najmanje oko 8 nedelja, pa obrisan oglas može da ostane u kopiji najmanje toliko. Kopije koristimo samo za oporavak posle kvara. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for at least about 8 weeks (14 daily and 8 weekly copies; the bucket keeps versions at least 8 weeks, host-setup.md). Confirm you are happy to say so. --></li>
 </ul>
 <p>Kopije koje prave drugi (snimci ekrana, pregledi linka na društvenim mrežama, odštampani plakati) nisu pod našom kontrolom.</p>
 </section>
@@ -138,7 +139,7 @@
 <h2>Ko još vidi podatke</h2>
 <ul>
 <li>Hetzner (EU): iznajmljuje nam servere i skladište fotografija. <!-- OWNER-CHECK hosting: Hetzner as the host of the servers and the photo store (docs/storage.md names Hetzner Object Storage, Cloudflare R2 EU as fallback). Confirm the production provider, EU location and a processing agreement. --></li>
-<li>Skladište rezervnih kopija: šifrovane kopije baze čuvamo kod posebnog pružaoca usluge. <!-- OWNER-CHECK backups: Backups: the repo docs do not name the provider or location of the backups bucket. Confirm it is in the EU before the sentence goes live. --></li>
+<li>Skladište rezervnih kopija: šifrovane kopije baze čuvamo u posebnom skladištu (bucket), odvojenom od fotografija. <!-- OWNER-CHECK backups: Backups: the repo docs do not name the provider or location of the backups bucket. Confirm it is in the EU before the sentence goes live. --></li>
 <li>Anthropic (SAD): automatska provera oglasa. Dobija podatak da li je ljubimac izgubljen ili pronađen, vrstu životinje, ime, opis i fotografije (smanjene, najviše 10). Ne dobija kontakt, mesto, broj čipa, link za upravljanje ni IP adresu. Ne dobija privatne poruke. <!-- OWNER-CHECK anthropic: Anthropic as processor: confirm the commercial terms, data processing terms and retention you actually have, before publishing the sentence that only moderation data goes there. --></li>
 <li>Usluge obaveštenja pregledača (Google, Mozilla, Apple, Microsoft): adresa uređaja i šifrovan sadržaj.</li>
 <li>Pružalac e-pošte: pisma koja pošaljete na <a href="mailto:info@gdejemacker.rs">info@gdejemacker.rs</a> prolaze kroz njegov sistem. <!-- OWNER-CHECK mail: Mail provider of info@gdejemacker.rs is not named anywhere in the repo. Name it, or keep the generic sentence. --></li>
