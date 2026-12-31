@@ -69,7 +69,7 @@ function expand(text, lang, ui) {
     .replace(/\{\{K:([^}]+)\}\}/g, (_, k) => keep(k))
     .replace(/\{\{L:(privacy|terms)\|([^}]+)\}\}/g, (_, k, label) => `<a href="${pathOf(k, lang)}">${label}</a>`)
     .replace(/\{\{POV\}\}/g, `${ui.commissioner} (<a href="https://www.poverenik.rs/" rel="noopener">${keep('poverenik.rs')}</a>)`)
-    .replace(/\{\{PH:(\w+)\}\}/g, (_, id) => `<strong class="lg-todo">${ui.placeholder[id]}</strong>`);
+    .replace(/\{\{A:dpa\|([^}]+)\}\}/g, (_, label) => `<a href="https://www.anthropic.com/legal/data-processing-addendum" rel="noopener">${label}</a>`);
 }
 
 const LANG_LABEL = { 'sr-Latn': 'Latinica', 'sr-Cyrl': 'Ћирилица', en: 'English' };

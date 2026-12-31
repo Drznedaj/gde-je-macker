@@ -314,6 +314,7 @@ var pageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 {{end}}{{if .Para}}<p>{{.Para}}</p>
 {{end}}{{if .Facts}}<p>{{.Facts}}</p>
 {{end}}<a class="primary" href="{{.Link}}">{{.LinkText}}</a>
+<p class="share-legal"><a href="/privatnost/">Privatnost</a></p>
 </main>
 </body>
 </html>

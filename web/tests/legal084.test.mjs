@@ -99,7 +99,7 @@ test('Cyrillic pages are the Latin text in Cyrillic (no Latin words left except 
   for (const kind of KINDS) {
     const t = text(page(kind, 'sr-Cyrl')).replace(/\s+/g, ' ');
     const left = t
-      .replaceAll(CONTROLLER.email, '').replaceAll('Kepler 22b', '').replaceAll('poverenik.rs', '')
+      .replaceAll(CONTROLLER.email, '').replaceAll('Kepler 22b', '').replaceAll('poverenik.rs', '').replaceAll('metoda.rs', '')
       .replace(/Anthropic|Hetzner|HMAC|Do Not Track|Global Privacy Control|localStorage|sessionStorage|IndexedDB/g, '')
       .replace(/Latinica|English/g, '');
     assert.ok(!/[A-Za-zČĆŠŽĐčćšžđ]/.test(left), `Latin letters left in the Cyrillic ${kind} page: ${left.match(/\S*[A-Za-zČĆŠŽđčćšž]\S*/)?.[0]}`);
@@ -118,7 +118,7 @@ test('no inline script or style, nothing from other hosts (CSP)', () => {
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]), ['/css/tokens.css', '/css/legal.css'], w);
     for (const m of html.matchAll(/(?:src|href)="(https?:\/\/[^"]+)"/g)) {
       // Only outbound anchors (the Commissioner), canonical and alternate links of our own site
-      assert.ok(m[1].startsWith(SITE) || m[1] === 'https://www.poverenik.rs/', `${w}: ${m[1]}`);
+      assert.ok(m[1].startsWith(SITE) || m[1] === 'https://www.poverenik.rs/' || m[1] === 'https://www.anthropic.com/legal/data-processing-addendum',`${w}: ${m[1]}`);
     }
     assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
   }
@@ -213,4 +213,21 @@ test('nothing routes or caches over the pages: no rewrite to index.html, no fetc
   const router = read('../js/router.js');
   assert.match(router, /const POST = \/\^#\\\/p\\\/\(/); // the app routes with the hash only, so real paths are left alone
   assert.doesNotMatch(router, /location\.pathname\s*(===|==|\.startsWith|\.match)/);
+});
+
+test('no visible placeholder is left in any language, and the old "rounding is no protection" claims are gone', () => {
+  for (const kind of KINDS) for (const lang of LANGS) {
+    const t = text(page(kind, lang));
+    assert.doesNotMatch(t, /\[(Dopuniti|Допунити|To be completed|TODO)/i, `${kind} ${lang} placeholder`);
+    assert.doesNotMatch(page(kind, lang), /lg-todo/, `${kind} ${lang} lg-todo`);
+    assert.doesNotMatch(t, /nije zaštita|није заштита|izračuna tačno|not a protection|work out the exact/i, `${kind} ${lang} old claim`);
+  }
+});
+
+test('backup wording matches the production settings written in deploy/host-setup.md', () => {
+  const setup = read('../../deploy/host-setup.md');
+  assert.match(setup, /exactly 56 days/);
+  assert.match(setup, /noncurrent[^.]*1 day/);
+  assert.match(text(page('privacy', 'sr-Latn')), /najviše za oko 9 nedelja/);
+  assert.match(text(page('privacy', 'en')), /at most about 9 weeks/);
 });

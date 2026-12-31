@@ -40,8 +40,8 @@
 <section class="lg-summary" id="summary">
 <h2>In short</h2>
 <ul>
-<li>No accounts, no ads, no cookies and no tracking by other companies.</li>
-<li>A post is public to everyone while it is up. We keep the exact place. The app shows it rounded to about 100 m, but that is not a protection: someone determined can work it out.</li>
+<li>No accounts, no ads and no cookies, and no other company tracks you through us.</li>
+<li>A post is public to everyone while it is up. We keep the exact point only to work out who gets an alert. The public sees a place rounded to about 100 m.</li>
 <li>Contact is optional. If you write one, it is public.</li>
 <li>Alerts: we keep your browser's push address and an area smaller than a kilometre, never the exact place.</li>
 <li>A post lasts 30 days and is deleted 14 days after it ends. The "Delete post" button deletes it at once.</li>
@@ -61,7 +61,7 @@
 <ul>
 <li>the kind of animal, name, description, sex, whether it is neutered, whether it goes outside, when it was seen and whether it is microchipped;</li>
 <li>photos. Your device makes them smaller, and we save them again and in doing so remove the data written into the photo, such as where it was taken. The picture itself can still show people, house numbers and the like;</li>
-<li>the place where the pet was seen. The database keeps the exact point. The app shows a point rounded to about 100 m, but the list of posts can be filtered on the exact place, so someone determined can work out the exact place. Rounding is not a protection;</li>
+<li>the place where the pet was seen. The database keeps the exact point, only to work out who gets an alert. The public sees a place rounded to about 100 m;</li>
 <li>contact, if you write one. It is shown behind a "Show contact" button, but anyone who opens the post can get it;</li>
 <li>a secret manage link. We keep only its fingerprint (hash), not the link itself. So we cannot give it back to you if you lose it.</li>
 </ul>
@@ -103,7 +103,7 @@
 <p>Nothing is left on your device for this. Nothing is sent if Do Not Track or Global Privacy Control is on, and our server does not count such requests either.</p>
 <p>To count different visitors in one day, the server keeps in memory a fingerprint (made from the address and browser details) with a key that changes every midnight. At the end of the day only the number is kept, and the fingerprints are deleted.</p>
 <p>When a post is closed, we keep one anonymous row with no link to the post: the kind, the outcome (found, expired or removed), a wider area (about 5 km, or the municipality), the month, how many days it lasted, the number of photos, whether a contact was written and the size of the alert area. It does not show who or exactly where. These numbers stay.</p>
-<p>When you mark a pet as found, the server can also receive the distance to where it was found. We then keep one anonymous row with no link to the post: the kind of animal, whether it goes outside, sex, whether it is neutered, the type of surroundings, the distance in metres and the number of days until it was found. This row stays for ever. The current app does not send this distance.</p>
+<p>When you mark a pet as found, we may also keep the distance to where it was found, as an anonymous number with no link to the post. The current app does not send it.</p>
 </section>
 <section id="s8">
 <h2>IP address and the map</h2>
@@ -126,29 +126,29 @@
 <ul>
 <li>A post lasts 30 days and you can renew it. We delete it 14 days after it ends, together with photos, messages, reports, contact and the chip fingerprint. The same applies when you mark the pet as found (unless you choose the section described below).</li>
 <li>The "Delete post" button deletes the post at once.</li>
-<li>If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once, except the reports of that post (the reason and a fingerprint of the reporter): they stay until the kept post is deleted.</li>
+<li>If you mark the pet as found and choose the "We helped them get found" section, only the name and one photo stay, until you delete them. We delete everything else at once, except the reports of that post (the reason and a fingerprint of the reporter): they stay until the kept post is deleted. While a report is open, the kept post is hidden.</li>
 <li>Photos you did not attach to a post are deleted after about 1 hour.</li>
 <li>An alert registration: 60 days after last use, or at once when you turn alerts off.</li>
 <li>The list of sent alerts: 2 days.</li>
 <li>Anonymous numbers (statistics and outcomes): they stay.</li>
-<li>Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies, and old versions of copies can be kept for at least about 8 weeks more, so a deleted post can stay in a copy for up to about 16 weeks. We use the copies only to recover after a failure. <!-- OWNER-CHECK backupkeep: A deleted post can stay in an encrypted database backup for up to about 16 weeks (8 weekly copies, then old versions kept at least 8 weeks more by the bucket lock, backup.sh:94-95, host-setup.md:93; the lock length is set in the provider console, so verify it). Confirm you are happy to say so. --></li>
+<li>Database backups (without photos) are encrypted. We keep 14 daily and 8 weekly copies. A deleted post is gone from the last copy after at most about 9 weeks. We use the copies only to recover after a failure.</li>
 </ul>
 <p>Copies made by others (screenshots, link previews on social networks, printed posters) are outside our control.</p>
 </section>
 <section id="s11">
 <h2>Who else sees data</h2>
 <ul>
-<li>Hetzner (EU): rents us servers and photo storage. <!-- OWNER-CHECK hosting: Hetzner as the host of the servers and the photo store (docs/storage.md names Hetzner Object Storage, Cloudflare R2 EU as fallback). Confirm the production provider, EU location and a processing agreement. --></li>
-<li>Backup storage: we keep encrypted copies of the database in a separate storage bucket, apart from the photos. <!-- OWNER-CHECK backups: Backups: the repo docs do not name the provider or location of the backups bucket. Confirm it is in the EU before the sentence goes live. --></li>
+<li>Hetzner Online (Germany): rents us servers and photo storage. The server and the photos are in Germany.</li>
+<li>Backups: we keep encrypted copies of the database with Hetzner in Finland, in a separate storage apart from the photos.</li>
 <li>Anthropic (USA): the automatic check of posts. It receives whether the pet is lost or found, the animal, the name, the description and the photos (made smaller, at most 10). It does not receive contact, place, chip number, manage link or IP address. It does not receive private messages. <!-- OWNER-CHECK anthropic: Anthropic as processor: confirm the commercial terms, data processing terms and retention you actually have, before publishing the sentence that only moderation data goes there. --></li>
 <li>The notification services of browsers (Google, Mozilla, Apple, Microsoft): the device address and encrypted content.</li>
-<li>The email provider: letters you send to <a href="mailto:info@gdejemacker.rs">info@gdejemacker.rs</a> pass through its system. <!-- OWNER-CHECK mail: Mail provider of info@gdejemacker.rs is not named anywhere in the repo. Name it, or keep the generic sentence. --></li>
+<li>Metoda (metoda.rs, Serbia): the email provider. Letters you send to <a href="mailto:info@gdejemacker.rs">info@gdejemacker.rs</a> pass through its system.</li>
 </ul>
 <p>We use no advertising or analytics services of other companies. The map and fonts are on our own server.</p>
 </section>
 <section id="s12">
 <h2>Transfer abroad</h2>
-<p>Anthropic is in the USA. The text and photos of a post go there for the automatic check. The USA is outside the European Union and outside Serbia. <strong class="lg-todo">[To be completed before publication: the legal basis for the transfer to the USA and the safeguards.]</strong> <!-- OWNER-CHECK transfer: The safeguard for the transfer to the USA is a placeholder on purpose. Write the real one (for example the contract clauses you signed) or remove the transfer if you cannot name one. --></p>
+<p>Anthropic is in the USA. The text and photos of a post go there for the automatic check. The USA is outside the European Union and outside Serbia. The contract party is Anthropic, PBC (USA). Its commercial terms include a data processing agreement (<a href="https://www.anthropic.com/legal/data-processing-addendum" rel="noopener">data processing addendum</a>) with the European Union standard contractual clauses. It deletes what it receives within 30 days, and keeps it longer only for breaches of its usage policy or if the law requires it. <!-- OWNER-CHECK transfer: The safeguard for the transfer to the USA is a placeholder on purpose. Write the real one (for example the contract clauses you signed) or remove the transfer if you cannot name one. --></p>
 </section>
 <section id="s13">
 <h2>Why we may handle the data</h2>

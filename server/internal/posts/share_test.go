@@ -147,6 +147,7 @@ func TestSharePageTagsAndHeaders(t *testing.T) {
 		`twitter:card" content="summary_large_image"`,
 		`<script src="/js/share-open.js" defer></script>`,
 		`<a class="primary" href="/#/p/` + shareTestID + `">`,
+		`<a href="/privatnost/">Privatnost</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s", want)
