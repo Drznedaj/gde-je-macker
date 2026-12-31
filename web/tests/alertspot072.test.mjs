@@ -50,16 +50,18 @@ test('browsing never registers: alerts.js no longer listens to home or city chan
 });
 
 test('registration happens only in confirmSpot, once, with the cell only', () => {
-  // Two callers only: confirmSpot (new spot) and refresh() (re-sends the already stored state, never a new cell).
-  assert.equal((alertsSrc.match(/await register\(/g) ?? []).length, 2);
+  // Three callers: confirmSpot (new or changed place), removePlace, and refresh() (re-sends the stored places, never a new one).
+  assert.equal((alertsSrc.match(/await register\(/g) ?? []).length, 3);
   assert.match(alertsSrc, /await register\(s, sub\)/);
+  assert.match(alertsSrc, /await register\(\{ \.\.\.s, places \}, sub\)/);
   const fn = alertsSrc.slice(alertsSrc.indexOf('async function confirmSpot'));
-  assert.match(fn.slice(0, fn.indexOf('\n}\n')), /await register\(\{ cell, species/);
+  assert.match(fn.slice(0, fn.indexOf('\n}\n')), /await register\(\{ places, species/);
 });
 
-test('nothing but the cell is stored: state writes carry no coordinates', () => {
-  assert.match(alertsSrc, /store\.put\(\{ cell: s\.cell, species: s\.species, lang: s\.lang, key: pushKey\(\) \}, 'alerts'\)/);
+test('what is sent and mirrored carries no pin: the request uses toAreas, the mirror uses toMirror', () => {
+  assert.match(alertsSrc, /store\.put\(toMirror\(s, pushKey\(\)\), 'alerts'\)/);
   const body = alertsSrc.slice(alertsSrc.indexOf('async function register('), alertsSrc.indexOf('/** Silent refresh'));
+  assert.match(body, /areas: toAreas\(s\.places\)/);
   assert.doesNotMatch(body, /lat|lon|spotPt/);
   for (const m of alertsSrc.matchAll(/localStorage\.(?:setItem|getItem)\(([^,)]+)/g)) assert.doesNotMatch(m[1], /spotPt|lat|lon/);
 });
@@ -70,7 +72,7 @@ test('the three dictionaries share the new alert keys and drop the city text', (
     for (const dict of d) assert.ok(dict[`alerts.${k}`], k);
   }
   for (const dict of d) assert.equal(dict['alerts.area'], undefined);
-  assert.equal(d[1]['alerts.spot_title'], 'Označite svoj kraj');
+  assert.equal(d[1]['alerts.spot_title'], 'Označite mesto');
   assert.equal(d[1]['alerts.locate'], 'Moja lokacija');
-  assert.equal(d[1]['alerts.change'], 'Promeni mesto');
+  assert.equal(d[1]['alerts.change'], 'Promeni');
 });

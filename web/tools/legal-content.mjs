@@ -53,7 +53,7 @@ const sr = {
       'Nema naloga, reklama ni kolačića, niti nas prate druge firme.',
       'Oglas je javan za sve dok traje. Tačnu tačku čuvamo samo da bismo izračunali ko dobija obaveštenje. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost.',
       'Kontakt je neobavezan. Ako ga upišete, javan je.',
-      'Obaveštenja: čuvamo adresu vašeg pregledača i oblast manju od kilometra, nikad tačno mesto.',
+      'Obaveštenja: čuvamo adresu vašeg pregledača, do pet oblasti manjih od kilometra i poluprečnik koji ste izabrali (2, 5 ili 10 km), nikad tačno mesto.',
       'Oglas traje 30 dana i briše se 14 dana posle isteka. Dugme „Obriši oglas“ briše ga odmah.',
       'Za automatsku proveru, tekst i fotografije oglasa šalju se kompaniji {{N:Anthropic}} u SAD. Kontakt, mesto i broj čipa se ne šalju.',
       'Vaša prava i pitanja: pišite na {{EMAIL}}.',
@@ -89,7 +89,7 @@ const sr = {
         ['p', 'Obaveštenja uključujete sami, zvonom u aplikaciji. Čuvamo:'],
         ['ul', [
           'adresu vašeg pregledača za obaveštenja i ključeve za šifrovanje (daje ih vaš pregledač);',
-          'jednu oblast (ćeliju) oko mesta koje ste označili, veličine oko 0,6 × 0,9 km. Tačno mesto ne napušta vaš uređaj;',
+          'do pet oblasti (ćelija) oko mesta koja ste označili (na primer kuća, posao), svaka veličine oko 0,6 × 0,9 km, i uz svaku poluprečnik koji ste izabrali: 2, 5 ili 10 km. Pin i naziv mesta ostaju samo na vašem uređaju i ne šalju se. Tačno mesto ne napušta vaš uređaj;',
           'jezik i vrstu životinje koju pratite (pas, mačka ili oba);',
           'vreme poslednje upotrebe;',
           'spisak poslatih obaveštenja (oglas i vreme, bez teksta), najviše 2 dana. Služi da ne pošaljemo isto dvaput i da ne pošaljemo više od 10 obaveštenja dnevno.',
@@ -117,7 +117,7 @@ const sr = {
         ['ul', [
           'linkove za upravljanje oglasima koje ste objavili ({{K:localStorage}});',
           'izabrani jezik i grad;',
-          'podešavanja obaveštenja: oblast, vrstu životinje, jezik, vreme poslednje prijave i spisak oglasa za koje ste uključili obaveštenje o porukama. Kopija oblasti, vrste i jezika ide u {{K:IndexedDB}} da bi obaveštenja radila i kad je sajt zatvoren;',
+          'podešavanja obaveštenja: mesta koja ste označili (pin, naziv, oblast i poluprečnik), vrstu životinje, jezik, vreme poslednje prijave i spisak oglasa za koje ste uključili obaveštenje o porukama. Kopija oblasti i poluprečnika, vrste i jezika (bez pina i naziva) ide u {{K:IndexedDB}} da bi obaveštenja radila i kad je sajt zatvoren;',
           'nedovršen oglas, samo u ovoj kartici dok je ne zatvorite ({{K:sessionStorage}}): tekst, kontakt i tačno mesto koje ste označili. Fotografije i broj čipa se ne čuvaju.',
         ]],
         ['p', 'Ako obrišete podatke sajta u pregledaču, sve ovo nestaje, pa gubite i linkove za upravljanje. Mapa, fontovi i slike dolaze sa našeg servera. Dugmad za deljenje vode na tuđi sajt tek kad kliknete na njih.'],
@@ -249,7 +249,7 @@ const en = {
       'No accounts, no ads and no cookies, and no other company tracks you through us.',
       'A post is public to everyone while it is up. We keep the exact point only to work out who gets an alert. The nearest town on the share page and the rough statistics (an area of about 5 km) are worked out from the place rounded to about 100 m, which the public also sees.',
       'Contact is optional. If you write one, it is public.',
-      'Alerts: we keep your browser\'s push address and an area smaller than a kilometre, never the exact place.',
+      'Alerts: we keep your browser\'s push address, up to five areas smaller than a kilometre and the radius you chose (2, 5 or 10 km), never the exact place.',
       'A post lasts 30 days and is deleted 14 days after it ends. The "Delete post" button deletes it at once.',
       'For the automatic check, the text and photos of a post go to {{N:Anthropic}} in the USA. Contact, place and chip number do not.',
       'Your rights and questions: write to {{EMAIL}}.',
@@ -285,7 +285,7 @@ const en = {
         ['p', 'You turn alerts on yourself, with the bell in the app. We keep:'],
         ['ul', [
           'the address of your browser for notifications, and encryption keys (your browser gives them);',
-          'one area (cell) around the place you marked, about 0.6 × 0.9 km. The exact place never leaves your device;',
+          'up to five areas (cells) around the places you marked (for example home, work), each about 0.6 × 0.9 km, and for each the radius you chose: 2, 5 or 10 km. The pin and the name of a place stay only on your device and are never sent. The exact place never leaves your device;',
           'the language and the animal you follow (dog, cat or both);',
           'the time of last use;',
           'a list of sent alerts (post and time, no text), for 2 days at most. It stops us from sending the same alert twice and from sending more than 10 a day.',
@@ -313,7 +313,7 @@ const en = {
         ['ul', [
           'the manage links of the posts you published ({{K:localStorage}});',
           'the language and the city you picked;',
-          'alert settings: the area, the animal, the language, the time of last registration and the list of posts for which you turned on message notifications. A copy of the area, animal and language goes to {{K:IndexedDB}} so alerts work while the site is closed;',
+          'alert settings: the places you marked (pin, name, area and radius), the animal, the language, the time of last registration and the list of posts for which you turned on message notifications. A copy of the areas and radii, animal and language (without pin and name) goes to {{K:IndexedDB}} so alerts work while the site is closed;',
           'an unfinished post, in this tab only until you close it ({{K:sessionStorage}}): the text, the contact and the exact place you marked. Photos and the chip number are not kept.',
         ]],
         ['p', 'If you clear the site data in your browser, all of this disappears, and you also lose the manage links. The map, fonts and images come from our own server. Share buttons take you to another site only when you click them.'],

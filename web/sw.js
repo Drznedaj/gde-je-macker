@@ -44,7 +44,8 @@ self.addEventListener('notificationclick', (e) => {
   })());
 });
 
-// Story 042. The page mirrors {cell, species, lang, key} (no coordinates) to IndexedDB 'gjm'/'kv'/'alerts'.
+// Story 042, 094. The page mirrors {areas: [{cell, radius_m}], species, lang, key} (no pin, no label, no coordinates) to
+// IndexedDB 'gjm'/'kv'/'alerts'. An older mirror {cell, ...} becomes one place of 2 km.
 const API = '/api/v1';
 const readAlerts = () => new Promise((ok) => {
   const r = indexedDB.open('gjm', 1);
@@ -64,13 +65,14 @@ const post = (method, body) => fetch(`${API}/alerts/subscriptions`, { method, he
 
 async function resubscribe(e) {
   const s = await readAlerts();
-  if (!s?.cell || !s.key) return; // alerts are off
+  const areas = Array.isArray(s?.areas) && s.areas.length ? s.areas.slice(0, 5) : s?.cell ? [{ cell: s.cell, radius_m: 2000 }] : [];
+  if (!areas.length || !s.key) return; // alerts are off
   const sub = await self.registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: e.oldSubscription?.options?.applicationServerKey ?? keyBytes(s.key),
   });
   const j = sub.toJSON();
-  const body = { transport: 'webpush', endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, cells: [s.cell], lang: s.lang };
+  const body = { transport: 'webpush', endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, areas, lang: s.lang }; // all places every time: the list replaces the stored places
   if (s.species === 'dog' || s.species === 'cat') body.species_filter = [s.species];
   await post('POST', body);
   if (e.oldSubscription?.endpoint && e.oldSubscription.endpoint !== j.endpoint) await post('DELETE', { endpoint: e.oldSubscription.endpoint }).catch(() => {});

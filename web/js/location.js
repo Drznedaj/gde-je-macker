@@ -89,12 +89,42 @@ export function cellFeature(cell) {
  * (isStyleLoaded() is also false while tiles load, and 'load' fires only once). `isCurrent()` guards a map that was replaced.
  */
 const areaAsk = new WeakMap();
-export function drawCellArea(map, cell, isCurrent = () => true) {
+export const drawCellArea = (map, cell, isCurrent) => drawAreaData(map, cell ? cellFeature(cell) : null, isCurrent);
+
+// Story 094: a true geodesic circle (R = mean earth radius) around a point, as a GeoJSON polygon of `steps` corners.
+const EARTH_M = 6371008.8;
+export const RADII = [2000, 5000, 10000];
+export function circleFeature(lat, lon, radiusM, steps = 72) {
+  const la = (lat * Math.PI) / 180;
+  const lo = (lon * Math.PI) / 180;
+  const d = radiusM / EARTH_M;
+  const ring = [];
+  for (let i = 0; i < steps; i++) {
+    const br = (2 * Math.PI * i) / steps;
+    const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(br));
+    const lo2 = lo + Math.atan2(Math.sin(br) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+    ring.push([(lo2 * 180) / Math.PI, (la2 * 180) / Math.PI]);
+  }
+  ring.push(ring[0]);
+  return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
+}
+/** Pure: [[west, south], [east, north]] around circles [{lat, lon, radius_m}]. */
+export function circlesBounds(list) {
+  let w = Infinity; let s = Infinity; let e = -Infinity; let n = -Infinity;
+  for (const c of list) {
+    const dLat = (c.radius_m / EARTH_M) * (180 / Math.PI);
+    const dLon = dLat / Math.cos((c.lat * Math.PI) / 180);
+    w = Math.min(w, c.lon - dLon); e = Math.max(e, c.lon + dLon);
+    s = Math.min(s, c.lat - dLat); n = Math.max(n, c.lat + dLat);
+  }
+  return [[w, s], [e, n]];
+}
+export function drawAreaData(map, feature, isCurrent = () => true) {
   const ask = {};
   areaAsk.set(map, ask); // a newer call supersedes a pending retry
   const apply = () => {
     if (!isCurrent() || areaAsk.get(map) !== ask) return true;
-    const data = cell ? cellFeature(cell) : { type: 'FeatureCollection', features: [] };
+    const data = feature ?? { type: 'FeatureCollection', features: [] };
     const src = map.getSource('alert-area');
     if (src) { src.setData(data); return true; }
     try {
