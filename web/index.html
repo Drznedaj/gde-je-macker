@@ -29,8 +29,10 @@
 <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="css/style.css">
+<script src="js/boot.js"></script>
 </head>
 <body>
+<div id="boot-skel" class="post-page" aria-hidden="true"><div class="pp-scroll pp-skel"><div class="pp-top"><span class="pp-btn"><svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></span></div><div class="pp-hero"></div><div class="pp-body"><span class="skel-line w30"></span><span class="skel-line w60"></span><span class="skel-line w45"></span><span class="skel-line w80"></span></div></div></div>
 <a class="skip" href="#list-panel" data-i18n="skip">Preskoči na sadržaj</a>
 <p class="sr-only" data-i18n="intro">Gde je Mačker je besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji. Nestao vam je ljubimac ili ste pronašli tuđeg? Objavite oglas sa fotografijom i mestom na mapi, bez naloga i bez prijave. Ljudi u blizini mogu da dobiju obaveštenje.</p>
 <div class="chrome">
@@ -170,8 +172,7 @@
   </form>
 </dialog>
 <dialog id="manage-dlg" aria-labelledby="mg-title"></dialog>
-<script src="vendor/maplibre-gl.js"></script>
-<script src="vendor/pmtiles.js"></script>
+<!-- maplibre-gl.js and pmtiles.js are loaded by js/main.js, so the post is fetched and shown while they download (story 091). -->
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

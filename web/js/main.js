@@ -3,7 +3,7 @@ import { listPosts, getPost, listReunited, MOCK } from './api.js';
 import { initPostForm, isPicking, presetKind } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec, loadKosovoNames } from './basemap.js';
 import { initPostPage } from './post.js';
-import { initRouter, openPostRoute, closeRoute, closePosterRoute } from './router.js';
+import { initRouter, openPostRoute, closeRoute, closePosterRoute, parseRoute } from './router.js';
 import { initPoster } from './poster.js';
 import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
@@ -11,7 +11,8 @@ import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 import { initAlerts, inAppBrowser } from './alerts.js';
 import { chipsFromParams, toggleChip, apiKind as apiKindOf, chipSpecies as chipSpeciesOf, listKinds as listKindsOf } from './chips.js';
 import { initStats, track } from './stats.js';
-import { stripTracking } from './inapp.js';
+import { stripTracking, postFromSearch } from './inapp.js';
+import { createRouteFlow } from './routeflow.js';
 import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
 const $ = (id) => document.getElementById(id);
@@ -42,7 +43,17 @@ async function probeTiles() {
   } catch { return ''; }
 }
 
+const loadScript = (src) => new Promise((ok, fail) => {
+  const s = document.createElement('script');
+  s.src = src;
+  s.onload = ok;
+  s.onerror = () => fail(new Error(`cannot load ${src}`));
+  document.head.append(s);
+});
+
 async function initMap() {
+  // Loaded here, not with blocking tags in index.html: the post is fetched and shown meanwhile (story 091).
+  await Promise.all([loadScript('vendor/maplibre-gl.js'), loadScript('vendor/pmtiles.js')]);
   const tilesUrl = await probeTiles();
   if (tilesUrl) {
     maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
@@ -75,6 +86,8 @@ async function initMap() {
   map.addControl(geo, 'top-right');
   map.on('load', () => {
     mapLoadedOnce = true;
+    flow.mapLoaded(); // a post opened before the map was ready: move the map to it (only if its page is still open)
+    postPage?.mapReady(); // the small map on the post page fills in now, in the box it already has
     markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
     map.on('idle', paintWhere); // place labels arrive with the tiles, after the first render
     load();
@@ -88,7 +101,7 @@ function scheduleLoad() {
 }
 
 async function load() {
-  if (postOpen) return; // the list stays as it was while a post page is open (back restores it)
+  if (flow.isOpen()) return; // the list stays as it was while a post page is open (back restores it)
   controller?.abort();
   controller = new AbortController();
   if (!map) return;
@@ -182,60 +195,67 @@ const photoAlt = (p) => t('photo.alt', { kind: t('kind.' + p.kind), species: t('
 // ---- Post page (story 031): #/p/{id} replaces the old modal ----
 let postPage = null;
 let poster = null;
-let postShownId = null; // id of the post page currently painted (the poster sits on top of it)
-let postOpen = false;
 let listScroll = 0;
 let opener = null;
 let prevView = null;
-let routeSeq = 0; // bumped on every route change; async work from an older route must not show the page
 let mapLoadedOnce = false;
 let pendingScroll = null;
 const openPost = (id) => { if (!isPicking()) { opener = id; openPostRoute(id); } };
 document.addEventListener('openpost', (e) => openPost(e.detail)); // chip-match links from the manage view
 
-async function onRoute(r) {
-  const mine = ++routeSeq;
-  if (!r) {
-    if (!postOpen) return;
-    postOpen = false;
-    poster.hide();
-    postShownId = null;
-    postPage.hide();
+// Story 091: a cold open of a post link starts with the post skeleton (index.html, decided in boot.js before the first paint).
+// The route starts without the map and the post is fetched at once; the home parts stay hidden until the post is shown.
+const dropBootSkeleton = () => document.getElementById('boot-skel')?.remove(); // the post page paints the same skeleton itself
+const bootDone = () => { dropBootSkeleton(); document.documentElement.classList.remove('boot-post'); };
+
+// The post asked for by the first address, fetched before the app's other code is ready; used once.
+let early = null;
+function startEarlyFetch() {
+  const hash = postFromSearch(location.pathname, location.search, location.hash) ?? location.hash;
+  const r = parseRoute(hash.includes('#') ? hash.slice(hash.indexOf('#')) : hash);
+  if (!r?.id) return;
+  const promise = getPost(r.id);
+  promise.catch(() => {}); // the page that asked for it reports the failure
+  early = { id: r.id, promise };
+}
+function findPost(id) {
+  const fromList = posts.find((x) => x.id === id);
+  if (fromList) return fromList;
+  if (early?.id === id) { const e = early; early = null; return e.promise; }
+  return getPost(id);
+}
+
+const flow = createRouteFlow({
+  get postPage() { return postPage; },
+  get poster() { return poster; },
+  getMap: () => map,
+  mapReady: () => mapLoadedOnce,
+  onEnter(id) {
+    listScroll = $('list-panel').scrollTop;
+    prevView = map && mapLoadedOnce ? { center: map.getCenter(), zoom: map.getZoom() } : null;
+    document.body.classList.add('post-open');
+    document.documentElement.style.setProperty('--chrome-h', `${document.querySelector('.chrome').offsetHeight}px`);
+    select(id);
+  },
+  onOpening: dropBootSkeleton,
+  bootDone,
+  onShown: () => track('post_opened'),
+  onPosterClosed: () => document.querySelector('.pp-poster')?.focus({ preventScroll: true }),
+  onLeave() {
     document.body.classList.remove('post-open');
     selectedId = null;
     paintSelected();
     $('list-panel').scrollTop = listScroll;
     pendingScroll = listScroll;
-    if (map && prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
+    if (map && mapLoadedOnce) {
+      if (prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
+      scheduleLoad(); // the posts were not loaded while the post page was open (also when the map never moved)
+    } // else the map's own 'load' loads them
     prevView = null;
     document.querySelector(`button.item[data-id="${CSS.escape(opener ?? '')}"]`)?.focus({ preventScroll: true });
-    return;
-  }
-  if (!postOpen) {
-    listScroll = $('list-panel').scrollTop;
-    prevView = map ? { center: map.getCenter(), zoom: map.getZoom() } : null;
-  }
-  postOpen = true;
-  document.body.classList.add('post-open');
-  document.documentElement.style.setProperty('--chrome-h', `${document.querySelector('.chrome').offsetHeight}px`);
-  select(r.id);
-  // Only a deep link before the first map load waits (a later 'load' never fires, so waiting then would stall 3 s and reopen a closed page).
-  if (map && !mapLoadedOnce) await Promise.race([new Promise((ok) => map.once('load', ok)), new Promise((ok) => setTimeout(ok, 3000))]);
-  if (mine !== routeSeq || !postOpen) return;
-  if (postShownId === r.id) { // poster <-> post page of the same post: keep the page, just toggle the poster
-    if (r.poster) await poster.open(r.id);
-    else { poster.hide(); document.querySelector('.pp-poster')?.focus({ preventScroll: true }); }
-    return;
-  }
-  poster.hide();
-  const p = await postPage.open(r.id);
-  if (mine !== routeSeq || !postOpen) return;
-  postShownId = p ? r.id : null;
-  if (p) track('post_opened');
-  if (r.poster && p) await poster.open(r.id);
-  // Deep link to a post outside the current view: bring the map to it.
-  if (p && map && !map.getBounds().contains([p.last_seen_point.lon, p.last_seen_point.lat])) map.jumpTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: 15 });
-}
+  },
+});
+const onRoute = flow.onRoute;
 
 // "We helped them get found": photo + name only, opened from a button above the list. Not on the map.
 const KEPT_PAGE = 24;
@@ -369,8 +389,8 @@ function init() {
     wide: matchMedia('(min-width:768px)'),
   });
   postPage = initPostPage({
-    getMap: () => map,
-    find: async (id) => posts.find((x) => x.id === id) ?? (await getPost(id)),
+    getMap: () => (mapLoadedOnce ? map : undefined), // the small map copies the style, so it waits for the big one
+    find: async (id) => findPost(id),
     onClose: closeRoute,
   });
   poster = initPoster({
@@ -378,11 +398,13 @@ function init() {
     find: async (id) => posts.find((x) => x.id === id) ?? (await getPost(id)),
     onClose: (id) => closePosterRoute(id),
   });
-  initMap().then(() => { initLocation(onLocation); initRouter(onRoute); });
+  initRouter(onRoute); // does not wait for the map (story 091)
+  initMap().catch(() => { /* no map: the post page and the list of the home still work without it */ }).then(() => initLocation(onLocation));
   initReunited();
   initAlerts({ before: $('lang-btn'), getMap: () => map });
   initPostForm({ getMap: () => map, onChanged: () => load() });
 }
 
+startEarlyFetch();
 await initI18n();
 init();

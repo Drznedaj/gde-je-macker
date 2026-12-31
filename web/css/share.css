@@ -11,3 +11,10 @@ a.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover
 :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .share-card .share-legal{margin:24px 0 0;font-size:var(--fs-secondary)}
 .share-legal a{color:var(--text-2);display:inline-block;min-height:var(--tap);line-height:var(--tap)}
+/* Story 091: with JavaScript the card is only a hand-over (share-open.js sends the visitor to the post at once), so it is not
+   painted: no flash of a small card before the post. Pages without that script (404, reunited) are not touched. If the script
+   did not run, the card appears after 2 s. Without JavaScript (or a browser without this media feature) it is shown as before. */
+@media (scripting:enabled){
+  html:has(script[src$="share-open.js"]) body.share{visibility:hidden;animation:share-show 0s 2s forwards}
+}
+@keyframes share-show{to{visibility:visible}}

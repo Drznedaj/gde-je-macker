@@ -80,7 +80,8 @@ function hero(p) {
 }
 
 // Non-interactive mini map with the (already ~100 m rounded) pin. Falls back to a plain block when there is no basemap/WebGL.
-function miniMap(p, map) {
+function miniMap(p, getMap) {
+  let map = getMap();
   const box = el('div', { className: 'pp-mini' });
   box.setAttribute('aria-hidden', 'true');
   const pt = p.last_seen_point;
@@ -106,7 +107,26 @@ function miniMap(p, map) {
       box.replaceChildren(wrap);
     }
   };
-  return { box, start, destroy: () => { try { mini?.remove(); } catch { /* already gone */ } } };
+  // The page can be painted before the big map exists: the box (fixed height) stays plain, then fills in without moving anything.
+  const upgrade = () => {
+    map = getMap();
+    if (mini || !box.classList.contains('plain') || !map) return;
+    box.classList.remove('plain');
+    box.replaceChildren();
+    start();
+  };
+  return { box, start, upgrade, destroy: () => { try { mini?.remove(); } catch { /* already gone */ } } };
+}
+
+// Story 091: what the page shows until the post arrives. The same markup is in index.html (#boot-skel), so the hand-over is not seen.
+function skeleton(onBack) {
+  const back = iconBtn('pp-back', 'back', 'post.back');
+  back.addEventListener('click', onBack);
+  const line = (w) => el('span', { className: `skel-line ${w}` });
+  return el('div', { className: 'pp-scroll pp-skel' },
+    el('div', { className: 'pp-top' }, back),
+    el('div', { className: 'pp-hero' }),
+    el('div', { className: 'pp-body' }, line('w30'), line('w60'), line('w45'), line('w80')));
 }
 
 /**
@@ -125,7 +145,6 @@ export function initPostPage(ctx) {
 
   function paint(p) {
     clear();
-    const map = ctx.getMap();
     const back = iconBtn('pp-back', 'back', 'post.back');
     back.addEventListener('click', () => ctx.onClose());
     const shareBtn = iconBtn('pp-share', 'share', 'share.open');
@@ -144,7 +163,7 @@ export function initPostPage(ctx) {
     const area = areaName(pt, cityList(), getLang()) || t('post.area_unknown');
     const from = origin();
     const when = [relTime(p.last_seen_at, getLang()), from ? fmtDistance(distanceKm(from, pt), getLang()) : ''].filter(Boolean).join(' · ');
-    mini = miniMap(p, map);
+    mini = miniMap(p, ctx.getMap);
     const card = el('section', { className: 'pp-card' }, mini.box,
       el('div', { className: 'pp-card-text' },
         el('h3', {}, t('post.last_seen_title')),
@@ -209,10 +228,13 @@ export function initPostPage(ctx) {
 
   async function open(id) {
     const mine = ++ticket;
+    clear();
+    page.append(skeleton(() => ctx.onClose()));
+    page.setAttribute('aria-busy', 'true');
     page.hidden = false;
-    let p;
-    try { p = await ctx.find(id); } catch { p = null; }
-    await loadCities();
+    // The post and the city list are fetched together; neither waits for the map.
+    const [p] = await Promise.all([Promise.resolve().then(() => ctx.find(id)).catch(() => null), loadCities().catch(() => [])]);
+    page.removeAttribute('aria-busy');
     if (mine !== ticket) return null;
     if (!p) {
       clear();
@@ -237,5 +259,7 @@ export function initPostPage(ctx) {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !page.hidden && !document.body.classList.contains('poster-open') && !document.querySelector('dialog[open]')) ctx.onClose();
   });
-  return { open, hide };
+  /** The big map is ready: the small map on an already painted post fills in. */
+  const mapReady = () => { if (current && !page.hidden) mini?.upgrade(); };
+  return { open, hide, mapReady };
 }

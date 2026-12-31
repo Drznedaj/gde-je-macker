@@ -266,6 +266,8 @@ export function openPicker() {
 }
 
 // Starts the flow: saved city > denied permission goes to the picker > ask the device once > picker on failure.
+// Story 091: the question (device or picker) comes only when the visitor is on the home (map/list), never over a post opened
+// from a link. A saved city is applied at once either way.
 export async function initLocation(cb) {
   onChange = cb;
   await loadCities();
@@ -273,18 +275,23 @@ export async function initLocation(cb) {
   try { saved = localStorage.getItem(KEY); } catch { /* ignore */ }
   const c = cities.find((x) => x.id === saved);
   if (c) { setCity(c); return; }
-  if (await denied()) { openWhenHome(); return; }
-  const pt = await askDevice();
-  if (pt) setDevice(pt); else openWhenHome();
+  whenHome(async () => {
+    if (await denied()) { openPicker(); return; }
+    const pt = await askDevice();
+    if (pt) setDevice(pt); else openPicker();
+  });
 }
 
-// The picker opens only over the home (map/list). On a cold deep link (#/p/...) it waits until the user reaches the home.
+// On a cold deep link (#/p/...) nothing is asked until the user reaches the home. The router fires 'gjm:route' also for
+// a history entry replaced without a hashchange (the "Nazad" of a deep link).
 const atHome = () => /^#?$/.test(location.hash);
-function openWhenHome() {
-  if (atHome()) { openPicker(); return; }
-  const onHash = () => {
-    if (city || device) { window.removeEventListener('hashchange', onHash); return; }
-    if (atHome()) { window.removeEventListener('hashchange', onHash); openPicker(); }
+function whenHome(run) {
+  if (atHome()) { run(); return; }
+  const onRoute = () => {
+    if (city || device) { stop(); return; }
+    if (atHome()) { stop(); run(); }
   };
-  window.addEventListener('hashchange', onHash);
+  const stop = () => { window.removeEventListener('hashchange', onRoute); window.removeEventListener('gjm:route', onRoute); };
+  window.addEventListener('hashchange', onRoute);
+  window.addEventListener('gjm:route', onRoute);
 }
