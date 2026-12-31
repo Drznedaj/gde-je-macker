@@ -8,7 +8,9 @@ const baseURL = process.env.E2E_BASE_URL;
 if (!baseURL && !process.argv.includes('--list')) throw new Error('E2E_BASE_URL is not set: run the tests with `make e2e`, which starts the stack.');
 if (baseURL && !/^https:\/\/localhost:\d+$/.test(baseURL)) throw new Error(`E2E_BASE_URL must be https://localhost:<port>, got ${baseURL}`);
 
-const chrome = CI ? {} : { channel: 'chrome' };
+// In CI: channel 'chromium' is the full Chromium (new headless mode), which has push, notifications and service workers like Chrome;
+// the default headless shell lacks them.
+const chrome = CI ? { channel: 'chromium' } : { channel: 'chrome' };
 // WebGL for the map in headless runs; and trust of this stack's own CA (by its key hash), which Chrome needs to register a service worker.
 const launchOptions = { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', `--ignore-certificate-errors-spki-list=${process.env.E2E_SPKI ?? ''}`] };
 
