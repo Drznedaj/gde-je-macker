@@ -165,7 +165,10 @@ func TestEmptyDescriptionRuleAndSameFields(t *testing.T) {
 	if err := json.Unmarshal(f.lastBody(t), &req); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"NOT shown to you", "never a reason to hold or reject", "empty description"} {
+	for _, want := range []string{"NOT shown to you", "never a reason to hold or reject", "empty description",
+		"Approve only an ordinary lost or found pet post: text about an animal and/or photos of animals.",
+		"unless a hold or reject rule below applies (also to text or contact details visible inside a photo)",
+		"A post with no photo and no description is held"} {
 		if !strings.Contains(req.System, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}
