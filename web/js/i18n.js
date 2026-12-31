@@ -6,7 +6,8 @@ const KEY = 'gjm.lang';
 
 export async function initI18n() {
   const saved = localStorage.getItem(KEY);
-  lang = LANGS.includes(saved) ? saved : DEFAULT_LANG;
+  const asked = new URLSearchParams(location.search).get('lang'); // story 077: set by the "open in browser" links
+  lang = LANGS.includes(asked) ? asked : LANGS.includes(saved) ? saved : DEFAULT_LANG;
   await Promise.all(LANGS.map(async (l) => {
     dicts[l] = await (await fetch(new URL(`../i18n/${l}.json`, import.meta.url))).json();
   }));

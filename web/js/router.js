@@ -28,6 +28,14 @@ function fire() {
 
 export function initRouter(onRoute) {
   handler = onRoute;
+  // Story 077: `?p=<id>` (from the Android "open in browser" intent link) becomes #/p/<id>.
+  const sp = new URLSearchParams(location.search);
+  const pid = sp.get('p');
+  if (pid && !location.hash && /^[\w-]{1,64}$/.test(pid)) {
+    sp.delete('p');
+    const qs = sp.toString();
+    history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${postHref(pid)}`);
+  }
   window.addEventListener('hashchange', fire);
   window.addEventListener('popstate', fire);
   fire();
