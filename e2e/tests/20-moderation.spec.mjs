@@ -1,6 +1,6 @@
 // Flows: the AI check (fake AI) and the admin page. The fake AI answers by a marker in the text.
 import { test, expect, env, unique, freshPage, allow } from '../lib/test.mjs';
-import { createPost, waitPublic, publicPost, admin, aiRequests } from '../lib/api.mjs';
+import { createPost, waitPublic, publicPost, admin, aiRequests, SLOW } from '../lib/api.mjs';
 import { openHome } from '../lib/ui.mjs';
 
 // Waits until the fake AI has been asked about this post (it records the name it was sent).
@@ -10,7 +10,7 @@ async function aiAsked(request, name) {
 
 // A held post is in the admin queue; a rejected one is in neither place.
 async function heldInQueue(request, id) {
-  await expect.poll(async () => (await admin.queue(request)).posts.some((p) => p.id === id), { timeout: 30_000, message: 'the post never reached the admin queue' }).toBe(true);
+  await expect.poll(async () => (await admin.queue(request)).posts.some((p) => p.id === id), { timeout: 40_000, intervals: SLOW, message: 'the post never reached the admin queue' }).toBe(true);
 }
 
 test('AI approves: the post is on the list and the map, and /p/{id} works', async ({ page, request }) => {

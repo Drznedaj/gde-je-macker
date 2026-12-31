@@ -55,27 +55,44 @@ export async function publicPost(request, id) {
 export async function waitPublic(request, id, timeout = 30_000) {
   let post = null;
   await expect.poll(async () => (post = await publicPost(request, id)) !== null, { timeout, message: `post ${id} never became public` }).toBe(true);
+  // A new post is listed at once, but its pictures are served only after the check approved it.
+  if (post.photos?.length) {
+    await expect.poll(async () => (await request.get(post.photos[0].url)).status(), { timeout, message: `the photo of ${id} was never served` }).toBe(200);
+  }
   return post;
 }
 
 /** The admin API with both locks: Caddy's password and the admin token. */
+// The admin API is rate limited and all tests share one address: when the server says 429, wait as long as it asks, then ask again.
+async function adminCall(request, method, url, options = {}) {
+  for (let i = 0; i < 10; i++) {
+    const res = await request.fetch(url, { method, ...options, headers: adminHeaders(options.headers) });
+    if (res.status() === 429) { await new Promise((r) => setTimeout(r, Math.min(Number(res.headers()['retry-after']) || 2, 10) * 1000)); continue; }
+    return res;
+  }
+  throw new Error(`${url} stayed rate limited`);
+}
+
 export const admin = {
   async queue(request) {
-    const res = await request.get('/api/v1/admin/queue', { headers: adminHeaders() });
+    const res = await adminCall(request, 'GET', '/api/v1/admin/queue');
     expect(res.status(), 'admin queue').toBe(200);
     return res.json();
   },
   async decide(request, kind, id, verdict) {
-    const res = await request.post(`/api/v1/admin/${kind}/${id}/decision`, { headers: adminHeaders({ 'content-type': 'application/json' }), data: { verdict } });
+    const res = await adminCall(request, 'POST', `/api/v1/admin/${kind}/${id}/decision`, { headers: { 'content-type': 'application/json' }, data: { verdict } });
     expect(res.status(), `admin decision ${verdict}`).toBeLessThan(300);
   },
   async stats(request, days = 7) {
-    const res = await request.get(`/api/v1/admin/stats?days=${days}`, { headers: adminHeaders() });
+    const res = await adminCall(request, 'GET', `/api/v1/admin/stats?days=${days}`);
     expect(res.status(), 'admin stats').toBe(200);
     return res.json();
   },
   headers: adminHeaders,
 };
+
+/** Poll intervals for admin reads: slow, because of the rate limit above. */
+export const SLOW = [1500, 2000, 3000];
 
 /** What the fake AI was sent so far. */
 export async function aiRequests(request) {

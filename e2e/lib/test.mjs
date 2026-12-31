@@ -48,6 +48,9 @@ function watch(page, label = 'page') {
     const url = m.location()?.url ?? '';
     // The map checks for the tiles file with a HEAD request; a stack without tiles answers 404, which the browser logs.
     if (/Failed to load resource/.test(text) && /\/tiles\//.test(url)) return;
+    // Known behaviour, listed in the report of story 092: a new post is on the list at once, but its picture is served
+    // only after the check approved it. Tests run in parallel, so any open list can hold another test's new post.
+    if (/status of 404/.test(text) && /\/api\/v1\/media\//.test(url)) return;
     if (okText(text) || okText(url)) return;
     bad(`console error: ${text} (${url})`);
   });

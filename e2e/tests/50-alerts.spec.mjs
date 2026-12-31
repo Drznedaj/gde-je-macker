@@ -4,23 +4,9 @@ import { test, expect, unique, freshPage } from '../lib/test.mjs';
 import { createPost, waitPublic } from '../lib/api.mjs';
 import { newSubscription, subBody, installFakePush, waitForPushes, received, deliverToServiceWorker, shownNotifications } from '../lib/push.mjs';
 import { cellCenter, alertCity } from '../lib/geo.mjs';
-import { openHome } from '../lib/ui.mjs';
+import { openHome, turnOnAlerts } from '../lib/ui.mjs';
 
 const FAR = { lat: 44.3, lon: 19.9 }; // near Valjevo: no alert test uses a city or a spot there
-
-export async function turnOnAlerts(page, { at } = {}) {
-  await page.locator('#alerts-btn').click();
-  const dlg = page.locator('#alerts-dlg');
-  await dlg.getByRole('button', { name: 'Tell me about lost pets nearby' }).click();
-  const map = dlg.locator('.alerts-map');
-  await expect(map).toBeVisible();
-  await expect(map.locator('canvas')).toBeVisible();
-  await map.click(at ? { position: at } : {});
-  await expect(dlg.getByText('Pin placed.')).toBeVisible();
-  await dlg.getByRole('button', { name: 'Confirm this spot' }).click();
-  await expect(dlg.getByRole('button', { name: 'Change spot' })).toBeVisible();
-  return JSON.parse(await page.evaluate(() => localStorage.getItem('gjm.alerts'))).cell;
-}
 
 const lostAt = (request, page, pt, name = unique('Alert')) => createPost(request, { page, photo: true, body: { name, last_seen_point: pt } });
 

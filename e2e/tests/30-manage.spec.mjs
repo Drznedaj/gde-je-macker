@@ -58,12 +58,14 @@ test('delete from the manage link: the post is gone, and the same link then says
 for (const keep of [false, true]) {
   test(`mark reunited ${keep ? 'and keep the name and photo' : 'without keeping anything'}: the post leaves the list`, async ({ request, browser, page }, testInfo) => {
     const name = unique(keep ? 'Kept' : 'Reunited');
+    allow(page, /status of 404/); // the open list may still ask for a picture that "reunited" has just deleted
     const post = await createPost(request, { page, photo: true, body: { name } });
     await waitPublic(request, post.id);
     await openHome(page);
     await expect(page.locator(`#list button.item[data-id="${post.id}"]`)).toBeVisible();
 
     const { page: owner, context, w } = await ownerBrowser(browser, testInfo, post);
+    allow(owner, /status of 404/); // same: the owner's list reloads without the deleted picture
     const dlg = owner.locator('#manage-dlg');
     if (keep) await dlg.locator('#mg-keep').check();
     await dlg.getByRole('button', { name: 'Mark reunited' }).click();

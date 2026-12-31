@@ -50,6 +50,21 @@ export async function finishPublish(page) {
   await expect(page.locator('#post-dlg')).not.toBeVisible();
 }
 
+/** Opens the alerts dialog, marks a spot (the middle of the map unless `at` is given) and confirms. Returns the stored cell. */
+export async function turnOnAlerts(page, { at } = {}) {
+  await page.locator('#alerts-btn').click();
+  const dlg = page.locator('#alerts-dlg');
+  await dlg.getByRole('button', { name: 'Tell me about lost pets nearby' }).click();
+  const map = dlg.locator('.alerts-map');
+  await expect(map).toBeVisible();
+  await expect(map.locator('canvas')).toBeVisible();
+  await map.click(at ? { position: at } : {});
+  await expect(dlg.getByText('Pin placed.')).toBeVisible();
+  await dlg.getByRole('button', { name: 'Confirm this spot' }).click();
+  await expect(dlg.getByRole('button', { name: 'Change spot' })).toBeVisible();
+  return JSON.parse(await page.evaluate(() => localStorage.getItem('gjm.alerts'))).cell;
+}
+
 /** Accepts every confirm() question the page asks (delete, reunite, ...). */
 export function acceptConfirms(page) {
   page.on('dialog', (d) => { d.accept().catch(() => {}); });

@@ -1,13 +1,16 @@
 // Flows: lost and found posts through the whole wizard, and what is stored.
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, expect, env, unique } from '../lib/test.mjs';
+import { test, expect, env, unique, allow } from '../lib/test.mjs';
 import { waitPublic, uploadPhoto, createPost, catJpeg } from '../lib/api.mjs';
 import { openHome, publishViaWizard, finishPublish } from '../lib/ui.mjs';
 
 test('lost post with photo, name, description and contact: published, approved, on the list, post page and share page', async ({ page, request }) => {
   const name = unique('Lost');
   const contact = `064 ${Math.floor(1000000 + Math.random() * 8999999)}`;
+  // Known behaviour (listed in the report of story 092): until the check approves it, the new post is on the list
+  // but its picture answers 404, which the browser logs.
+  allow(page, /status of 404/);
   await openHome(page);
   const post = await publishViaWizard(page, { kind: 'lost', species: 'cat', photo: true, name, description: 'Black cat, white paws', contact });
   // Public link first, private link marked as private (story 088).
