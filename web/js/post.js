@@ -1,7 +1,6 @@
 // Post page (story 031): full page at #/p/{id}. Mobile: covers the screen. Desktop: left column, map stays visible.
 // Shows no raw coordinates and never the microchip number (the API does not send it).
 import { MAP } from './config.js';
-import { track } from './stats.js';
 import { reportPost } from './api.js';
 import { manageButton } from './postform.js';
 import { messageForm } from './messages.js';
@@ -9,7 +8,8 @@ import { photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
 import { t, getLang, formatDate } from './i18n.js';
 import { origin, areaName, cityList, loadCities } from './location.js';
 import { attachSmallLabels } from './basemap.js';
-import { shareUrl, posterHref, openPosterRoute } from './router.js';
+import { posterHref, openPosterRoute } from './router.js';
+import { sharePost } from './sharepost.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {
@@ -41,7 +41,6 @@ const iconBtn = (cls, name, labelKey) => {
   b.setAttribute('aria-label', t(labelKey));
   return b;
 };
-const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const SEX = { male: 'sub.male', female: 'sub.female' };
 
 const photoAlt = (p) => t('photo.alt', { kind: t('kind.' + p.kind), species: t('species.' + p.species), date: formatDate(p.last_seen_at) });
@@ -110,44 +109,6 @@ function miniMap(p, map) {
   return { box, start, destroy: () => { try { mini?.remove(); } catch { /* already gone */ } } };
 }
 
-function shareMenu(p, url) {
-  const title = `${t('kind.' + p.kind)}: ${p.name || t('species.' + p.species)}`;
-  const text = encodeURIComponent(`${title} ${url}`);
-  const dlg = el('dialog', { className: 'share-dlg' });
-  dlg.setAttribute('aria-labelledby', 'sh-title');
-  const link = (href, label) => el('a', { href, className: 'share-item', target: '_blank', rel: 'noopener noreferrer' }, label);
-  const copy = el('button', { type: 'button', className: 'share-item' }, t('share.copy'));
-  const status = el('p', { role: 'status', className: 'share-status' });
-  copy.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(url); status.textContent = t('share.copied'); } catch {
-      const tmp = el('input', { value: url, readOnly: true });
-      dlg.append(tmp); tmp.select();
-      status.textContent = document.execCommand?.('copy') ? t('share.copied') : t('share.copy_err');
-      tmp.remove();
-    }
-  });
-  const close = el('button', { type: 'button' }, t('close'));
-  close.addEventListener('click', () => dlg.close());
-  dlg.addEventListener('close', () => dlg.remove());
-  dlg.append(el('h2', { id: 'sh-title' }, t('share.title')),
-    ...(isMobile() ? [link(`viber://forward?text=${text}`, t('share.viber'))] : []),
-    link(`https://wa.me/?text=${text}`, t('share.whatsapp')),
-    link(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`, t('share.facebook')),
-    copy, status, el('div', { className: 'row' }, close));
-  document.body.append(dlg);
-  dlg.showModal();
-}
-
-async function share(p) {
-  track('post_shared');
-  const url = shareUrl(p.id);
-  const title = `${t('kind.' + p.kind)}: ${p.name || t('species.' + p.species)}`;
-  if (navigator.share) {
-    try { await navigator.share({ title, url }); return; } catch (err) { if (err?.name === 'AbortError') return; }
-  }
-  shareMenu(p, url);
-}
-
 /**
  * ctx: { getMap(), find(id) -> post | Promise<post|undefined>, onClose() }.
  * Returns { open(id), hide() }. The page element is created once and re-rendered on open and on language change.
@@ -168,7 +129,7 @@ export function initPostPage(ctx) {
     const back = iconBtn('pp-back', 'back', 'post.back');
     back.addEventListener('click', () => ctx.onClose());
     const shareBtn = iconBtn('pp-share', 'share', 'share.open');
-    shareBtn.addEventListener('click', () => share(p));
+    shareBtn.addEventListener('click', () => sharePost(p));
     const top = el('div', { className: 'pp-top' }, back, shareBtn);
 
     const sub = [t('species.' + p.species), p.breed, SEX[p.sex] ? t(SEX[p.sex]) : ''].filter(Boolean).join(' · ');

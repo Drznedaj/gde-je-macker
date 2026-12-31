@@ -148,12 +148,17 @@
         <p class="legal-note"><span data-i18n="legal.post_accept">Objavom prihvatate</span> <a href="/uslovi/" target="_blank" rel="noopener" data-legal="terms" data-i18n="legal.post_terms_link">uslove korišćenja</a>. <span data-i18n="legal.post_privacy_lead">Šta čuvamo i koliko dugo:</span> <a href="/privatnost/" target="_blank" rel="noopener" data-legal="privacy" data-i18n="legal.privacy">Privatnost</a>.</p>
       </section>
       <section id="wz-done" data-step="done" hidden>
-        <p class="wz-ok" data-i18n="wiz.published">Objavljeno. Sada sačuvajte link za upravljanje.</p>
-        <p data-i18n="token.warn">Ovaj link je jedini način da izmenite, obnovite ili zatvorite oglas. Prikazuje se samo jednom. Sačuvajte ga sada (kopirajte ga ili pošaljite sebi). Ko ima link, može da upravlja oglasom.</p>
-        <p id="tk-inapp" class="err" role="alert" data-i18n="token.inapp" hidden>Otvorili ste sajt u ugrađenom pregledaču aplikacije. Ovaj link nećete naći u običnom pregledaču (Safari, Chrome) ako ga sada ne kopirate ili ne pošaljete sebi.</p>
-        <label><span data-i18n="token.link">Link za upravljanje</span> <input id="tk-link" readonly></label>
-        <div class="row"><button type="button" id="tk-copy" data-i18n="token.copy">Kopiraj link</button></div>
-        <p id="tk-msg" role="status"></p>
+        <p class="wz-ok" tabindex="-1" data-i18n="wiz.published">Objavljeno. Podelite oglas, a link za upravljanje sačuvajte samo za sebe.</p>
+        <div id="tk-share"></div>
+        <section class="private-block" aria-labelledby="tk-private-h">
+          <h3 id="tk-private-h"><svg class="lock" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> <span data-i18n="token.private_title">Samo za vas: link za upravljanje</span></h3>
+          <p class="private-warn" data-i18n="token.private_warn">Ne šaljite ga drugima: ko ga ima, može da obriše oglas.</p>
+          <p data-i18n="token.warn">Ovaj link se prikazuje samo jednom. Sačuvajte ga sada: kopirajte ga ili pošaljite sebi. Njime menjate, obnavljate ili brišete oglas.</p>
+          <p id="tk-inapp" class="err" role="alert" data-i18n="token.inapp" hidden>Otvorili ste sajt u ugrađenom pregledaču aplikacije. Ovaj link nećete naći u običnom pregledaču (Safari, Chrome) ako ga sada ne kopirate ili ne pošaljete sebi.</p>
+          <label><span data-i18n="token.link">Link za upravljanje</span> <input id="tk-link" readonly></label>
+          <div class="row"><button type="button" id="tk-copy" data-i18n="token.copy">Kopiraj link</button></div>
+          <p id="tk-msg" role="status"></p>
+        </section>
       </section>
     </div>
     <footer class="wz-foot">

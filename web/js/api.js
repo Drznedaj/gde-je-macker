@@ -85,7 +85,7 @@ export async function getPost(id, token) {
     return matches.length ? { ...p, chip_matches: matches } : p;
   }
   const res = await fetch(`${API_BASE}/posts/${encodeURIComponent(id)}`, token ? { headers: { 'X-Manage-Token': token } } : undefined);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new ApiError(res.status); // same message as before ("HTTP n"); the status tells "gone" from other errors
   return res.json();
 }
 
@@ -189,7 +189,7 @@ export async function createPost(body) {
     if (digits) mockChips.set(p.id, digits);
     createdIds.add(p.id);
     persistMock();
-    return { ...p, manage_token };
+    return { ...p, manage_token, moderation: 'pending' }; // mock only: shows the "waiting for the check" note (story 088)
   }
   const res = await fetch(`${API_BASE}/posts`, jsonReq(null, body));
   if (res.status !== 201) throw new ApiError(res.status);
