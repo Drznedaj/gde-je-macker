@@ -40,7 +40,7 @@ func (s *Store) AddReport(ctx context.Context, postID string, reporter []byte, r
 	// Reports are accepted for visible posts, including kept reunited ones (gallery).
 	var state string
 	err = tx.QueryRow(ctx, `SELECT moderation::text FROM posts WHERE id = $1 AND
-		((`+publicPredicate+`) OR (`+keptPredicate("")+`)) FOR UPDATE`, postID).Scan(&state)
+		((`+publicPredicate+`) OR (`+keptReportablePredicate("")+`)) FOR UPDATE`, postID).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}

@@ -27,7 +27,7 @@ func outcomeInsert(outcomeExpr, endExpr, from, where string) string {
 	days := `floor(extract(epoch FROM (` + endExpr + ` - p.created_at)) / 86400)`
 	return `INSERT INTO post_outcomes (kind, species, outcome, area, posted_month, days_bucket, photo_count, contact_given, radius_class)
 		SELECT p.kind, p.species, ` + outcomeExpr + `,
-			left(ST_GeoHash(p.last_seen_point::geometry), 5),
+			left(ST_GeoHash(ST_SetSRID(ST_MakePoint(`+sqlRound3(`ST_X(p.last_seen_point::geometry)`)+`, `+sqlRound3(`ST_Y(p.last_seen_point::geometry)`)+`), 4326)), 5),
 			date_trunc('month', p.created_at AT TIME ZONE 'UTC')::date,
 			CASE WHEN ` + days + ` <= 1 THEN '0-1' WHEN ` + days + ` <= 3 THEN '2-3' WHEN ` + days + ` <= 7 THEN '4-7'
 				WHEN ` + days + ` <= 14 THEN '8-14' WHEN ` + days + ` <= 30 THEN '15-30' ELSE '31+' END,
@@ -228,11 +228,22 @@ func (s *Store) ListKept(ctx context.Context, limit, offset int) ([]KeptPost, er
 	return out, rows.Err()
 }
 
-// keptPredicate selects kept reunited posts whose cover photo may be served:
-// moderation has not hidden them (pending still shows to the owner's own view).
-func keptPredicate(alias string) string {
+// keptReportablePredicate selects kept reunited posts that moderation has not
+// hidden (pending still shows to the owner's own view). Only reporting uses it
+// as is, so a post with an open report can still be reported.
+func keptReportablePredicate(alias string) string {
 	return alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND ` + alias + `name IS NOT NULL AND ` +
 		alias + `moderation IN ('pending', 'approved')`
+}
+
+// keptPredicate selects kept reunited posts that may be shown publicly (post
+// page, cover photo and its address): the reportable ones without an open,
+// unhandled abuse report, the same rule as the gallery.
+func keptPredicate(alias string) string {
+	if alias == "" {
+		alias = "posts." // inside the subquery a bare id would mean reports.id
+	}
+	return keptReportablePredicate(alias) + ` AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.post_id = ` + alias + `id AND r.handled_at IS NULL)`
 }
 
 // galleryPredicate selects kept posts shown in the public gallery: approved by

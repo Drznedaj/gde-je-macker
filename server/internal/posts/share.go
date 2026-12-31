@@ -120,7 +120,7 @@ func (s *Store) ShareView(ctx context.Context, id string) (shareView, error) {
 		return shareView{Reunited: true, Name: v.Name, PhotoID: v.PhotoID}, nil
 	}
 	if lat != nil && lon != nil {
-		v.City = nearestCity(*lat, *lon)
+		v.City = nearestCity(round3(*lat), round3(*lon)) // rounded, like every public answer
 	}
 	return v, nil
 }
