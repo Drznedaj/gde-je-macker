@@ -16,6 +16,24 @@ export function postShareUrl(id, { origin, pathname, mock = false }) {
 }
 
 /**
+ * Story 088: note shown next to the public link while the post is not yet visible to everybody.
+ * Reads only the `moderation` value an owner response may carry ('pending' or 'held'); anything else: no note.
+ */
+export function moderationNoteKey(p) {
+  if (p?.moderation === 'pending') return 'share.pending';
+  if (p?.moderation === 'held') return 'share.held';
+  return null;
+}
+
+/** Text handed to the system share sheet or a messenger: title and the public link only, never a token. */
+export function shareText(title, url) {
+  return `${title} ${url}`;
+}
+
+/** The private-link line is shown when this link brought the token to a device that had none before. */
+export const isForeignManageLink = (hadSavedToken, linkResult) => !hadSavedToken && linkResult === 'saved';
+
+/**
  * Where /p/{id} sends the visitor: `/?utm_source=<source>[&lang=<lang>]#/p/{id}`, or null when the path is not a share page.
  * `utm_source` from the link wins; otherwise the source comes from the referrer (the app's own sourceOf), so the
  * app counts the visit exactly once, from this parameter (the referrer of the redirected page is our own host).

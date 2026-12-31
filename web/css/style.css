@@ -50,6 +50,16 @@ input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(-
 .row{flex-wrap:wrap}
 .danger-zone{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
 button.danger{color:var(--danger);border-color:var(--danger)}
+/* Story 088: public share block (solid) and private manage block (dashed, lock icon, warning in words) */
+.share-block{margin:12px 0;padding:12px;border:1px solid var(--border-strong);border-radius:var(--radius-control)}
+.share-block h2,.share-block h3,.private-block h3{margin:0 0 8px;font-size:var(--fs-section)}
+.share-block input{width:100%;box-sizing:border-box;margin-bottom:4px}
+.share-note{margin:4px 0;font-size:var(--fs-secondary);color:var(--text)}
+.private-block{margin:16px 0;padding:12px;border:2px dashed var(--danger);border-radius:var(--radius-control)}
+.private-block h3 .lock{vertical-align:-3px}
+.private-warn{font-weight:600;color:var(--danger)}
+.private-line{margin:8px 0 12px;padding:8px 12px;border-left:4px solid var(--border-strong);background:var(--surface-2)}
+.private-line p{margin:0 0 8px;font-weight:600}
 .keep{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
 .keep label{display:flex;gap:8px;align-items:flex-start;min-height:var(--tap)}
 .keep input{margin-top:2px;flex:none}
