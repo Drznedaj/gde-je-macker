@@ -9,6 +9,7 @@ import { track } from './stats.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
 import { t, getLang } from './i18n.js';
 import { postHref } from './router.js';
+import { detectInApp, externalPageUrl, androidIntentUrl } from './inapp.js';
 import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, cellFeature, drawCellArea, isCityCentreCell } from './location.js';
 
 const KEY = 'gjm.alerts';
@@ -39,6 +40,12 @@ const pushKey = () => cfg?.public_key ?? '';
 // ---- platform ----
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+/** Built-in browser of Instagram, Facebook, TikTok... ({app, os}) or null. Mock: `?mock=1&inapp=ios|android`. */
+export const inAppBrowser = () => {
+  const m = MOCK ? params.get('inapp') : null;
+  if (m === 'ios' || m === 'android') return { app: 'mock', os: m };
+  return detectInApp(navigator.userAgent, standalone());
+};
 /** iOS Safari in a tab has no PushManager: push only works once the site is on the Home Screen. */
 export const needsHomeScreen = () => isIOS() && !standalone() && (mockPush || !('PushManager' in window));
 export const pushSupported = () => mockPush || (!!pushKey() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
@@ -371,7 +378,27 @@ function paint(focusHeading = false) {
     return;
   }
   const kids = [el('h2', { id: 'alerts-title' }, t('alerts.title'))];
-  if (needsHomeScreen()) {
+  const ia = inAppBrowser();
+  if (ia) {
+    const url = externalPageUrl(location.origin, location.pathname, location.search, location.hash, getLang());
+    const copied = el('p', { role: 'status' });
+    const field = el('input', { readOnly: true, value: url, hidden: true });
+    field.setAttribute('aria-label', t('alerts.inapp_link'));
+    const copy = el('button', { type: 'button' }, t('token.copy'));
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(url); copied.textContent = t('token.copied'); field.hidden = true; }
+      catch { field.hidden = false; field.select(); copied.textContent = t('token.copy_manual'); }
+    });
+    kids.push(el('p', {}, t('alerts.inapp')));
+    if (ia.os === 'android') {
+      const open = el('a', { className: 'primary', href: androidIntentUrl(url), role: 'button' }, t('alerts.inapp_open'));
+      kids.push(open, el('p', {}, t('alerts.inapp_android')));
+    } else {
+      kids.push(el('p', {}, t('alerts.inapp_ios')), el('p', {}, t('alerts.ios')),
+        el('ol', {}, el('li', {}, t('alerts.ios1')), el('li', {}, t('alerts.ios2')), el('li', {}, t('alerts.ios3'))));
+    }
+    kids.push(el('div', { className: 'row' }, copy), field, copied);
+  } else if (needsHomeScreen()) {
     kids.push(el('p', {}, t('alerts.ios')), el('ol', {}, el('li', {}, t('alerts.ios1')), el('li', {}, t('alerts.ios2')), el('li', {}, t('alerts.ios3'))));
   } else if (!pushSupported()) {
     kids.push(el('p', {}, t('alerts.unsupported')));
@@ -417,7 +444,7 @@ async function openDialog() {
   spotPt = null;
   if (!dlg.open) {
     track('alert_dialog_opened');
-    if (needsHomeScreen() || !pushSupported()) track('alert_unsupported');
+    if (inAppBrowser() || needsHomeScreen() || !pushSupported()) track('alert_unsupported');
   }
   await loadCities(); // the one-time note below needs the city list
   const s = loadState();

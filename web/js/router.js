@@ -1,6 +1,7 @@
 // Tiny hash router: only `#/p/{id}` is a page. Other fragments (#manage=...) are left to their owners.
 // Route values: { id } for a post page, null when the hash is empty (list/map), undefined for "not ours".
 // `#/p/{id}/plakat` (story 033) is the printable poster of the same post: { id, poster: true }.
+import { postFromSearch } from './inapp.js';
 const POST = /^#\/p\/([^/?#]+)(\/plakat)?$/;
 
 export const postHref = (id) => `#/p/${encodeURIComponent(id)}`;
@@ -28,6 +29,9 @@ function fire() {
 
 export function initRouter(onRoute) {
   handler = onRoute;
+  // Story 077: `?p=<id>` (from the Android "open in browser" intent link) becomes #/p/<id>.
+  const to = postFromSearch(location.pathname, location.search, location.hash);
+  if (to) history.replaceState(null, '', to);
   window.addEventListener('hashchange', fire);
   window.addEventListener('popstate', fire);
   fire();

@@ -7,6 +7,7 @@ import { track } from './stats.js';
 import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, deletePost, getPost, checkManage, ApiError, MOCK } from './api.js';
 import { acceptLinkToken, manageLinkUrl, removeSavedToken } from './safe.js';
 import { ownerInbox } from './messages.js';
+import { inAppBrowser } from './alerts.js';
 import { t, formatDate, getLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -472,6 +473,7 @@ function showDone(id, token) {
   for (const b of ['wz-back', 'wz-next', 'pf-submit']) $(b).hidden = true;
   $('tk-done').hidden = false;
   $('tk-link').value = link;
+  $('tk-inapp').hidden = !inAppBrowser(); // built-in browser: the saved link will not exist in Safari or Chrome
   paint();
   $('post-dlg').querySelector('.wz-body').scrollTop = 0;
   $('tk-link').select();

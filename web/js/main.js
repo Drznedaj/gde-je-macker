@@ -8,9 +8,10 @@ import { initPoster } from './poster.js';
 import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
-import { initAlerts } from './alerts.js';
+import { initAlerts, inAppBrowser } from './alerts.js';
 import { chipsFromParams, toggleChip, apiKind as apiKindOf, chipSpecies as chipSpeciesOf, listKinds as listKindsOf } from './chips.js';
 import { initStats, track } from './stats.js';
+import { stripTracking } from './inapp.js';
 import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
 const $ = (id) => document.getElementById(id);
@@ -323,6 +324,11 @@ function applyBrand() {
 
 function init() {
   initStats();
+  // Story 077: the source is read; keep it out of a saved page, but not inside a built-in browser (its "open in browser" link needs it).
+  if (!inAppBrowser()) {
+    const clean = stripTracking(location.search);
+    if (clean !== location.search) history.replaceState(history.state, '', `${location.pathname}${clean}${location.hash}`);
+  }
   applyBrand();
   $('mock-badge').hidden = !MOCK;
   paintLangBtn();
