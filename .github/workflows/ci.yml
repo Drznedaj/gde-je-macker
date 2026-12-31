@@ -3,32 +3,36 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
 jobs:
   verify:
     name: Migrations, OpenAPI/config validation, Go tests
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgis/postgis:16-3.4
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Start PostGIS (our own image, deploy/db/Dockerfile, same as dev and production)
+        run: |
+          docker build -t gdm-db:ci deploy/db
+          docker run -d --name db -e POSTGRES_PASSWORD=postgres -p 5432:5432 gdm-db:ci
+          for i in $(seq 1 30); do pg_isready -h localhost -p 5432 -U postgres && break; sleep 2; done
+          pg_isready -h localhost -p 5432 -U postgres  # TCP: the init-time temp server listens on the socket only
       - name: Migrations apply cleanly
         env:
           PGPASSWORD: postgres
         run: |
-          sed -n '/-- +goose Up/,/-- +goose Down/p' migrations/0001_init.sql | sed '/-- +goose/d' > /tmp/up.sql
-          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f /tmp/up.sql
+          for f in migrations/[0-9]*.sql; do
+            sed -n '/-- +goose Up/,/-- +goose Down/p' "$f" | sed '/-- +goose/d' > /tmp/up.sql
+            psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f /tmp/up.sql
+          done
       - name: Validate OpenAPI and YAML config
         run: |
-          python3 -m pip install --quiet pyyaml openapi-spec-validator
+          python3 -m pip install --quiet pyyaml==6.0.4 openapi-spec-validator==0.9.0
           python3 -c "import yaml;yaml.safe_load(open('config/radius.yaml'))"
           openapi-spec-validator docs/api/openapi.yaml
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         if: hashFiles('server/go.mod') != ''
         with:
           go-version-file: server/go.mod
@@ -36,11 +40,14 @@ jobs:
         if: hashFiles('server/go.mod') != ''
         working-directory: server
         env:
-          # DB tests run against the postgis service (migrations applied above).
+          # DB tests run against the db container started above (migrations applied above).
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
         run: |
           go vet -tags nodynamic ./...
           go test -tags nodynamic ./...
+      - name: Vendored web files match their checksums
+        working-directory: web
+        run: shasum -a 256 -c vendor/SHA256SUMS
       - name: Web unit tests
         # Node is preinstalled on ubuntu-latest; the tests use only node:test.
         run: node web/tools/run-tests.mjs
