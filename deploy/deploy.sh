@@ -11,12 +11,16 @@
 #     --check-only   fetch, validate and show what would change; changes nothing
 #
 # What a run does, in order (any failure before "switch" changes nothing running):
-#   1 one run at a time (flock); 2 fetch, the commit must be on origin/main; 3 pull the server image
-#   (ghcr.io, tagged with the commit); 4 validate the new compose file and Caddyfile; 5 migrations:
-#   if new files exist, take a backup (stop if it fails), then apply each one once, in order, in a
-#   transaction, recorded in schema_migrations with its checksum; 6 switch checkout and the
-#   server/caddy containers; 7 health check; on failure go back to the previous commit and image
-#   and exit 1; 8 keep the 5 newest server images.
+#   1 one run at a time (flock); 2 fetch, the commit must be on origin/main; 3 if every path changed
+#   since the running commit is docs/rules only (docs/, .claude/, .github/, mobile/, CLAUDE.md,
+#   README.md, CONTRIBUTING.md, LICENSE, .gitignore, .mcp.json), the server image tag is the running
+#   commit and --allow-older is not used: log "nothing to deploy" and exit 0, nothing touched (a
+#   failed diff or any other path releases; --check-only reports the same decision); 4 pull the
+#   server image (ghcr.io, tagged with the commit); 5 validate the new compose file and Caddyfile;
+#   6 migrations: if new files exist, take a backup (stop if it fails), then apply each one once, in
+#   order, in a transaction, recorded in schema_migrations with its checksum; 7 switch checkout and
+#   the server/caddy containers; 8 health check; on failure go back to the previous commit and image
+#   and exit 1; 9 keep the 5 newest server images.
 # Never touched: web/tiles/, deploy/.env, the database volume. The db container is not recreated.
 # Schema rule (docs/deploy.md): a migration must work with the previous server version.
 set -euo pipefail
@@ -117,10 +121,52 @@ fi
 # Migration files of the new commit (not migrations/dev/), in name order.
 git ls-tree --name-only "$SHA" migrations/ | grep -E '^migrations/[0-9]{4}_[A-Za-z0-9_.-]+\.sql$' | LC_ALL=C sort > "$TMP/files" || true
 
+# What runs now (for rollback, and for the "nothing to deploy" decision).
+PREV_IMAGE=
+PREV_TAG=
+cid=$("${DC[@]}" ps -q server 2>/dev/null | head -n 1 || true)
+if [ -n "$cid" ]; then
+  ref=$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null || true)
+  case "${ref##*/}" in
+    *:*) PREV_IMAGE=${ref%:*}; PREV_TAG=${ref##*:} ;;
+  esac
+fi
+
+# Paths that have no effect on the running server. Anything else, and anything unknown, is a release.
+noeffect_path() {
+  case "$1" in
+    docs/*|.claude/*|.github/*|mobile/*) return 0 ;;
+    CLAUDE.md|README.md|CONTRIBUTING.md|LICENSE|.gitignore|.mcp.json) return 0 ;;
+  esac
+  return 1
+}
+# Succeeds (skip) only when every path changed between the running commit and the new one is on the
+# list above, the server image tag is the running commit, and --allow-older is not used.
+# Any doubt (diff fails, empty diff, other image tag) means release as before.
+SKIP_REASON=
+only_noeffect_changes() {
+  [ "$ALLOW_OLDER" -eq 0 ] || return 1
+  [ "$PREV_TAG" = "$PREV" ] || return 1
+  git diff --name-only --no-renames -z "$PREV" "$SHA" > "$TMP/changed" 2>/dev/null || return 1
+  local p n=0
+  while IFS= read -r -d '' p; do
+    n=$((n + 1))
+    noeffect_path "$p" || return 1
+  done < "$TMP/changed"
+  [ "$n" -gt 0 ] || return 1
+  SKIP_REASON="only docs/rules changed since $PREV"
+  return 0
+}
+
 if [ "$CHECK_ONLY" -eq 1 ]; then
   log "OK: $SHA is on origin/main; deployed is $PREV"
   log "changes (migrations, Caddyfile, compose) from the deployed commit:"
   git diff --name-status "$PREV" "$SHA" -- migrations deploy/Caddyfile deploy/compose.yml || true
+  if only_noeffect_changes; then
+    log "decision: nothing to deploy: $SKIP_REASON"
+  else
+    log "decision: release"
+  fi
   log "(check only: nothing was changed)"
   exit 0
 fi
@@ -149,17 +195,13 @@ dc() { SERVER_IMAGE=$IMAGE SERVER_TAG=$TAG "${DC[@]}" "$@"; }
 psql_db() { dc exec -T db psql -U macker -d macker -X -v ON_ERROR_STOP=1 "$@"; }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
-# What runs now (for rollback).
-PREV_IMAGE=
-PREV_TAG=
-cid=$("${DC[@]}" ps -q server 2>/dev/null | head -n 1 || true)
-if [ -n "$cid" ]; then
-  ref=$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null || true)
-  case "${ref##*/}" in
-    *:*) PREV_IMAGE=${ref%:*}; PREV_TAG=${ref##*:} ;;
-  esac
-fi
 log "deployed: $PREV (image ${PREV_IMAGE:-none}:${PREV_TAG:-none}); releasing: $SHA"
+
+# ---- 3b. nothing to deploy? (no pull, backup, migration, checkout switch or container change) ----
+if only_noeffect_changes; then
+  log "nothing to deploy: $SKIP_REASON"
+  exit 0
+fi
 
 # ---- 4. image ----
 if [ "$RUN_ENV" = dryrun ]; then
