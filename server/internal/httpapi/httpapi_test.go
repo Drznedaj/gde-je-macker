@@ -107,7 +107,7 @@ func TestV1HandlerMountedAndLoggedByPattern(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	h := newRouter(fakeDB{}, log, func(v1 *http.ServeMux) {
 		v1.HandleFunc("GET /posts/{id}", func(w http.ResponseWriter, r *http.Request) {})
-	})
+	}, nil)
 	const secret = "s3cr3t-T0KEN"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/posts/"+secret+"?q="+secret, nil))
