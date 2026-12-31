@@ -51,6 +51,13 @@ Use the repo-local git identity (GitHub no-reply). Sign off commits (`-s`). Bran
 - Docker runs through Rancher Desktop; use `make db-up` / `make db-migrate` (the Makefile detects `docker compose` vs `docker-compose`).
 - Agents run in Claude Code on the owner's machine; the PM chat cannot run Docker.
 
+## Browser tests (story 092, ADR 0012, docs/testing.md)
+- `make e2e` runs the real site (Caddy, server, database, fake AI and push) on a throwaway stack in a real browser. CI runs it on every PR.
+- **Every bug fix adds a regression test** with the story number in its name, in `e2e/tests/80-regression.spec.mjs` (or the unit test layer when no browser is needed). It must fail without the fix: break the fix once, see it fail, restore.
+- **Every new flow adds an e2e test** in `e2e/tests/`. Import `test` from `e2e/lib/test.mjs`: it fails a test on console errors, CSP violations, foreign hosts and manage tokens in URLs.
+- A green `make e2e` replaces the ui-qa and PM browser check for the flows it covers (ui-qa/PM still check what is new and not yet covered, such as layout and looks).
+- Test hooks exist only in files with the Go build tag `e2e`; never read an `E2E_*` variable in code that the normal build compiles.
+
 ## Checks (once code exists)
 - Go: `cd server && go vet ./... && go test ./...`
 - SQL: `migrations/0001_init.sql` applies cleanly to an empty Postgres+PostGIS (`make db-reset`).
