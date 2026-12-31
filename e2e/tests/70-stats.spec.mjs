@@ -44,20 +44,28 @@ test('a full visit is stored in the database', async ({ page, request }) => {
   void sent;
 });
 
-test('087: one row the database refuses does not block the other rows of the batch', async ({ request }) => {
+test('087: one row the database refuses does not block the other rows of the batch', async ({ request }, testInfo) => {
   // The database is made to refuse one dimension value (a check on this throwaway table only); the page and the
   // server accept the row, so the refusal happens when the totals are saved, as in the real bug.
+  // The constraint name and the refused value are per project (phone and desktop run this test at the same time), the
+  // constraint is NOT VALID (no table scan, no lock while others write) and it is dropped again at the end.
   const { psql } = await import('../lib/db.mjs');
-  psql(`ALTER TABLE site_stats DROP CONSTRAINT IF EXISTS e2e_refuse; ALTER TABLE site_stats ADD CONSTRAINT e2e_refuse CHECK (dim <> 'e2e-refused')`);
-  const names = ['filter_used', 'message_sent', 'post_shared'];
-  const before = await totals(request, names);
-  const events = [{ e: 'city_picked', d: 'e2e-refused' }, { e: 'filter_used' }, { e: 'message_sent' }, { e: 'post_shared' }];
-  const res = await request.post('/api/v1/stats', { data: { events }, headers: { 'user-agent': UA } });
-  expect(res.status()).toBe(204);
-  await expect.poll(async () => {
-    const now = await totals(request, names);
-    return names.filter((e) => now[e] <= before[e]);
-  }, { timeout: 60_000, intervals: SLOW, message: 'the rows after the refused one were not saved' }).toEqual([]);
+  const tag = testInfo.project.name.replace(/[^a-z]/g, '').slice(0, 8);
+  const bad = `e2e-refused-${tag}`;
+  psql(`ALTER TABLE site_stats DROP CONSTRAINT IF EXISTS e2e_refuse_${tag}; ALTER TABLE site_stats ADD CONSTRAINT e2e_refuse_${tag} CHECK (dim <> '${bad}') NOT VALID`);
+  try {
+    const names = ['filter_used', 'message_sent', 'post_shared'];
+    const before = await totals(request, names);
+    const events = [{ e: 'city_picked', d: bad }, { e: 'filter_used' }, { e: 'message_sent' }, { e: 'post_shared' }];
+    const res = await request.post('/api/v1/stats', { data: { events }, headers: { 'user-agent': UA } });
+    expect(res.status()).toBe(204);
+    await expect.poll(async () => {
+      const now = await totals(request, names);
+      return names.filter((e) => now[e] <= before[e]);
+    }, { timeout: 60_000, intervals: SLOW, message: 'the rows after the refused one were not saved' }).toEqual([]);
+  } finally {
+    psql(`ALTER TABLE site_stats DROP CONSTRAINT IF EXISTS e2e_refuse_${tag}`);
+  }
 });
 
 test('087: every statistics event of the fixed list can be stored (post_step2 and post_step3 included)', async ({ request }) => {
