@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -73,7 +74,9 @@ type Row struct {
 // Store saves daily totals. Rows are added to what is already there.
 type Store interface {
 	// Save adds the rows. restartDays lists days to mark as "server restarted after counting visitors".
-	Save(ctx context.Context, rows []Row, restartDays []string) error
+	// Rows the database refuses are skipped and returned (they must not block the rest); any other
+	// error means nothing was saved.
+	Save(ctx context.Context, rows []Row, restartDays []string) (skipped []Row, err error)
 }
 
 type key struct{ day, event, dim string }
@@ -305,7 +308,21 @@ func (c *Collector) Flush(ctx context.Context) {
 	for k, n := range snap {
 		rows = append(rows, Row{k.day, k.event, k.dim, n})
 	}
-	if err := c.store.Save(ctx, rows, restart); err != nil {
+	skipped, err := c.store.Save(ctx, rows, restart)
+	if len(skipped) > 0 {
+		// Event names come from the fixed list; nothing about a visitor is logged.
+		names := map[string]struct{}{}
+		for _, r := range skipped {
+			names[r.Event] = struct{}{}
+		}
+		list := make([]string, 0, len(names))
+		for n := range names {
+			list = append(list, n)
+		}
+		sort.Strings(list)
+		c.log.Warn("stats rows refused by the database and skipped", "rows", len(skipped), "events", strings.Join(list, ","))
+	}
+	if err != nil {
 		c.log.Warn("stats flush failed", "rows", len(rows), "reason", safeErr(err))
 		c.mu.Lock()
 		for k, n := range snap {
