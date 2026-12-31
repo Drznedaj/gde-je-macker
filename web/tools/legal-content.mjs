@@ -51,7 +51,7 @@ const sr = {
     summaryH: 'Ukratko',
     summary: [
       'Nema naloga, reklama ni kolačića, niti nas prate druge firme.',
-      'Oglas je javan za sve dok traje. Tačnu tačku čuvamo samo da bismo izračunali ko dobija obaveštenje. Javnost vidi mesto zaokruženo na oko 100 m.',
+      'Oglas je javan za sve dok traje. Tačnu tačku čuvamo da bismo izračunali ko dobija obaveštenje, da bismo napisali najbliži grad na stranici za deljenje i za grubu statistiku (oblast oko 5 km). Javnost vidi mesto zaokruženo na oko 100 m.',
       'Kontakt je neobavezan. Ako ga upišete, javan je.',
       'Obaveštenja: čuvamo adresu vašeg pregledača i oblast manju od kilometra, nikad tačno mesto.',
       'Oglas traje 30 dana i briše se 14 dana posle isteka. Dugme „Obriši oglas“ briše ga odmah.',
@@ -69,7 +69,7 @@ const sr = {
         ['ul', [
           'vrstu životinje, ime, opis, pol, da li je kastriran/sterilisan, da li izlazi napolje, kada je viđen i da li je čipovan;',
           'fotografije. Vaš uređaj ih smanjuje, a mi ih ponovo snimamo i pri tom brišemo podatke upisane u fotografiju, na primer mesto snimanja. Na slici i dalje mogu da se vide ljudi, kućni brojevi i slično;',
-          'mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku, samo da bismo izračunali ko dobija obaveštenje. Javnost vidi mesto zaokruženo na oko 100 m;',
+          'mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku: koristi se da izračunamo ko dobija obaveštenje, za najbliži grad na stranici za deljenje i za grubu statistiku (oblast oko 5 km). Javnost vidi mesto zaokruženo na oko 100 m;',
           'kontakt, ako ga upišete. Prikazuje se iza dugmeta „Prikaži kontakt“, ali ga može dobiti svako ko otvori oglas;',
           'tajni link za upravljanje oglasom. Čuvamo samo njegov otisak (heš), ne i sam link. Zato vam ga ne možemo vratiti ako ga izgubite.',
         ]],
@@ -106,7 +106,7 @@ const sr = {
         ['p', 'Na vašem uređaju za ovo ne ostaje ništa. Ništa se ne šalje ako su uključeni {{K:Do Not Track}} ili {{K:Global Privacy Control}}, a naš server takve zahteve i ne broji.'],
         ['p', 'Da bismo izbrojali različite posetioce u jednom danu, server u memoriji drži otisak (iz adrese i podataka o pregledaču) napravljen ključem koji se menja svake ponoći. Na kraju dana ostaje samo broj, a otisci se brišu.'],
         ['p', 'Kad se oglas zatvori, čuvamo jedan anonimni red bez veze sa oglasom: vrstu, ishod (pronađen, istekao ili uklonjen), širu oblast (oko 5 km ili opštinu), mesec, koliko je dana trajao, broj fotografija, da li je bio upisan kontakt i veličinu oblasti obaveštenja. Ne vidi se ko ni gde tačno. Ovi brojevi ostaju.'],
-        ['p', 'Kad označite da je ljubimac pronađen, možemo da sačuvamo i udaljenost do mesta nalaza, kao anonimni broj bez veze sa oglasom. Sadašnja aplikacija je ne šalje.'],
+        ['p', 'Kad označite da je ljubimac pronađen, možemo da sačuvamo i udaljenost do mesta nalaza, kao anonimni broj bez veze sa oglasom, ali je sadašnja aplikacija ne šalje.'],
       ] },
       { h: 'IP adresa i mapa', body: [
         ['p', 'IP adresu vaše veze koristimo samo kratko, u memoriji servera, da zaustavimo zloupotrebu (na primer previše poruka ili prijava). Tada je pretvaramo u otisak. Ne upisujemo je u bazu i ne beležimo je u dnevnike (logove) servera.'],
@@ -131,7 +131,7 @@ const sr = {
           'Registracija za obaveštenja: 60 dana posle poslednje upotrebe ili odmah kad isključite obaveštenja.',
           'Spisak poslatih obaveštenja: 2 dana.',
           'Anonimni brojevi (statistika i ishodi): ostaju.',
-          'Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija. Obrisan oglas nestaje iz poslednje kopije najviše za oko 9 nedelja. Kopije koristimo samo za oporavak posle kvara.',
+          'Rezervne kopije baze (bez fotografija) su šifrovane. Čuvamo 14 dnevnih i 8 nedeljnih kopija. Obrisan oglas nestaje iz poslednje kopije najkasnije za oko 9 nedelja. Kopije koristimo samo za oporavak posle kvara.',
         ]],
         ['p', 'Kopije koje prave drugi (snimci ekrana, pregledi linka na društvenim mrežama, odštampani plakati) nisu pod našom kontrolom.'],
       ] },
@@ -247,7 +247,7 @@ const en = {
     summaryH: 'In short',
     summary: [
       'No accounts, no ads and no cookies, and no other company tracks you through us.',
-      'A post is public to everyone while it is up. We keep the exact point only to work out who gets an alert. The public sees a place rounded to about 100 m.',
+      'A post is public to everyone while it is up. We keep the exact point to work out who gets an alert, to name the nearest town on the share page and for rough statistics (an area of about 5 km). The public sees a place rounded to about 100 m.',
       'Contact is optional. If you write one, it is public.',
       'Alerts: we keep your browser\'s push address and an area smaller than a kilometre, never the exact place.',
       'A post lasts 30 days and is deleted 14 days after it ends. The "Delete post" button deletes it at once.',
@@ -265,7 +265,7 @@ const en = {
         ['ul', [
           'the kind of animal, name, description, sex, whether it is neutered, whether it goes outside, when it was seen and whether it is microchipped;',
           'photos. Your device makes them smaller, and we save them again and in doing so remove the data written into the photo, such as where it was taken. The picture itself can still show people, house numbers and the like;',
-          'the place where the pet was seen. The database keeps the exact point, only to work out who gets an alert. The public sees a place rounded to about 100 m;',
+          'the place where the pet was seen. The database keeps the exact point: it is used to work out who gets an alert, for the nearest town on the share page and for rough statistics (an area of about 5 km). The public sees a place rounded to about 100 m;',
           'contact, if you write one. It is shown behind a "Show contact" button, but anyone who opens the post can get it;',
           'a secret manage link. We keep only its fingerprint (hash), not the link itself. So we cannot give it back to you if you lose it.',
         ]],
@@ -302,7 +302,7 @@ const en = {
         ['p', 'Nothing is left on your device for this. Nothing is sent if {{K:Do Not Track}} or {{K:Global Privacy Control}} is on, and our server does not count such requests either.'],
         ['p', 'To count different visitors in one day, the server keeps in memory a fingerprint (made from the address and browser details) with a key that changes every midnight. At the end of the day only the number is kept, and the fingerprints are deleted.'],
         ['p', 'When a post is closed, we keep one anonymous row with no link to the post: the kind, the outcome (found, expired or removed), a wider area (about 5 km, or the municipality), the month, how many days it lasted, the number of photos, whether a contact was written and the size of the alert area. It does not show who or exactly where. These numbers stay.'],
-        ['p', 'When you mark a pet as found, we may also keep the distance to where it was found, as an anonymous number with no link to the post. The current app does not send it.'],
+        ['p', 'When you mark a pet as found, we may also keep the distance to where it was found, as an anonymous number with no link to the post, but the current app does not send it.'],
       ] },
       { h: 'IP address and the map', body: [
         ['p', 'We use the IP address of your connection only briefly, in the server\'s memory, to stop abuse (for example too many messages or reports). We then turn it into a fingerprint. We do not write it to the database and we do not record it in the server logs.'],

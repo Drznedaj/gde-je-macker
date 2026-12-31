@@ -228,6 +228,6 @@ test('backup wording matches the production settings written in deploy/host-setu
   const setup = read('../../deploy/host-setup.md');
   assert.match(setup, /exactly 56 days/);
   assert.match(setup, /noncurrent[^.]*1 day/);
-  assert.match(text(page('privacy', 'sr-Latn')), /najviše za oko 9 nedelja/);
+  assert.match(text(page('privacy', 'sr-Latn')), /najkasnije za oko 9 nedelja/);
   assert.match(text(page('privacy', 'en')), /at most about 9 weeks/);
 });
