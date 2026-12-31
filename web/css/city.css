@@ -30,7 +30,7 @@ body.city{margin:0;font:var(--fs-body)/1.5 var(--font);color:var(--text);backgro
 .city-card{margin:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden}
 .city-card-link{display:flex;flex-direction:column;height:100%;color:var(--text);text-decoration:none}
 .city-card-link:hover{background:var(--surface-2)}
-.city-pic,.city-nopic{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--surface-2)}
+.city-pic,.city-nopic{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;background:var(--surface-2)}
 .city-nopic{display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;font-size:var(--fs-secondary);color:var(--text-3)}
 .city-name{display:block;padding:8px 12px 0;font-size:var(--fs-card);font-weight:600;overflow-wrap:anywhere}
 .city-meta{display:block;padding:2px 12px 12px;font-size:var(--fs-secondary);color:var(--text-2)}
