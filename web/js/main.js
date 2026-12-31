@@ -403,6 +403,18 @@ function init() {
   initReunited();
   initAlerts({ before: $('lang-btn'), getMap: () => map });
   initPostForm({ getMap: () => map, onChanged: () => load() });
+  openFromAddress();
+}
+
+// Story 075: /?new=lost or /?new=found (from the city pages) opens the report form once; the parameter is then dropped.
+function openFromAddress() {
+  const kind = urlParams.get('new');
+  if (kind !== 'lost' && kind !== 'found') return;
+  const q = new URLSearchParams(location.search);
+  q.delete('new');
+  const rest = q.toString();
+  history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
+  $(kind === 'lost' ? 'act-lost' : 'act-found').click();
 }
 
 startEarlyFetch();

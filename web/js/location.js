@@ -273,7 +273,9 @@ export async function initLocation(cb) {
   await loadCities();
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* ignore */ }
-  const c = cities.find((x) => x.id === saved);
+  // Story 075: the city pages link to /?city=beograd; a known id from the address is taken as the picked city.
+  const asked = new URLSearchParams(location.search).get('city');
+  const c = cities.find((x) => x.id === asked) ?? cities.find((x) => x.id === saved);
   if (c) { setCity(c); return; }
   whenHome(async () => {
     if (await denied()) { openPicker(); return; }
