@@ -33,7 +33,9 @@ export function androidIntentUrl(httpsUrl) {
   const u = new URL(httpsUrl);
   // An intent URI cannot carry a #fragment, so the post travels as ?p=<id>; the router turns it back into #/p/<id>.
   const post = /^#\/p\/([^/]+)$/.exec(u.hash);
-  if (post) u.searchParams.set('p', decodeURIComponent(post[1]));
+  if (post) {
+    try { u.searchParams.set('p', decodeURIComponent(post[1])); } catch { /* malformed %-escape: plain page URL, no post id */ }
+  }
   const rest = `${u.host}${u.pathname}${u.search}`;
   return `intent://${rest}#Intent;scheme=${u.protocol.replace(':', '')};action=android.intent.action.VIEW;S.browser_fallback_url=${encodeURIComponent(httpsUrl)};end`;
 }

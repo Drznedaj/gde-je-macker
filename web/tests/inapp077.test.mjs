@@ -55,6 +55,14 @@ test('external page url keeps utm_source, language and the post, never a token',
   assert.ok(!m.includes('secret'));
 });
 
+test('android intent link survives a malformed post id', () => {
+  const https = 'https://gdejemacker.rs/?lang=en#/p/%E0';
+  let i;
+  assert.doesNotThrow(() => { i = androidIntentUrl(https); });
+  assert.ok(i.startsWith('intent://gdejemacker.rs/?lang=en#Intent;'));
+  assert.ok(!i.includes('&p='));
+});
+
 test('android intent link has an https fallback and carries the post as ?p=', () => {
   const https = 'https://gdejemacker.rs/?utm_source=instagram&lang=en#/p/abc-1';
   const i = androidIntentUrl(https);
