@@ -336,8 +336,8 @@ func (s *shareHandler) writePage(w http.ResponseWriter, status int, d pageData) 
 func (s *shareHandler) notFound(w http.ResponseWriter) {
 	const gen = "Besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji."
 	s.writePage(w, http.StatusNotFound, pageData{
-		Title: "Oglas nije dostupan", Heading: "Ovaj oglas više nije dostupan",
-		Para:    "Možda je ljubimac pronađen ili je oglas istekao.",
+		Title: "Ovaj oglas trenutno nije dostupan", Heading: "Ovaj oglas trenutno nije dostupan",
+		Para:    "Možda još čeka proveru, ljubimac je pronađen ili je oglas istekao.",
 		OGTitle: "Gde je Mačker", OGDesc: gen, Desc: gen,
 		URL: s.siteURL + "/", Image: s.siteURL + "/img/og-image.png", ImgW: shareImgW, ImgH: shareImgH,
 		Alt:  "Gde je Mačker: mapa nestalih i pronađenih ljubimaca u Srbiji",
