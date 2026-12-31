@@ -26,7 +26,10 @@ function fire() {
   if (location.hash === last) return;
   last = location.hash;
   const r = parseRoute(location.hash);
-  if (r !== undefined) handler(r);
+  if (r !== undefined) {
+    handler(r);
+    window.dispatchEvent(new Event('gjm:route')); // story 091: lets the location flow see "back at the home"
+  }
 }
 
 export function initRouter(onRoute) {

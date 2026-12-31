@@ -175,6 +175,16 @@ main{position:fixed;inset:0}
 /* Chips fit at 360 px: "7 dana" must not be cut off */
 @media (max-width:400px){.chips{gap:4px}.chip{padding:0 8px}}
 
+/* ---- Story 091: a post link starts as the post skeleton, never the home ---- */
+#boot-skel{display:none}
+html.boot-post #boot-skel{display:flex}
+html.boot-post #sheet,html.boot-post .actions,html.boot-post .chips{visibility:hidden}
+@media (max-width:767px){html.boot-post .chrome{visibility:hidden}}
+.skel-line{display:block;height:1em;border-radius:6px;background:var(--surface-2)}
+.skel-line.w30{width:30%}.skel-line.w45{width:45%}.skel-line.w60{width:60%}.skel-line.w80{width:80%}
+.pp-skel .pp-body{gap:12px}
+.pp-skel .pp-body .skel-line:nth-child(2){height:1.4em}
+
 /* ---- Post page (story 031) ---- */
 .post-page{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:var(--surface);color:var(--text)}
 .post-page [hidden],.post-page[hidden]{display:none!important}
