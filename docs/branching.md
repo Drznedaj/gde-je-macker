@@ -14,7 +14,10 @@
 - Sign off every commit (`git commit -s`, DCO). Keep commits small; several per story is normal.
 
 ## Who does what
-Automated with `/story <story-id>` (see `.claude/commands/story.md`): dev agent branches, commits and pushes; PR is opened with `gh`; qa and reviewer agents post PASS/FAIL verdicts as PR comments; the PR auto-merges (squash) when both pass and required checks are green. PRs touching sensitive paths (migrations, CI, agent config, radius config, ADRs, token/photo/contact handling) get the `needs-human` label and wait for the owner. The owner spot-checks merged PRs at sprint end. needs-human PRs don't block other stories; only stories that depend on them wait."
+Automated with `/story <story-id>` (see `.claude/commands/story.md`): dev agent branches, commits and pushes; PR is opened with `gh`; qa and reviewer agents post PASS/FAIL verdicts as PR comments; small PRs (bug fixes, texts, styling, tests, docs, small polish of something that exists) merge by agent (`gh pr merge <n> --auto --squash`) when all verdicts PASS and required checks are green. A merge to `main` is a release. Big PRs get the `needs-human` label and only the owner merges them: the diff touches `migrations/`, `deploy/`, `.github/`, `.claude/`, `.mcp.json`, `CLAUDE.md`, `LICENSE`, `config/radius.yaml` or `docs/adr/`; code for manage tokens, admin login, photo storage, contact/message data, alert sending, moderation or statistics; a new or removed feature; a breaking API change; a new dependency; or a verdict that is not PASS. In doubt: big. A story may say "Merge: owner" but may not make a big PR small. A PR that changes `web/**` without a ui-qa PASS never merges by agent. needs-human PRs don't block other stories; only stories that depend on them wait.
+
+## Migrations
+Production is live: `migrations/0001_init.sql` never changes, and every schema change is a new `NNNN_*.sql` file (see docs/deploy.md, "Schema compatibility rule").
 
 Max two fix rounds per story; after that the PM (chat) re-scopes the story. Releases are tags (`vX.Y.Z`) on `main`.
 
