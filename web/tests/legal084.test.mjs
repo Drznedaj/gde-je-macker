@@ -159,7 +159,7 @@ test('facts on the page match the code constants they describe', () => {
   const postsStore = read('../../server/internal/posts/store.go');
   assert.match(postsStore, /RetentionPeriod = 14 \* 24 \* time\.Hour/); // "14 days after it ends"
   assert.match(postsStore, /DefaultLifetime = 30 \* 24 \* time\.Hour/); // "a post lasts 30 days"
-  assert.match(postsStore, /func round3\(f float64\) float64 \{ return math\.Round\(f\*1000\) \/ 1000 \}/); // "about 100 m"
+  assert.match(postsStore, /func round3\(f float64\) float64 \{\n\tr := math\.Floor\(math\.Abs\(f\)\*1000\+0\.5\) \/ 1000/); // "about 100 m" (3 decimals)
   assert.match(read('../../server/internal/push/subscriptions.go'), /SubscriptionMaxAge = 60 \* 24 \* time\.Hour/); // "60 days"
   assert.match(read('../../server/internal/posts/handler.go'), /OrphanPhotoAge = time\.Hour/); // "about 1 hour"
   assert.match(read('../../deploy/backup.sh'), /Keeps 14 daily and 8 weekly/); // "14 daily and 8 weekly copies"
