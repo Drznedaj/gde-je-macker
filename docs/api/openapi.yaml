@@ -456,6 +456,65 @@ paths:
               schema: { $ref: "#/components/schemas/AdminQueue" }
         "401": { description: Missing or wrong admin token }
         "429": { description: Rate limited or blocked (Retry-After in seconds) }
+  /stats:
+    post:
+      summary: Count anonymous site events (a small batch from the fixed list)
+      description: >
+        Anonymous usage counting (ADR 0010, docs/stats.md). Send with `navigator.sendBeacon` or `fetch` with `keepalive`
+        (`Content-Type: text/plain` or `application/json`); the page ignores every answer. Only the fixed event list is
+        accepted and the whole batch is refused (400) if one entry is not on it. Events from visitors who send
+        `Sec-GPC: 1` or `DNT: 1`, from obvious bots and from clients without a user agent are answered 204 but not counted.
+        Nothing about the client is stored; only daily totals. Limits: 2 KB body, 20 events, 30 requests per minute per client.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatsBatch" }
+          text/plain:
+            schema: { $ref: "#/components/schemas/StatsBatch" }
+      responses:
+        "204": { description: Accepted (or deliberately ignored) }
+        "400": { description: "Not valid JSON, empty, too many events, or an event or dimension not on the fixed list" }
+        "413": { description: Body larger than 2 KB }
+        "429": { description: Rate limited (Retry-After in seconds) }
+  /admin/stats:
+    get:
+      tags: [admin]
+      summary: Site statistics for the last 7, 30 or 90 days (owner only)
+      description: >
+        Daily visitors and page opens, totals per event and dimension, and a few numbers from existing data. Visitors are
+        counted per day only (`visitors_sum` is the sum of daily visitors, not unique people); `restarted_days` lists days
+        on which a server restart may have counted some people twice. City counts of 1 to 4 have `n: null` and `label: "<5"`.
+        Same login, token and rate limits as the queue.
+      security: [ { adminToken: [] } ]
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, enum: [7, 30, 90], default: 30 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminStats" }
+        "400": { description: "days is not 7, 30 or 90" }
+        "401": { description: Missing or wrong admin token }
+        "429": { description: Rate limited or blocked }
+  /admin/stats.csv:
+    get:
+      tags: [admin]
+      summary: CSV export of the daily totals (owner only)
+      description: Columns `day,event,dim,count` (one row per day, event and dimension). City counts of 1 to 4 are written as `<5`. Fetch with the token header and save the result as a blob.
+      security: [ { adminToken: [] } ]
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, enum: [7, 30, 90], default: 30 } }
+      responses:
+        "200":
+          description: CSV
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { description: "days is not 7, 30 or 90" }
+        "401": { description: Missing or wrong admin token }
+        "429": { description: Rate limited or blocked }
   /admin/media/{file}:
     get:
       tags: [admin]
@@ -708,6 +767,78 @@ components:
         post_id: { type: string, format: uuid }
         body: { type: string }
         created_at: { type: string, format: date-time }
+    StatsBatch:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [e]
+            properties:
+              e:
+                type: string
+                enum: [page_open, device, lang, source, post_opened, filter_used, city_picked, post_shared, poster_opened, message_sent,
+                       post_started, post_step2, post_step3, post_published, post_failed,
+                       alert_dialog_opened, alert_on, alert_off, alert_blocked, alert_unsupported]
+              d:
+                type: string
+                description: >
+                  Dimension. device: phone or desktop. lang: sr-Latn, sr-Cyrl or en. source: direct, google, instagram, facebook,
+                  tiktok, viber or other. post_started, post_step2, post_step3, post_published, post_failed: lost or found.
+                  city_picked: the city id from cities.json (`^[a-z0-9-]{2,40}$`). Omit for every other event.
+    AdminStats:
+      type: object
+      required: [days, from, to, daily, visitors_sum, events, city_picked_total, existing, restarted_days]
+      properties:
+        days: { type: integer }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        daily:
+          type: array
+          items:
+            type: object
+            required: [day, visitors, page_opens, restarted]
+            properties:
+              day: { type: string, format: date }
+              visitors: { type: integer }
+              page_opens: { type: integer }
+              restarted: { type: boolean }
+        visitors_sum: { type: integer }
+        events:
+          type: object
+          description: Event name -> dimension totals (dim is "" for events without a dimension).
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              required: [dim, n, label]
+              properties:
+                dim: { type: string }
+                n: { type: integer, nullable: true, description: "null when hidden (city counts 1 to 4)" }
+                label: { type: string, description: 'The count as text, or "<5"' }
+        city_picked_total:
+          type: object
+          description: 'All city picks together. Label "<5" below 5; "N+" (only the visible cities) when the hidden cities add up to 1 to 4, so a hidden city cannot be found by subtraction.'
+          required: [dim, n, label]
+          properties:
+            dim: { type: string }
+            n: { type: integer, nullable: true }
+            label: { type: string }
+        existing:
+          type: object
+          required: [active_alert_registrations, active_posts, posts_waiting_for_review, reunited_total]
+          properties:
+            active_alert_registrations: { type: integer }
+            active_posts: { type: integer }
+            posts_waiting_for_review: { type: integer }
+            reunited_total: { type: integer }
+        restarted_days:
+          type: array
+          items: { type: string, format: date }
     AdminQueue:
       type: object
       required: [posts, messages, waiting_for_ai]

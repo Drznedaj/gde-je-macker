@@ -9,6 +9,7 @@ import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 import { initAlerts } from './alerts.js';
+import { initStats, track } from './stats.js';
 import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
 const $ = (id) => document.getElementById(id);
@@ -228,6 +229,7 @@ async function onRoute(r) {
   const p = await postPage.open(r.id);
   if (mine !== routeSeq || !postOpen) return;
   postShownId = p ? r.id : null;
+  if (p) track('post_opened');
   if (r.poster && p) await poster.open(r.id);
   // Deep link to a post outside the current view: bring the map to it.
   if (p && map && !map.getBounds().contains([p.last_seen_point.lon, p.last_seen_point.lat])) map.jumpTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: 15 });
@@ -324,6 +326,7 @@ function applyBrand() {
 }
 
 function init() {
+  initStats();
   applyBrand();
   $('mock-badge').hidden = !MOCK;
   paintLangBtn();
@@ -343,6 +346,7 @@ function init() {
     const key = b.dataset.chip;
     b.setAttribute('aria-pressed', String(chips[key]));
     b.addEventListener('click', () => {
+      track('filter_used');
       chips[key] = !chips[key];
       if (!chips.lost && !chips.found) chips.lost = chips.found = true; // turning the last kind off means "both"
       for (const c of document.querySelectorAll('.chip')) c.setAttribute('aria-pressed', String(chips[c.dataset.chip]));

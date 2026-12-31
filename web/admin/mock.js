@@ -30,3 +30,27 @@ export async function mockDecide(kind, id, verdict) {
   if (!['approve', 'reject'].includes(verdict)) throw { status: 422 };
   return { id, moderation: verdict === 'approve' ? 'approved' : 'rejected' };
 }
+
+// Fake statistics shaped like GET /admin/stats (mock mode only).
+export function mockStats(days) {
+  const daily = Array.from({ length: days }, (_, i) => {
+    const d = new Date(Date.UTC(2026, 11, 30) - (days - 1 - i) * 86400000).toISOString().slice(0, 10);
+    const v = 20 + ((i * 7) % 23);
+    return { day: d, visitors: v, page_opens: v * 2, restarted: i === 3 };
+  });
+  const row = (dim, n) => ({ dim, n, label: String(n) });
+  const by = (name, a, b) => ({ [name]: [row("lost", a), row("found", b)] });
+  return {
+    days, from: daily[0].day, to: daily[days - 1].day, daily, visitors_sum: daily.reduce((s, x) => s + x.visitors, 0),
+    restarted_days: [daily[3].day],
+    city_picked_total: { dim: "", n: 60, label: "60" }, // 30 + 12 + 7 + the hidden cities (11), as the server sums them
+    events: {
+      source: [row("direct", 120), row("google", 80), row("facebook", 40), row("viber", 12)],
+      post_opened: [row("", 300)], filter_used: [row("", 50)], post_shared: [row("", 20)], poster_opened: [row("", 8)], message_sent: [row("", 5)],
+      city_picked: [row("beograd", 30), row("novi-sad", 12), row("nis", 7), { dim: "kragujevac", n: null, label: "<5" }, { dim: "subotica", n: null, label: "<5" }],
+      ...by("post_started", 40, 10), ...by("post_step2", 30, 8), ...by("post_step3", 24, 7), ...by("post_published", 20, 6), ...by("post_failed", 2, 0),
+      alert_dialog_opened: [row("", 60)], alert_on: [row("", 25)], alert_off: [row("", 3)], alert_blocked: [row("", 6)], alert_unsupported: [row("", 9)],
+    },
+    existing: { active_alert_registrations: 25, active_posts: 14, posts_waiting_for_review: 1, reunited_total: 7 },
+  };
+}
