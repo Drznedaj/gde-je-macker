@@ -64,5 +64,14 @@ export const dayLabel = (iso) => String(iso).split('-').reverse().slice(0, 2).ma
 /** "2026-12-30" -> "30.12.2026." (the Serbian form used in text and tables). */
 export const fmtDate = (iso) => String(iso).split('-').reverse().join('.') + '.';
 
+/** Parts of the totals sentence after the bold number. {date} parts are shown with fmtDate, which already ends the sentence with a full stop. */
+export const totalsParts = (opens, from, to) => [` posetilaca (zbir dnevnih posetilaca), ${opens} otvaranja stranice, od `, { date: from }, ' do ', { date: to }];
+
+/** Dates joined with ", " as parts; the last date's own full stop ends the sentence. */
+export const dateListParts = (days) => days.flatMap((x, i) => (i ? [', ', { date: x }] : [{ date: x }]));
+
+/** Serbian Latin name of a city id from the app's city list (data/cities.json); an unknown id is returned as it is. */
+export const cityName = (id, list) => (Array.isArray(list) ? list.find((c) => c.id === id)?.name : null) ?? id;
+
 /** Text of the city total from the server: "<5", "N+" or the number; "0" when the server sent none. */
 export const cityTotalText = (d) => (d?.city_picked_total ? String(d.city_picked_total.label ?? d.city_picked_total.n ?? 0) : '0');

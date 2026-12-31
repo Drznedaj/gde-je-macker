@@ -1,5 +1,10 @@
 // Statistika tab: anonymous daily totals (story 078). DOM calls only, no library, no inline script or style.
-import { DAYS, USE_LABEL, STEP_LABEL, ALERT_LABEL, KIND_LABEL, countText, stepRows, sourceRows, chartBars, dayLabel, fmtDate, cityTotalText } from './stats-logic.js';
+import { DAYS, USE_LABEL, STEP_LABEL, ALERT_LABEL, KIND_LABEL, countText, stepRows, sourceRows, chartBars, dayLabel, fmtDate, cityTotalText, totalsParts, dateListParts, cityName } from './stats-logic.js';
+
+// The app's own city list (web/data/cities.json), loaded once; [] if it cannot be read (ids are then shown as they are).
+let cityNames = [];
+const citiesLoaded = fetch(new URL('../data/cities.json', import.meta.url)).then((r) => r.json()).then((l) => { cityNames = l; }, () => {});
+const parts = (ps) => ps.map((x) => (typeof x === 'string' ? x : dateSpan(x.date)));
 
 const NS = 'http://www.w3.org/2000/svg';
 const W = 600;
@@ -65,13 +70,12 @@ function render(box, d) {
   const opens = (d.daily ?? []).reduce((a, x) => a + x.page_opens, 0);
   const kids = [];
   const totals = el('p', 'stat-total');
-  totals.append(el('strong', null, String(sum)), ` posetilaca (zbir dnevnih posetilaca), ${opens} otvaranja stranice, od `, dateSpan(d.from), ' do ', dateSpan(d.to), '.');
+  totals.append(el('strong', null, String(sum)), ...parts(totalsParts(opens, d.from, d.to)));
   kids.push(totals);
   kids.push(el('p', 'meta', 'Zbir dnevnih posetilaca nije broj različitih osoba: ista osoba koja dođe dva dana računa se dvaput. Broj različitih osoba za nedelju ili mesec se ne prati namerno.'));
   if (d.restarted_days?.length) {
     const p = el('p', 'meta', 'Dani sa restartom servera (mogući duplikati): ');
-    d.restarted_days.forEach((x, i) => p.append(i ? ', ' : '', dateSpan(x)));
-    p.append('.');
+    p.append(...parts(dateListParts(d.restarted_days)));
     kids.push(p);
   }
   kids.push(chart(d.daily));
@@ -88,7 +92,7 @@ function render(box, d) {
   kids.push(el('h3', null, 'Korišćenje'));
   kids.push(table('Korišćenje', ['Radnja', 'Broj'], Object.entries(USE_LABEL).map(([k, l]) => [l, k === 'city_picked' ? cityTotalText(d) : countText(ev, k)])));
   const cities = (ev.city_picked ?? []).slice().sort((a, b) => (b.n ?? 0) - (a.n ?? 0));
-  if (cities.length) kids.push(table('Izabrani gradovi (1 do 4 se prikazuje kao "<5")', ['Grad', 'Broj'], cities.map((c) => [c.dim, c.label ?? String(c.n)])));
+  if (cities.length) kids.push(table('Izabrani gradovi (1 do 4 se prikazuje kao "<5")', ['Grad', 'Broj'], cities.map((c) => [cityName(c.dim, cityNames), c.label ?? String(c.n)])));
 
   for (const kind of ['lost', 'found']) {
     kids.push(el('h3', null, `Objavljivanje: ${KIND_LABEL[kind].toLowerCase()}`));
@@ -119,6 +123,7 @@ export function mountStats(ctx) {
     ctx.setStatus('');
     try {
       const d = ctx.mock ? ctx.mockStats(days()) : await (await ctx.api(`/stats?days=${days()}`)).json();
+      await citiesLoaded;
       render(ctx.box, d);
     } catch (e) {
       if (e.noToken) { ctx.setStatus('Unesi token (dugme Osveži).'); return; }

@@ -74,13 +74,28 @@ export function kosovoLabelExpr(group, lang, names) {
 
 // Keeps label layers in sync with the language and with the Cyrillic names visible in the tiles.
 // Call update() after a language change (no reload needed). setKosovo(names) shows the Kosovo twin layers.
-export function attachLabels(map, spec, getLang) {
+// What the main map's helper knows, so small maps (post form, mini map, alert spot) can get the same labels.
+const shared = { spec: null, kosovo: null };
+
+// Gives a small map (copied from the main map's style) the same label handling as the main map.
+// Returns a stop function (also runs on map 'remove'), or null when the main map has no basemap spec.
+export function attachSmallLabels(map, getLang) {
+  if (!shared.spec || !map) return null;
+  const l = attachLabels(map, shared.spec, getLang, true);
+  if (shared.kosovo) l.setKosovo(shared.kosovo);
+  map.once('load', () => l.update());
+  map.once('remove', l.stop);
+  return l.stop;
+}
+
+export function attachLabels(map, spec, getLang, small = false) {
   const layers = spec?.labelLayers || [];
   const srcLayers = [...new Set(layers.map((id) => spec.layers.find((l) => l.id === id)?.['source-layer']).filter(Boolean))];
   const table = new Map();
   let shown = 0;
   let timer = 0;
   let kosovo = null;
+  let stopped = false;
   const cache = new Map();
   const kosovoField = (id) => {
     const key = `${KOSOVO_GROUPS[id]}/${getLang()}`;
@@ -88,6 +103,7 @@ export function attachLabels(map, spec, getLang) {
     return cache.get(key);
   };
   const apply = () => {
+    if (stopped) return;
     for (const id of layers) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-field', labelExpr(getLang(), table));
     if (kosovo) {
       for (const id of layers) {
@@ -110,13 +126,24 @@ export function attachLabels(map, spec, getLang) {
     }
     if (table.size !== shown) apply();
   };
-  const later = () => { clearTimeout(timer); timer = setTimeout(scan, 120); };
-  map.on('sourcedata', (e) => { if (e.sourceId === SRC && e.isSourceLoaded) later(); });
+  if (!small) shared.spec = spec;
+  const later = () => { if (stopped) return; clearTimeout(timer); timer = setTimeout(scan, 120); };
+  const onData = (e) => { if (e.sourceId === SRC && e.isSourceLoaded) later(); };
+  map.on('sourcedata', onData);
   map.on('moveend', later);
   return {
-    update() { apply(); scan(); },
+    update() { if (!stopped) { apply(); scan(); } },
+    // Stops the helper: no timer, no listeners (call when a small map is removed).
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      try { map.off('sourcedata', onData); map.off('moveend', later); } catch { /* map already removed */ }
+    },
     // names: the parsed kosovo-names.json. Until this is called (or if it never is), the Kosovo labels stay hidden.
     setKosovo(names) {
+      if (stopped) return;
+      if (!small) shared.kosovo = names;
       kosovo = names;
       cache.clear();
       // isStyleLoaded() is false while tiles load, so test for the layers themselves.
