@@ -72,7 +72,7 @@
 		#  - style-src 'self': only <link rel=stylesheet>; JS sets styles through element.style
 		#    (CSSOM), which CSP allows. No <style> tags, no style="" attributes in the markup.
 		#  - worker-src/child-src blob:: MapLibre GL starts its tile worker from a blob: URL.
-		#  - img-src data: blob:: the data: favicon, and photo previews made with URL.createObjectURL.
+		#  - img-src data: blob:: photo previews made with URL.createObjectURL.
 		#  - connect-src 'self': the API, the pmtiles file, style JSON and glyphs are all same origin.
 		#  - font-src 'self': Inter is self-hosted; no external fonts or CDNs.
 		#  - Outbound share/attribution links are plain <a> navigation, which CSP does not restrict.
