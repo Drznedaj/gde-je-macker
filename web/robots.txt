@@ -1,0 +1,8 @@
+# /api/ is deliberately NOT disallowed: Google has to fetch /api/v1/posts to render the list on the
+# home page. Caddy sends "X-Robots-Tag: noindex" on every /api/* answer instead, which keeps the
+# JSON, single posts and photos out of the index (a Disallow would also hide that header).
+User-agent: *
+Allow: /
+Disallow: /admin/
+
+Sitemap: https://gdejemacker.rs/sitemap.xml

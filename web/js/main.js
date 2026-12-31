@@ -321,7 +321,7 @@ function onLocation({ quiet }) {
 
 function applyBrand() {
   const name = BRAND.appName[getLang()] ?? BRAND.appName.en;
-  document.title = name;
+  document.title = BRAND.title[getLang()] ?? BRAND.title.en;
   $('brand').textContent = name;
 }
 

@@ -3,30 +3,50 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gde je Mačker</title>
-<link rel="icon" href="data:,">
+<title>Nestali i pronađeni psi i mačke u Srbiji | Gde je Mačker</title>
+<meta name="description" content="Besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji. Objavite oglas bez naloga i prijave, a ljudi u blizini dobijaju obaveštenje.">
+<link rel="canonical" href="https://gdejemacker.rs/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Gde je Mačker">
+<meta property="og:locale" content="sr_RS">
+<meta property="og:url" content="https://gdejemacker.rs/">
+<meta property="og:title" content="Nestali i pronađeni psi i mačke u Srbiji | Gde je Mačker">
+<meta property="og:description" content="Besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji. Objavite oglas bez naloga i prijave, a ljudi u blizini dobijaju obaveštenje.">
+<meta property="og:image" content="https://gdejemacker.rs/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Gde je Mačker: mapa nestalih i pronađenih ljubimaca u Srbiji">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Nestali i pronađeni psi i mačke u Srbiji | Gde je Mačker">
+<meta name="twitter:description" content="Besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji. Objavite oglas bez naloga i prijave, a ljudi u blizini dobijaju obaveštenje.">
+<meta name="twitter:image" content="https://gdejemacker.rs/img/og-image.png">
+<meta name="twitter:image:alt" content="Gde je Mačker: mapa nestalih i pronađenih ljubimaca u Srbiji">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Gde je Mačker","url":"https://gdejemacker.rs/","inLanguage":"sr-Latn"}</script>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<a class="skip" href="#list-panel" data-i18n="skip">Skip to content</a>
+<a class="skip" href="#list-panel" data-i18n="skip">Preskoči na sadržaj</a>
+<p class="sr-only" data-i18n="intro">Gde je Mačker je besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji. Nestao vam je ljubimac ili ste pronašli tuđeg? Objavite oglas sa fotografijom i mestom na mapi, bez naloga i bez prijave. Ljudi u blizini mogu da dobiju obaveštenje.</p>
 <div class="chrome">
   <header class="searchbar">
     <div class="brandbox">
-      <h1 id="brand"></h1>
-      <p id="area" data-i18n="tagline"></p>
+      <h1 id="brand">Gde je Mačker</h1>
+      <p id="area" data-i18n="tagline">Mapa izgubljenih i pronađenih ljubimaca</p>
     </div>
-    <span id="mock-badge" class="badge" hidden data-i18n="mock"></span>
-    <button id="lang-btn" type="button" class="langbtn"></button>
+    <span id="mock-badge" class="badge" hidden data-i18n="mock">Demo podaci</span>
+    <button id="lang-btn" type="button" class="langbtn">SR</button>
   </header>
   <div class="chips" role="group" aria-label="Filters" data-i18n-label="filters">
-    <button type="button" class="chip" data-chip="lost" aria-pressed="true" data-i18n="chip.lost"></button>
-    <button type="button" class="chip" data-chip="found" aria-pressed="false" data-i18n="chip.found"></button>
-    <button type="button" class="chip" data-chip="dog" aria-pressed="false" data-i18n="chip.dog"></button>
-    <button type="button" class="chip" data-chip="cat" aria-pressed="false" data-i18n="chip.cat"></button>
-    <button type="button" class="chip" data-chip="days7" aria-pressed="false" data-i18n="chip.days7"></button>
+    <button type="button" class="chip" data-chip="lost" aria-pressed="true" data-i18n="chip.lost">Nestali</button>
+    <button type="button" class="chip" data-chip="found" aria-pressed="false" data-i18n="chip.found">Pronađeni</button>
+    <button type="button" class="chip" data-chip="dog" aria-pressed="false" data-i18n="chip.dog">Psi</button>
+    <button type="button" class="chip" data-chip="cat" aria-pressed="false" data-i18n="chip.cat">Mačke</button>
+    <button type="button" class="chip" data-chip="days7" aria-pressed="false" data-i18n="chip.days7">7 dana</button>
   </div>
 </div>
 <main>
@@ -36,8 +56,8 @@
       <button id="sheet-grab" type="button" class="grab" aria-expanded="false" aria-controls="list-panel" data-i18n-label="sheet.toggle"><span class="handle" aria-hidden="true"></span></button>
       <div class="sheet-title">
         <p id="status" role="status" aria-live="polite"></p>
-        <span class="sort" data-i18n="sheet.sort"></span>
-        <button id="sheet-close" type="button" class="sheet-close" hidden data-i18n="sheet.close"></button>
+        <span class="sort" data-i18n="sheet.sort">Najnovije</span>
+        <button id="sheet-close" type="button" class="sheet-close" hidden data-i18n="sheet.close">Zatvori listu</button>
       </div>
     </div>
     <aside id="list-panel" tabindex="-1">
@@ -46,10 +66,10 @@
   </section>
 </main>
 <nav class="actions" aria-label="Report" data-i18n-label="actions">
-  <button id="act-lost" type="button" class="primary" data-i18n="action.lost"></button>
-  <button id="act-found" type="button" data-i18n="action.found"></button>
+  <button id="act-lost" type="button" class="primary" data-i18n="action.lost">Nestao mi je ljubimac</button>
+  <button id="act-found" type="button" data-i18n="action.found">Našao sam</button>
 </nav>
-<button id="new-post" type="button" hidden data-i18n="post.new"></button>
+<button id="new-post" type="button" hidden data-i18n="post.new">Prijavi ljubimca</button>
 <button id="tab-map" type="button" hidden></button>
 <dialog id="post-dlg" class="wiz" aria-labelledby="pf-title">
   <form id="post-form" novalidate>
@@ -66,74 +86,74 @@
       <section id="wz-1" data-step="1">
         <fieldset class="seg-set" id="pf-kind" hidden>
           <div class="seg">
-            <label><input type="radio" name="kind" value="lost" checked><span data-i18n="kind.lost"></span></label>
-            <label><input type="radio" name="kind" value="found"><span data-i18n="kind.found"></span></label>
+            <label><input type="radio" name="kind" value="lost" checked><span data-i18n="kind.lost">Izgubljen</span></label>
+            <label><input type="radio" name="kind" value="found"><span data-i18n="kind.found">Pronađen</span></label>
           </div>
         </fieldset>
         <fieldset class="seg-set">
-          <legend data-i18n="species"></legend>
+          <legend data-i18n="species">Vrsta životinje</legend>
           <div class="seg">
-            <label><input type="radio" name="species" value="dog" checked><span data-i18n="species.dog"></span></label>
-            <label><input type="radio" name="species" value="cat"><span data-i18n="species.cat"></span></label>
+            <label><input type="radio" name="species" value="dog" checked><span data-i18n="species.dog">Pas</span></label>
+            <label><input type="radio" name="species" value="cat"><span data-i18n="species.cat">Mačka</span></label>
           </div>
         </fieldset>
         <fieldset class="seg-set">
-          <legend data-i18n="post.photos"></legend>
-          <label class="addphoto" for="photo-input"><span data-i18n="wiz.add_photos"></span>
+          <legend data-i18n="post.photos">Fotografije</legend>
+          <label class="addphoto" for="photo-input"><span data-i18n="wiz.add_photos">Dodaj fotografije</span>
             <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp" multiple aria-describedby="h-photos e-photos"></label>
-          <small id="h-photos" data-i18n="post.photos_hint"></small>
+          <small id="h-photos" data-i18n="post.photos_hint">Najviše 10 fotografija. Smanjuju se na vašem uređaju pre slanja.</small>
           <span id="e-photos" class="err" role="alert"></span>
           <ul id="photo-list" class="thumbs"></ul>
         </fieldset>
       </section>
       <section id="wz-2" data-step="2" hidden>
-        <p class="wz-lead" data-i18n="post.where"></p>
+        <p class="wz-lead" data-i18n="post.where">Gde je ljubimac poslednji put viđen?</p>
         <div id="wz-map" class="wz-map" role="application" data-i18n-label="wiz.map_label"></div>
         <div class="row wz-maprow">
-          <button type="button" id="wz-locate" data-i18n="wiz.my_location"></button>
+          <button type="button" id="wz-locate" data-i18n="wiz.my_location">Moja lokacija</button>
           <span id="pin-text" role="status"></span>
         </div>
-        <small data-i18n="wiz.map_hint"></small>
+        <small data-i18n="wiz.map_hint">Dodirnite mapu da postavite pin. Možete ga prevući.</small>
         <span id="e-pin" class="err" role="alert"></span>
-        <label><span data-i18n="last_seen"></span>
+        <label><span data-i18n="last_seen">Viđen/a</span>
           <input type="datetime-local" name="last_seen_at" aria-describedby="e-when"></label>
         <span id="e-when" class="err" role="alert"></span>
       </section>
       <section id="wz-3" data-step="3" hidden>
-        <label><span data-i18n="name"></span>
+        <label><span data-i18n="name">Ime (nije obavezno)</span>
           <input name="name" maxlength="80" autocomplete="off" aria-describedby="e-name"></label>
         <span id="e-name" class="err" role="alert"></span>
         <div class="grid3">
-          <label><span data-i18n="sex"></span>
-            <select name="sex"><option value="unknown" data-i18n="sex.unknown"></option><option value="male" data-i18n="sex.male"></option><option value="female" data-i18n="sex.female"></option></select></label>
-          <label><span data-i18n="neutered"></span>
-            <select name="neutered"><option value="unknown" data-i18n="unknown"></option><option value="yes" data-i18n="yes"></option><option value="no" data-i18n="no"></option></select></label>
-          <label><span data-i18n="goes_outside"></span>
-            <select name="goes_outside"><option value="unknown" data-i18n="unknown"></option><option value="yes" data-i18n="yes"></option><option value="no" data-i18n="no"></option></select></label>
+          <label><span data-i18n="sex">Pol</span>
+            <select name="sex"><option value="unknown" data-i18n="sex.unknown">Nepoznato</option><option value="male" data-i18n="sex.male">Muški</option><option value="female" data-i18n="sex.female">Ženski</option></select></label>
+          <label><span data-i18n="neutered">Kastriran/sterilisana</span>
+            <select name="neutered"><option value="unknown" data-i18n="unknown">Nepoznato</option><option value="yes" data-i18n="yes">Da</option><option value="no" data-i18n="no">Ne</option></select></label>
+          <label><span data-i18n="goes_outside">Izlazi napolje</span>
+            <select name="goes_outside"><option value="unknown" data-i18n="unknown">Nepoznato</option><option value="yes" data-i18n="yes">Da</option><option value="no" data-i18n="no">Ne</option></select></label>
         </div>
-        <label><span data-i18n="description"></span>
+        <label><span data-i18n="description">Opis</span>
           <textarea name="description" rows="4" maxlength="2000" aria-describedby="e-description"></textarea></label>
         <span id="e-description" class="err" role="alert"></span>
-        <label><span data-i18n="post.contact"></span>
+        <label><span data-i18n="post.contact">Kontakt (nije obavezno)</span>
           <input name="contact" maxlength="200" autocomplete="off" aria-describedby="e-contact h-contact"></label>
-        <small id="h-contact" data-i18n="post.contact_public"></small>
+        <small id="h-contact" data-i18n="post.contact_public">Nije obavezno. Ako upišete kontakt, biće javno prikazan uz oglas. Oni koji nađu ljubimca uvek mogu da vam pišu privatnom porukom, čak i bez kontakta.</small>
         <span id="e-contact" class="err" role="alert"></span>
-        <h3 class="wz-review-h" data-i18n="wiz.review"></h3>
+        <h3 class="wz-review-h" data-i18n="wiz.review">Pregled</h3>
         <dl id="wz-review" class="wz-review"></dl>
       </section>
       <section id="wz-done" data-step="done" hidden>
-        <p class="wz-ok" data-i18n="wiz.published"></p>
-        <p data-i18n="token.warn"></p>
-        <label><span data-i18n="token.link"></span> <input id="tk-link" readonly></label>
-        <div class="row"><button type="button" id="tk-copy" data-i18n="token.copy"></button></div>
+        <p class="wz-ok" data-i18n="wiz.published">Objavljeno. Sada sačuvajte link za upravljanje.</p>
+        <p data-i18n="token.warn">Ovaj link je jedini način da izmenite, obnovite ili zatvorite oglas. Prikazuje se samo jednom. Sačuvajte ga sada (kopirajte ga ili pošaljite sebi). Ko ima link, može da upravlja oglasom.</p>
+        <label><span data-i18n="token.link">Link za upravljanje</span> <input id="tk-link" readonly></label>
+        <div class="row"><button type="button" id="tk-copy" data-i18n="token.copy">Kopiraj link</button></div>
         <p id="tk-msg" role="status"></p>
       </section>
     </div>
     <footer class="wz-foot">
-      <button type="button" id="wz-back" data-i18n="wiz.back"></button>
-      <button type="button" id="wz-next" class="primary" data-i18n="wiz.next"></button>
-      <button type="submit" id="pf-submit" class="primary" data-i18n="post.submit" hidden></button>
-      <button type="button" id="tk-done" class="primary" data-i18n="token.done" hidden></button>
+      <button type="button" id="wz-back" data-i18n="wiz.back">Nazad</button>
+      <button type="button" id="wz-next" class="primary" data-i18n="wiz.next">Dalje</button>
+      <button type="submit" id="pf-submit" class="primary" data-i18n="post.submit" hidden>Objavi</button>
+      <button type="button" id="tk-done" class="primary" data-i18n="token.done" hidden>Sačuvao/la sam link</button>
     </footer>
   </form>
 </dialog>
