@@ -9,6 +9,7 @@ import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
 import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
 import { initAlerts } from './alerts.js';
+import { chipsFromParams, toggleChip, apiKind as apiKindOf, chipSpecies as chipSpeciesOf, listKinds as listKindsOf } from './chips.js';
 import { initStats, track } from './stats.js';
 import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
@@ -276,16 +277,11 @@ function initReunited() {
 
 // Filter chips. Kind chips default to lost-only (story 027) for the map and the sheet alike. ?kind=&species=&days= in the URL seeds the chips.
 const urlParams = new URLSearchParams(location.search);
-const chips = { lost: true, found: false, dog: false, cat: false, days7: false };
-if (urlParams.has('kind')) { chips.lost = urlParams.get('kind') !== 'found'; chips.found = urlParams.get('kind') !== 'lost'; }
-if (urlParams.has('species')) { chips.dog = urlParams.get('species') === 'dog'; chips.cat = urlParams.get('species') === 'cat'; }
-if (urlParams.get('days') === '7') chips.days7 = true;
-// None or both pressed means "all" within a group.
-const pick = (a, b) => (chips[a] === chips[b] ? undefined : chips[a] ? a : b);
-const chipSpecies = () => pick('dog', 'cat');
-const apiKind = () => pick('lost', 'found');
-// Kind chips always match the map: at least one is on, both on means both kinds.
-const listKinds = () => ['lost', 'found'].filter((k) => chips[k]);
+// Each chip switches only itself and all may be off; none or both on in a group means no filter (rules in chips.js).
+const chips = chipsFromParams(urlParams);
+const chipSpecies = () => chipSpeciesOf(chips);
+const apiKind = () => apiKindOf(chips);
+const listKinds = () => listKindsOf(chips);
 let sheet = null;
 
 const LANG_BTN = { 'sr-Latn': ['SR', 'Srpski (lat)'], 'sr-Cyrl': ['СР', 'Српски (ћир)'], en: ['EN', 'English'] };
@@ -347,8 +343,7 @@ function init() {
     b.setAttribute('aria-pressed', String(chips[key]));
     b.addEventListener('click', () => {
       track('filter_used');
-      chips[key] = !chips[key];
-      if (!chips.lost && !chips.found) chips.lost = chips.found = true; // turning the last kind off means "both"
+      Object.assign(chips, toggleChip(chips, key));
       for (const c of document.querySelectorAll('.chip')) c.setAttribute('aria-pressed', String(chips[c.dataset.chip]));
       load();
     });
