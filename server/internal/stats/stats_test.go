@@ -24,17 +24,25 @@ type fakeStore struct {
 	rows    []Row
 	restart []string
 	fail    bool
+	refuse  string // event name the fake "database" refuses
 }
 
-func (f *fakeStore) Save(_ context.Context, rows []Row, restart []string) error {
+func (f *fakeStore) Save(_ context.Context, rows []Row, restart []string) ([]Row, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
-		return errors.New("db down: host=" + addr)
+		return nil, errors.New("db down: host=" + addr)
 	}
-	f.rows = append(f.rows, rows...)
+	var skipped []Row
+	for _, r := range rows {
+		if f.refuse != "" && r.Event == f.refuse {
+			skipped = append(skipped, r)
+			continue
+		}
+		f.rows = append(f.rows, r)
+	}
 	f.restart = append(f.restart, restart...)
-	return nil
+	return skipped, nil
 }
 
 func (f *fakeStore) total(day, event, dim string) int64 {
