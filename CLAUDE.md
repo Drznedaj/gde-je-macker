@@ -10,7 +10,7 @@ Project: Gde je Mačker, a free open-source lost-pet map + alerts app for Serbia
 - Sightings are NOT in the MVP. The `sightings` table exists; build no UI or endpoints for it yet.
 - Stay inside your directories. Never edit files outside your story's listed scope.
 - `config/radius.yaml` is owned by the data agent; every value needs an `evidence` note.
-- **Until the first production deploy there is one migration file.** Schema changes edit `migrations/0001_init.sql` in place; never add `0002_*` or later files. Check with `make db-reset`. After the first deploy this rule ends and every change gets a new migration file.
+- **Production is live: `migrations/0001_init.sql` never changes.** Every schema change is a new `NNNN_*.sql` file (next number, in name order). Check with `make db-reset`.
 
 ## Stack
 Go (stdlib net/http or chi, pgx, sqlc, goose-style SQL migrations) · Postgres 16 + PostGIS · vanilla ES-module JS (no framework), MapLibre GL, service worker · Capacitor for native shells.
@@ -24,7 +24,7 @@ Go (stdlib net/http or chi, pgx, sqlc, goose-style SQL migrations) · Postgres 1
 6. Prefer the standard library and tiny dependencies. Use scripts, not LLM calls, for deterministic work.
 
 ## Flow
-PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA agent tests against the acceptance criteria -> reviewer (read-only) comments -> auto-merge when checks and verdicts pass, otherwise the human. Run it with `/story <story-id>` (`.claude/commands/story.md`). Production deploys are manual. Full rules: `../pm/WORKFLOW.md` and docs/branching.md. Several stories can run at once, each in its own worktree (../pm/WORKFLOW.md section 8)
+PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA agent tests against the acceptance criteria -> reviewer (read-only) comments -> agents merge small PRs when checks and verdicts pass; the owner merges big ones. Run it with `/story <story-id>` (`.claude/commands/story.md`). A merge to `main` is a release (automatic deploy, no approval step). Full rules: `../pm/WORKFLOW.md` and docs/branching.md. Several stories can run at once, each in its own worktree (../pm/WORKFLOW.md section 8)
 
 ### Where things live
 - `../pm/` (next to the repo, never committed): stories, reports, spike notes, ADR drafts.
@@ -38,9 +38,10 @@ PM writes `../pm/stories/NNN-*.md` -> dev agent implements on a branch -> QA age
 
 ### PR and merge rules
 - PRs are for code only. No PR for stories, reports, spikes or ADR drafts; an ADR ships in the PR of the story that implements it.
-- Auto-merge (squash) when all verdicts (qa, reviewer, security-reviewer, ui-qa if run) PASS and CI is green.
-- Sensitive areas (`migrations/`, `config/radius.yaml`, `docs/adr/`, code handling manage tokens, photo storage or contact/message data) are reviewed extra strictly; they auto-merge with the label `post-merge-review`, which the owner skims at sprint end.
-- Label `needs-human` and leave the PR open only when the diff touches `.github/`, `.claude/`, `.mcp.json`, `CLAUDE.md` or `LICENSE`, or the verdicts could not all reach PASS. Other stories keep running.
+- A merge to `main` is a release. Small PRs merge by agent (`gh pr merge <n> --auto --squash`) when all verdicts (qa, reviewer, security-reviewer, ui-qa if run) PASS and CI is green: bug fixes, texts, styling, tests, docs, small polish of something that exists.
+- Big PRs get the label `needs-human` and only the owner merges them: the diff touches `migrations/`, `deploy/`, `.github/`, `.claude/`, `.mcp.json`, `CLAUDE.md`, `LICENSE`, `config/radius.yaml` or `docs/adr/`; code for manage tokens, admin login, photo storage, contact/message data, alert sending, moderation or statistics; a new or removed feature; a breaking API change; a new dependency; or a verdict that is not PASS. In doubt: big. Other stories keep running.
+- A story may say "Merge: owner". It may not make a big PR small.
+- `web/**` without a ui-qa PASS never merges by agent: end NEEDS-HUMAN; the PM does the browser check first.
 
 ## Commits
 Use the repo-local git identity (GitHub no-reply). Sign off commits (`-s`). Branch yourself: `feature/<story-id>-<short-name>` from the latest `main` (see docs/branching.md). Commit message = one short imperative sentence. Agents may push `feature/*` branches and open PRs; never push or commit to `main`, never force-push, never merge with admin override.

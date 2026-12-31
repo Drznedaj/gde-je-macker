@@ -1,5 +1,5 @@
 # Release to production (story 067, docs/deploy.md "Automatic deploys").
-# main -> CI green -> build image (no secrets) -> owner approves the `production` environment -> SSH
+# main -> CI green -> build image (no secrets) -> SSH (no approval step: a merge to main is a release)
 # to the VM (forced command deploy/deploy.sh) -> verify.sh from outside.
 # Never runs for pull requests or forks: it starts only from a finished CI run of a push to main in this repository.
 name: Deploy
@@ -56,10 +56,10 @@ jobs:
           tags: ${{ steps.name.outputs.image }}:${{ github.event.workflow_run.head_sha }}
 
   deploy:
-    name: Deploy to production (needs the owner's approval)
+    name: Deploy to production
     needs: build
     runs-on: ubuntu-latest
-    # The owner approves here. The environment holds the deploy key; jobs without it cannot read it.
+    # No approval step: merging to main releases. The environment holds the deploy key; jobs without it cannot read it.
     environment: production
     # One deploy at a time. A started deploy is never cancelled (cancel-in-progress is off); of the
     # runs still waiting, only the newest is kept by GitHub, and the stale check below skips the rest.
