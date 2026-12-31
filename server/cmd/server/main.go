@@ -71,6 +71,7 @@ func run(log *slog.Logger) error {
 	api.SetPhotoConcurrency(cfg.PhotoConcurrency)
 	api.SetMediaConcurrency(cfg.MediaMaxConcurrent)
 	api.SetEndpointCheck(push.AllowedEndpoint)
+	e2eRelax(api) // no-op in the normal build (story 092)
 	if u, _ := os.LookupEnv("SITE_URL"); strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://localhost") {
 		api.SetSiteURL(u) // absolute URLs in the share pages; default https://gdejemacker.rs
 	}
@@ -87,7 +88,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go worker.Run(ctx, 10*time.Second)
+	go worker.Run(ctx, workerTick())
 	alerts := setupAlerts(ctx, cfg, push.NewSubStore(pool), log)
 	adm, err := setupAdmin(cfg, os.LookupEnv, pool, files, log)
 	if err != nil {
@@ -99,6 +100,7 @@ func run(log *slog.Logger) error {
 
 	collector := stats.New(stats.PgStore{Pool: pool}, log)
 	collector.SetTrustedProxies(cfg.TrustedProxies)
+	e2eFlushStats(ctx, collector) // no-op in the normal build (story 092)
 	statsDone := make(chan struct{})
 	go func() { collector.Run(ctx); close(statsDone) }() // flushes once a minute and at shutdown
 
@@ -161,7 +163,7 @@ func setupPush(cfg config.Config, api *posts.Handler, log *slog.Logger) (*push.S
 		log.Warn("VAPID keys not set: web push is off")
 		return nil, nil
 	}
-	sender, err := push.New(push.Keys{Public: cfg.VAPIDPublicKey, Private: cfg.VAPIDPrivateKey}, cfg.VAPIDSubject, log)
+	sender, err := e2eNewPusher(push.Keys{Public: cfg.VAPIDPublicKey, Private: cfg.VAPIDPrivateKey}, cfg.VAPIDSubject, log)
 	if err != nil {
 		return nil, err // the message never contains key material
 	}
@@ -181,7 +183,7 @@ func setupAlertWorker(ctx context.Context, cfg config.Config, lookup func(string
 	if err != nil {
 		return err
 	}
-	go alerts.NewWorker(pool, sender, rc, cfg.PushTopicKey, log).Run(ctx, 10*time.Second)
+	go alerts.NewWorker(pool, sender, rc, cfg.PushTopicKey, log).Run(ctx, workerTick())
 	return nil
 }
 
@@ -201,7 +203,7 @@ func setupModeration(cfg config.Config, lookup func(string) (string, bool), pool
 	var client moderation.Client = moderation.Stub{}
 	switch {
 	case key != "":
-		client = moderation.NewAnthropic(key, mcfg, "")
+		client = moderation.NewAnthropic(key, mcfg, e2eAIBaseURL()) // "" (the real API) in every normal build
 	case cfg.EnvUnset || cfg.Env == "production":
 		return nil, errors.New("ANTHROPIC_API_KEY is required unless ENV=development or test is set explicitly")
 	default:
