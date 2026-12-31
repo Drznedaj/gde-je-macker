@@ -9,7 +9,7 @@ import { acceptLinkToken, manageLinkUrl, removeSavedToken } from './safe.js';
 import { ownerInbox } from './messages.js';
 import { inAppBrowser } from './alerts.js';
 import { shareBlock } from './sharepost.js';
-import { isForeignManageLink, manageFailKey } from './sharelink.js';
+import { isForeignManageLink, manageFailKey, rejectedLinkKey } from './sharelink.js';
 import { t, formatDate, getLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -471,7 +471,7 @@ function resetForm() {
 function showDone(created) {
   done = true;
   const link = manageLink(created.id, created.manage_token);
-  $('tk-share').replaceChildren(shareBlock(created)); // public link first, the private one below it (story 088)
+  $('tk-share').replaceChildren(shareBlock(created, 'h3', { alwaysNote: true })); // public link first, the private one below it (story 088)
   for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = true;
   $('wz-done').hidden = false;
   for (const b of ['wz-back', 'wz-next', 'pf-submit']) $(b).hidden = true;
@@ -503,8 +503,10 @@ function handleHash() {
   let token;
   try { token = decodeURIComponent(m[2]); } catch { token = ''; }
   const hadToken = !!getToken(id);
-  acceptLinkToken(id, token, { getSaved: getToken, check: tokenWorks, save: saveToken })
-    .then((r) => openManage(id, r !== 'saved' && r, isForeignManageLink(hadToken, r)));
+  let checkErr = null; // what the link check threw: tells "the server refused it" from "no answer"
+  const check = async (i, tk) => { try { return await tokenWorks(i, tk); } catch (e) { checkErr = e; throw e; } };
+  acceptLinkToken(id, token, { getSaved: getToken, check, save: saveToken })
+    .then((r) => openManage(id, r !== 'saved' && r, isForeignManageLink(hadToken, r), r === 'rejected' ? rejectedLinkKey(checkErr) : null));
 }
 
 // A token works when GET /posts/{id}/manage answers 204 (401 otherwise). It has no side effects, so messages stay unread.
@@ -524,7 +526,7 @@ export function manageButton(id, closeFirst) {
 
 // `linkResult` is 'kept' or 'rejected' when a link token failed the server check: show "this link doesn't work",
 // and for 'kept' still open the manage view with the saved token.
-async function openManage(id, linkResult, foreign = false) {
+async function openManage(id, linkResult, foreign = false, rejectKey = null) {
   const dlg = $('manage-dlg');
   const token = getToken(id);
   let p;
@@ -533,7 +535,7 @@ async function openManage(id, linkResult, foreign = false) {
   if (!p || !token) {
     const toMap = el('button', { type: 'button', className: 'primary' }, t('manage.to_map'));
     toMap.addEventListener('click', () => dlg.close()); // the close handler clears #manage=..., which leaves the map
-    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(linkResult ? 'manage.link_bad' : manageFailKey(loadErr, !!token))), el('div', { className: 'row' }, toMap, closeBtn(dlg)));
+    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(rejectKey ?? (linkResult ? 'manage.link_bad' : manageFailKey(loadErr, !!token)))), el('div', { className: 'row' }, toMap, closeBtn(dlg)));
     if (!dlg.open) dlg.showModal();
     return;
   }

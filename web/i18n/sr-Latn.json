@@ -127,6 +127,8 @@
  "manage.reunited": "Označeno kao spojen/a. Odlične vesti!",
  "manage.bad_token": "Link za upravljanje više ne važi.",
  "manage.link_bad": "Ovaj link ne radi.",
+ "manage.link_retry": "Sada ne možemo da proverimo link. Proverite vezu i pokušajte ponovo.",
+ "share.after_check": "Drugi vide oglas tek kad prođe proveru.",
  "manage.forget": "Zaboravi na ovom uređaju",
  "manage.forget_note": "Ovo samo uklanja link za upravljanje sa ovog uređaja. Oglas ostaje objavljen.",
  "manage.delete": "Obriši oglas",

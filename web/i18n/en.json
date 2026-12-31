@@ -127,6 +127,8 @@
  "manage.reunited": "Marked as reunited. Great news!",
  "manage.bad_token": "The management link is not valid any more.",
  "manage.link_bad": "This link doesn't work.",
+ "manage.link_retry": "We can't check the link right now. Check your connection and try again.",
+ "share.after_check": "Others see the post only once it passes the check.",
  "manage.forget": "Forget on this device",
  "manage.forget_note": "This only removes the management link from this device. The post stays online.",
  "manage.delete": "Delete post",

@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { moderationNoteKey, shareText, isForeignManageLink, postShareUrl, manageFailKey } from '../js/sharelink.js';
+import { moderationNoteKey, shareText, isForeignManageLink, postShareUrl, manageFailKey, rejectedLinkKey } from '../js/sharelink.js';
+import { acceptLinkToken } from '../js/safe.js';
 
 const LANGS = ['sr-Latn', 'sr-Cyrl', 'en'];
 const dict = Object.fromEntries(LANGS.map((l) => [l, JSON.parse(readFileSync(new URL(`../i18n/${l}.json`, import.meta.url), 'utf8'))]));
@@ -64,4 +65,31 @@ test('published screen: public block first, then the private block with lock and
   assert.ok(share > 0 && priv > share, 'share block comes first in the DOM (screen reader order)');
   assert.match(html, /class="lock"[^>]*aria-hidden="true"/);
   assert.match(html, /data-i18n="token\.private_warn"/);
+});
+
+// Fix round 2: what a manage link says when its token was refused, with no saved token on the device.
+async function linkKey(thrown, saved = null) {
+  let checkErr = null;
+  const check = async () => { if (thrown) { checkErr = thrown; throw thrown; } return true; };
+  const r = await acceptLinkToken('p1', 'tk', { getSaved: () => saved, check, save: () => {} });
+  return r === 'rejected' ? rejectedLinkKey(checkErr) : r;
+}
+
+test('refused link without a saved token: 401 and 404 say deleted or invalid', async () => {
+  assert.equal(await linkKey({ status: 401 }), 'manage.gone');
+  assert.equal(await linkKey({ status: 404 }), 'manage.gone');
+});
+
+test('offline or server error does not claim the post is deleted', async () => {
+  assert.equal(await linkKey(new TypeError('Failed to fetch')), 'manage.link_retry');
+  assert.equal(await linkKey({ status: 500 }), 'manage.link_retry');
+  assert.equal(await linkKey({ status: 503 }), 'manage.link_retry');
+});
+
+test('a working saved token is kept: the old behaviour stays', async () => {
+  assert.equal(await linkKey({ status: 401 }, 'saved-token'), 'kept');
+});
+
+test('new texts exist in all three languages', () => {
+  for (const l of LANGS) for (const k of ['share.after_check', 'manage.link_retry']) assert.ok(dict[l][k], `${l} ${k}`);
 });

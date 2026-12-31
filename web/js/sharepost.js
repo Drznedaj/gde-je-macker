@@ -54,7 +54,7 @@ export async function sharePost(p) {
  * "Share the post" block: heading, the public link (read-only), Share and Copy buttons, and a note while the post
  * waits for the check. `headingTag` keeps the heading level right inside a dialog or a page.
  */
-export function shareBlock(p, headingTag = 'h3') {
+export function shareBlock(p, headingTag = 'h3', { alwaysNote = false } = {}) {
   const url = shareUrl(p.id);
   const hid = `sb-${p.id}-h`;
   const input = el('input', { id: `sb-${p.id}-url`, readOnly: true, value: url });
@@ -68,7 +68,7 @@ export function shareBlock(p, headingTag = 'h3') {
       status.textContent = document.execCommand?.('copy') ? t('share.copied') : t('share.copy_err');
     }
   });
-  const noteKey = moderationNoteKey(p);
+  const noteKey = alwaysNote ? 'share.after_check' : moderationNoteKey(p); // publish screen: always true, no API field needed
   const box = el('section', { className: 'share-block' },
     el(headingTag, { id: hid }, t('share.title')),
     el('label', { htmlFor: input.id }, t('share.public_link')), input,

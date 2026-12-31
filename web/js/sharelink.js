@@ -41,6 +41,15 @@ export function manageFailKey(err, hasToken = true) {
   return 'err.submit';
 }
 
+/**
+ * Story 088 fix 2: text key when a manage link's token was rejected and none was saved. Only an answer from the server
+ * (401/404/410) says "deleted or no longer valid"; offline or 5xx keeps a "try again" text.
+ */
+export function rejectedLinkKey(err) {
+  const s = err?.status;
+  return s === 401 || s === 404 || s === 410 ? 'manage.gone' : 'manage.link_retry';
+}
+
 /** The private-link line is shown when this link brought the token to a device that had none before. */
 export const isForeignManageLink = (hadSavedToken, linkResult) => !hadSavedToken && linkResult === 'saved';
 
