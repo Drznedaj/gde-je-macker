@@ -9,7 +9,7 @@ import { acceptLinkToken, manageLinkUrl, removeSavedToken } from './safe.js';
 import { ownerInbox } from './messages.js';
 import { inAppBrowser } from './alerts.js';
 import { shareBlock } from './sharepost.js';
-import { isForeignManageLink } from './sharelink.js';
+import { isForeignManageLink, manageFailKey } from './sharelink.js';
 import { t, formatDate, getLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -480,6 +480,8 @@ function showDone(created) {
   $('tk-inapp').hidden = !inAppBrowser(); // built-in browser: the saved link will not exist in Safari or Chrome
   paint();
   $('post-dlg').querySelector('.wz-body').scrollTop = 0;
+  const h = document.querySelector('#wz-done .wz-ok'); // keyboard and screen reader users land on the new content
+  h?.focus();
 }
 
 async function copyLink() {
@@ -526,11 +528,12 @@ async function openManage(id, linkResult, foreign = false) {
   const dlg = $('manage-dlg');
   const token = getToken(id);
   let p;
-  try { p = await getPost(id, token); } catch { p = null; }
+  let loadErr = null;
+  try { p = await getPost(id, token); } catch (err) { p = null; loadErr = err ?? new Error('load'); }
   if (!p || !token) {
     const toMap = el('button', { type: 'button', className: 'primary' }, t('manage.to_map'));
     toMap.addEventListener('click', () => dlg.close()); // the close handler clears #manage=..., which leaves the map
-    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(linkResult ? 'manage.link_bad' : 'manage.gone')), el('div', { className: 'row' }, toMap, closeBtn(dlg)));
+    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(linkResult ? 'manage.link_bad' : manageFailKey(loadErr, !!token))), el('div', { className: 'row' }, toMap, closeBtn(dlg)));
     if (!dlg.open) dlg.showModal();
     return;
   }

@@ -85,7 +85,7 @@ export async function getPost(id, token) {
     return matches.length ? { ...p, chip_matches: matches } : p;
   }
   const res = await fetch(`${API_BASE}/posts/${encodeURIComponent(id)}`, token ? { headers: { 'X-Manage-Token': token } } : undefined);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new ApiError(res.status); // same message as before ("HTTP n"); the status tells "gone" from other errors
   return res.json();
 }
 

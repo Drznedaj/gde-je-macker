@@ -30,6 +30,17 @@ export function shareText(title, url) {
   return `${title} ${url}`;
 }
 
+/**
+ * Text key for a manage view that could not load. "Deleted or link invalid" only for 404/410 (or a missing token);
+ * a network or server error keeps the generic error text. `err` is what getPost threw (null when it returned nothing).
+ */
+export function manageFailKey(err, hasToken = true) {
+  if (!hasToken) return 'manage.gone';
+  const s = err?.status;
+  if (err == null || s === 404 || s === 410) return 'manage.gone';
+  return 'err.submit';
+}
+
 /** The private-link line is shown when this link brought the token to a device that had none before. */
 export const isForeignManageLink = (hadSavedToken, linkResult) => !hadSavedToken && linkResult === 'saved';
 

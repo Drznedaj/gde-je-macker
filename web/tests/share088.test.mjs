@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { moderationNoteKey, shareText, isForeignManageLink, postShareUrl } from '../js/sharelink.js';
+import { moderationNoteKey, shareText, isForeignManageLink, postShareUrl, manageFailKey } from '../js/sharelink.js';
 
 const LANGS = ['sr-Latn', 'sr-Cyrl', 'en'];
 const dict = Object.fromEntries(LANGS.map((l) => [l, JSON.parse(readFileSync(new URL(`../i18n/${l}.json`, import.meta.url), 'utf8'))]));
@@ -22,6 +22,21 @@ test('private-link line only when this link gave the device its token', () => {
   assert.equal(isForeignManageLink(true, 'saved'), false);
   assert.equal(isForeignManageLink(false, 'rejected'), false);
   assert.equal(isForeignManageLink(true, 'kept'), false);
+});
+
+test('"deleted or invalid" only for 404/410; other errors keep the generic text', () => {
+  assert.equal(manageFailKey({ status: 404 }), 'manage.gone');
+  assert.equal(manageFailKey({ status: 410 }), 'manage.gone');
+  assert.equal(manageFailKey(null), 'manage.gone');
+  assert.equal(manageFailKey(new TypeError('network')), 'err.submit');
+  assert.equal(manageFailKey({ status: 500 }), 'err.submit');
+  assert.equal(manageFailKey({ status: 500 }, false), 'manage.gone');
+});
+
+test('published heading takes focus (tabindex -1) after the screen opens', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /class="wz-ok" tabindex="-1"/);
+  assert.match(readFileSync(new URL('../js/postform.js', import.meta.url), 'utf8'), /#wz-done \.wz-ok'\);[^]*?\.focus\(\)/);
 });
 
 test('share text and public url never carry a manage token', () => {
