@@ -23,7 +23,7 @@ export const NAMES = {
 export const OWNER_CHECKS = {
   ctrl: 'Legal form and registration numbers (matični broj, PIB) of "Kepler 22b" are not on the page; add them if it is a registered business. Check whether a representative or data protection officer is needed.',
   anthropic: 'Anthropic as processor: confirm the commercial terms, data processing terms and retention you actually have, before publishing the sentence that only moderation data goes there.',
-  transfer: 'The safeguard for the transfer to the USA is a placeholder on purpose. Write the real one (for example the contract clauses you signed) or remove the transfer if you cannot name one.',
+  transfer: 'Transfer to the USA: the text states Anthropic\'s data processing addendum with EU standard contractual clauses, 30-day deletion and its exceptions (PM facts, 31 Dec 2026). It does not claim this satisfies Serbian law. A lawyer should confirm the safeguard is enough under the Serbian law (čl. 63-65).',
   push: 'Push services (Google, Apple, Microsoft, Mozilla) may handle the device address outside Serbia and the EU. Confirm the wording is enough.',
   basis: 'Legal basis per purpose is a proposal, not legal advice. A lawyer should confirm it.',
   stats: 'Statistics are called anonymous. The daily visitor count uses a keyed fingerprint of address and browser in memory (ADR 0010). Confirm "anonymous" is the right word.',
