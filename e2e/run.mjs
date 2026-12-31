@@ -146,6 +146,11 @@ async function startStack() {
   fs.rmSync(STACK, { recursive: true, force: true }); // after cleaning up a stack left by a killed run (see main)
   fs.mkdirSync(path.join(STACK, 'photos'), { recursive: true });
   fs.mkdirSync(path.join(STACK, 'no-tiles'), { recursive: true });
+  // Caddy serves a copy of web/ without tiles/: the tiles folder is mounted inside the read-only /srv/web, so its mountpoint
+  // must exist, and web/tiles does not exist in a fresh checkout. The copy has the empty mountpoint; the checkout stays untouched.
+  const webDir = path.join(STACK, 'web');
+  fs.cpSync(path.join(ROOT, 'web'), webDir, { recursive: true, filter: (src) => src !== path.join(ROOT, 'web', 'tiles') });
+  fs.mkdirSync(path.join(webDir, 'tiles'), { recursive: true });
   fs.writeFileSync(TOKENS, '');
   state.compose = await detectCompose();
   state.project = `${PREFIX}${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`;
@@ -181,6 +186,7 @@ async function startStack() {
     E2E_EXTRA_HOST: process.platform === 'linux' ? 'host.docker.internal:host-gateway' : 'unused.e2e.test:127.0.0.1',
     E2E_DB_PORT: String(dbPort), E2E_HTTPS_PORT: String(httpsPort), E2E_ADMIN_USER: ADMIN_USER,
     E2E_ADMIN_HASH: adminHash.replaceAll('$', '$$'), // compose would read a single $ as a variable
+    E2E_WEB_DIR: webDir,
     E2E_TILES_DIR: withTiles ? path.join(ROOT, 'web', 'tiles') : path.join(STACK, 'no-tiles'),
   };
   state.composeUp = true;
@@ -229,7 +235,7 @@ async function startStack() {
   const spki = crypto.createHash('sha256').update(leaf.publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
 
   return {
-    E2E_SPKI: spki,
+    E2E_SPKI: spki, E2E_DB_CONTAINER: `${state.project}-db-1`,
     E2E_BASE_URL: siteUrl, E2E_AI_URL: ai.url, E2E_PUSH_URL: push.url, E2E_ADMIN_USER: ADMIN_USER, E2E_ADMIN_PASS: ADMIN_PASS,
     E2E_ADMIN_TOKEN: ADMIN_TOKEN, E2E_PHOTO_DIR: path.join(STACK, 'photos'), E2E_TOKENS_FILE: TOKENS, E2E_TILES: withTiles ? '1' : '0',
   };

@@ -38,7 +38,7 @@ export function allow(page, re) { watchers.get(page)?.allowed.push(re); }
 export const problems = (page) => [...(watchers.get(page)?.problems ?? [])];
 
 function watch(page, label = 'page') {
-  const w = { problems: [], tokens: new Set(), allowed: [] };
+  const w = { problems: [], tokens: new Set(), allowed: [], pending: [] };
   watchers.set(page, w);
   const bad = (what) => { w.problems.push(`${label}: ${what}`); };
   const okText = (s) => w.allowed.some((re) => re.test(s));
@@ -50,7 +50,26 @@ function watch(page, label = 'page') {
     if (/Failed to load resource/.test(text) && /\/tiles\//.test(url)) return;
     // Known behaviour, listed in the report of story 092: a new post is on the list at once, but its picture is served
     // only after the check approved it. Tests run in parallel, so any open list can hold another test's new post.
-    if (/status of 404/.test(text) && /\/api\/v1\/media\//.test(url)) return;
+    // So a picture 404 is accepted only when it is a post still being checked: the same address must answer 200
+    // within 40 seconds (the check is done). A picture that stays 404 is a real problem.
+    if (/status of 404/.test(text) && /\/api\/v1\/media\//.test(url)) {
+      const p = (async () => {
+        for (let i = 0; i < 40; i++) {
+          try { if ((await page.context().request.get(url)).status() === 200) return; } catch { return; } // page or context closed: nothing to check
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        // Still 404: fine when the post was held, rejected or deleted meanwhile (then it is gone from the public list).
+        // A post that is still listed (pending or approved) with a picture that stays 404 is a real problem.
+        try {
+          const name = new URL(url).pathname;
+          const list = await (await page.context().request.get(new URL('/api/v1/posts?bbox=18.5,42.1,23.1,46.3&limit=500', url).href)).text();
+          if (!list.includes(name)) return;
+        } catch { return; }
+        bad(`picture still 404 after 40 seconds although its post is listed: ${url}`);
+      })();
+      w.pending.push(p);
+      return;
+    }
     if (okText(text) || okText(url)) return;
     bad(`console error: ${text} (${url})`);
   });
@@ -104,6 +123,7 @@ export const test = base.extend({
   page: async ({ page }, use, testInfo) => {
     const w = watch(page);
     await use(page);
+    await Promise.all(w.pending); // picture checks that are still waiting for an approval
     if (testInfo.status === testInfo.expectedStatus || testInfo.status === 'passed') {
       expect(w.problems, 'unexpected console errors, CSP violations, foreign requests or leaked tokens').toEqual([]);
     }
@@ -120,6 +140,8 @@ export async function freshPage(browser, testInfo, { city = 'beograd', lang = 'e
   if (statsOn) await context.addInitScript(() => { Object.defineProperty(navigator, 'webdriver', { get: () => false }); });
   const page = await context.newPage();
   const w = watch(page, 'fresh page');
+  const close = context.close.bind(context);
+  context.close = async (...a) => { await Promise.all(w.pending); return close(...a); }; // picture checks finish first
   return { page, context, w };
 }
 

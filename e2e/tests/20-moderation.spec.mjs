@@ -47,11 +47,18 @@ test('AI holds: hidden everywhere with the "not available" page; admin approves:
   // The admin page: Caddy's password, then the admin token.
   const { page: adminPage, context, w } = await freshPage(browser, testInfo, { httpCredentials: { username: env.adminUser, password: env.adminPass } });
   adminPage.on('dialog', (d) => d.accept(env.adminToken));
+  allow(adminPage, /status of 429/); // the admin API is rate limited and shared by all tests; the test presses again below
   await adminPage.goto('/admin/');
   const card = adminPage.locator('#posts .card', { hasText: 'Please [[hold]]' });
   await expect(card).toBeVisible({ timeout: 20_000 });
   await card.getByRole('button', { name: 'Odobri' }).click();
   await expect(adminPage.locator('#toast')).toBeVisible(); // 5 seconds to undo, then it is sent
+  // The admin API is rate limited and shared by all tests: when the page's request is refused (429) the card comes back; press again.
+  await expect.poll(async () => {
+    if (await publicPost(request, post.id)) return true;
+    if (await card.isVisible()) await card.getByRole('button', { name: 'Odobri' }).click().catch(() => {});
+    return false;
+  }, { timeout: 60_000, intervals: [2000, 4000] }).toBe(true);
   await waitPublic(request, post.id);
   expect(w.problems).toEqual([]);
   await context.close();
@@ -64,7 +71,8 @@ test('AI holds: hidden everywhere with the "not available" page; admin approves:
 test('AI rejects, or the admin rejects a held post: hidden for good', async ({ page, request }) => {
   const rejected = await createPost(request, { page, photo: true, body: { name: unique('Rejected'), description: '[[reject]] spam' } });
   await expect.poll(async () => (await aiRequests(request)).some((r) => r.postData?.name === rejected.name), { timeout: 30_000 }).toBe(true);
-  expect(await publicPost(request, rejected.id)).toBeNull();
+  // The fake AI records the request before the server saves the answer: wait until the post is hidden.
+  await expect.poll(async () => await publicPost(request, rejected.id), { timeout: 30_000, message: 'a rejected post stayed public' }).toBeNull();
   expect((await admin.queue(request)).posts.some((p) => p.id === rejected.id)).toBe(false);
   expect((await request.get(`/p/${rejected.id}`)).status()).toBe(404);
 

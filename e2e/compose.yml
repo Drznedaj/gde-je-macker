@@ -33,7 +33,7 @@ services:
       ADMIN_BASIC_AUTH_HASH: ${E2E_ADMIN_HASH:?}
     volumes:
       - ./.stack/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ../web:/srv/web:ro
+      - ${E2E_WEB_DIR:?}:/srv/web:ro
       - ${E2E_TILES_DIR:?}:/srv/web/tiles:ro
     extra_hosts:
       # Linux (CI): the host is the Docker gateway. Rancher Desktop and Docker Desktop (Mac) already know the name
