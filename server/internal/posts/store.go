@@ -348,10 +348,18 @@ type ListFilter struct {
 // List returns public posts in a bounding box, newest sighting first
 // (last_seen_at DESC, then created_at DESC, then id DESC).
 func (s *Store) List(ctx context.Context, f ListFilter) ([]Post, error) {
-	// The box is decided on the rounded point the response shows, never on the
-	// exact one (ADR 0002): the GiST index narrows with a box widened by the
-	// rounding error, then the rounded point is compared with the asked box.
-	args := []any{f.West - roundingSlack, f.South - roundingSlack, f.East + roundingSlack, f.North + roundingSlack,
+	// The box is decided only on the rounded point the response shows, never on
+	// the exact one (ADR 0002). Nothing about the request may drop a post
+	// before that comparison, so the index prefilter is the constant Serbia box
+	// (every stored point lies inside it), never the asked box. A box that
+	// cannot hold a rounded Serbian point, or an inverted one, is empty without
+	// asking the database.
+	if f.West > f.East || f.South > f.North ||
+		f.East < round3(serbiaMinLon)-roundingSlack || f.West > round3(serbiaMaxLon)+roundingSlack ||
+		f.North < round3(serbiaMinLat)-roundingSlack || f.South > round3(serbiaMaxLat)+roundingSlack {
+		return []Post{}, nil
+	}
+	args := []any{serbiaMinLon - roundingSlack, serbiaMinLat - roundingSlack, serbiaMaxLon + roundingSlack, serbiaMaxLat + roundingSlack,
 		f.West, f.South, f.East, f.North}
 	q := `SELECT ` + postColumns + ` FROM posts WHERE ` + publicPredicate +
 		` AND last_seen_point && ST_MakeEnvelope($1::float8, $2::float8, $3::float8, $4::float8, 4326)::geography` +

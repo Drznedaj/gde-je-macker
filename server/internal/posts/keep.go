@@ -27,7 +27,7 @@ func outcomeInsert(outcomeExpr, endExpr, from, where string) string {
 	days := `floor(extract(epoch FROM (` + endExpr + ` - p.created_at)) / 86400)`
 	return `INSERT INTO post_outcomes (kind, species, outcome, area, posted_month, days_bucket, photo_count, contact_given, radius_class)
 		SELECT p.kind, p.species, ` + outcomeExpr + `,
-			left(ST_GeoHash(p.last_seen_point::geometry), 5),
+			left(ST_GeoHash(ST_SetSRID(ST_MakePoint(`+sqlRound3(`ST_X(p.last_seen_point::geometry)`)+`, `+sqlRound3(`ST_Y(p.last_seen_point::geometry)`)+`), 4326)), 5),
 			date_trunc('month', p.created_at AT TIME ZONE 'UTC')::date,
 			CASE WHEN ` + days + ` <= 1 THEN '0-1' WHEN ` + days + ` <= 3 THEN '2-3' WHEN ` + days + ` <= 7 THEN '4-7'
 				WHEN ` + days + ` <= 14 THEN '8-14' WHEN ` + days + ` <= 30 THEN '15-30' ELSE '31+' END,

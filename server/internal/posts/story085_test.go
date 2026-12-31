@@ -119,6 +119,39 @@ func TestBisectionFindsOnlyTheRoundedPoint(t *testing.T) {
 	}
 }
 
+// TestWideAndEdgeBoxesDoNotDependOnExactPoint: boxes crossing lon 0 and 90, at
+// the range limits, outside Serbia and inverted give the same answer whatever
+// the exact digits are; membership follows the rounded point only.
+func TestWideAndEdgeBoxesDoNotDependOnExactPoint(t *testing.T) {
+	e := newEnv(t)
+	var ids []string
+	for _, pt := range [][2]float64{{44.81204, 20.46104}, {44.81249, 20.46149}, {44.81151, 20.46051}} {
+		body := validPost()
+		body["last_seen_point"] = map[string]float64{"lat": pt[0], "lon": pt[1]}
+		p, code := e.create(body)
+		if code != 201 {
+			t.Fatalf("create: %d", code)
+		}
+		ids = append(ids, p.ID)
+	}
+	for _, bb := range []string{"-10,44,100,45", "-180,-90,180,90", "-1,40,91,50", "0,0,90,90", "-180,44.7,180,44.9"} {
+		body := e.listIDs(bb)
+		for _, id := range ids {
+			if !containsID(body, id) {
+				t.Errorf("box %s dropped post %s", bb, id)
+			}
+		}
+	}
+	for _, bb := range []string{"-10,0,10,10", "30,44,40,45", "20.4,50,20.5,60", "20.52,44.9,20.40,44.70"} {
+		body := e.listIDs(bb)
+		for _, id := range ids {
+			if containsID(body, id) {
+				t.Errorf("box %s must not contain post %s", bb, id)
+			}
+		}
+	}
+}
+
 // TestKeptPostWithOpenReportIsHiddenEverywhere: gallery, post page and cover
 // photo all hide it while a report is open; reporting still works.
 func TestKeptPostWithOpenReportIsHiddenEverywhere(t *testing.T) {
