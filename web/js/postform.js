@@ -2,6 +2,7 @@
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
+import { track } from './stats.js';
 import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, deletePost, getPost, checkManage, ApiError, MOCK } from './api.js';
 import { acceptLinkToken, manageLinkUrl, removeSavedToken } from './safe.js';
 import { ownerInbox } from './messages.js';
@@ -207,6 +208,7 @@ function go(n) {
   step = Math.max(1, Math.min(STEPS, n));
   clearErrors();
   syncKind(); // the kind radio can be preset by script (no change event), so labels follow it on every step change
+  track(['post_started', 'post_step2', 'post_step3'][step - 1], $('post-form').kind.value === 'found' ? 'found' : 'lost');
   for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = s !== step;
   $('wz-done').hidden = true;
   $('wz-back').hidden = step === 1;
@@ -430,11 +432,13 @@ async function onSubmit(e) {
     if (ids.length) body.photo_ids = ids;
     const created = await createPost(body);
     saveToken(created.id, created.manage_token);
+    track('post_published', v.kind === 'found' ? 'found' : 'lost');
     resetForm();
     showDone(created.id, created.manage_token);
     ctx.onChanged(created);
   } catch (err) {
     const s = err instanceof ApiError ? err.status : 0;
+    track('post_failed', v.kind === 'found' ? 'found' : 'lost');
     if (s === 422 && v.chipped === 'yes' && v.chipNumber) { chip.err.textContent = t('chip.err_422'); chip.input.setAttribute('aria-invalid', 'true'); }
     $('pf-summary').textContent = t(err.photoStage && s === 429 ? 'err.photo_rate' : err.photoStage && s === 503 ? 'err.photo_busy' : s === 429 ? 'err.rate' : s === 422 ? 'err.server_invalid' : s === 413 ? 'err.photo_big' : 'err.submit');
     $('pf-summary').focus();

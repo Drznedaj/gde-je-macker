@@ -1,6 +1,7 @@
 // Home location (story 036). The device point lives in memory only: never stored, logged or sent.
 // Only a picked city id goes to localStorage. No external geocoding: the city comes from data/cities.json.
 import { t, getLang } from './i18n.js';
+import { track } from './stats.js';
 import { distanceKm } from './markers.js';
 import { SERBIA_BOX } from './config.js';
 
@@ -197,7 +198,7 @@ function paintList() {
     b.className = 'city-row';
     b.textContent = cityLabel(c);
     if (picked && city?.id === c.id) b.setAttribute('aria-current', 'true');
-    b.addEventListener('click', () => { dlg.close(); setCity(c); });
+    b.addEventListener('click', () => { dlg.close(); track('city_picked', c.id); setCity(c); });
     const li = document.createElement('li');
     li.append(b);
     return li;

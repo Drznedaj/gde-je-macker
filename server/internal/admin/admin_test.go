@@ -52,6 +52,9 @@ func TestNoTokenAndWrongTokenAre401(t *testing.T) {
 	for _, tok := range []string{"", "wrong", strings.ToUpper(token)} {
 		for _, p := range []struct{ m, path string }{
 			{"GET", "/admin/queue"},
+			{"GET", "/admin/stats"},
+			{"GET", "/admin/stats?days=7"},
+			{"GET", "/admin/stats.csv"},
 			{"GET", "/admin/media/11111111-1111-1111-1111-111111111111.webp"},
 			{"POST", "/admin/posts/11111111-1111-1111-1111-111111111111/decision"},
 			{"POST", "/admin/messages/11111111-1111-1111-1111-111111111111/decision"},

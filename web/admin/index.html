@@ -13,11 +13,27 @@
     <h1>Pregled</h1>
     <button id="refresh" type="button" class="small">Osveži</button>
   </header>
+  <nav class="tabs" aria-label="Odeljci">
+    <button id="tab-queue" type="button" aria-pressed="true">Pregled</button>
+    <button id="tab-stats" type="button" aria-pressed="false">Statistika</button>
+  </nav>
   <p id="status" role="status"></p>
-  <main>
+  <main id="view-queue">
     <section><h2>Zadržani oglasi <span id="n-posts"></span></h2><div id="posts"></div></section>
     <section><h2>Zadržane poruke <span id="n-messages"></span></h2><div id="messages"></div></section>
     <section><h2>Čeka AI <span id="n-waiting"></span></h2><div id="waiting"></div></section>
+  </main>
+  <main id="view-stats" hidden>
+    <div class="stat-tools">
+      <label for="stat-days">Period</label>
+      <select id="stat-days">
+        <option value="7">Poslednjih 7 dana</option>
+        <option value="30" selected>Poslednjih 30 dana</option>
+        <option value="90">Poslednjih 90 dana</option>
+      </select>
+      <button id="stat-csv" type="button" class="small">Izvezi CSV</button>
+    </div>
+    <div id="stat-body"></div>
   </main>
   <div id="toast" class="toast" hidden role="status">
     <span id="toast-text"></span>

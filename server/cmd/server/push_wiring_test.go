@@ -28,7 +28,7 @@ func TestPushWiring(t *testing.T) {
 	if s, err := setupPush(good, api, log); err != nil || s == nil {
 		t.Fatalf("good keys: %v (sender %v)", err, s)
 	}
-	srv := httptest.NewServer(httpapi.NewRouter(nil, log, mountV1(good, api, nil, nil)))
+	srv := httptest.NewServer(httpapi.NewRouter(nil, log, mountV1(good, api, nil, nil, nil)))
 	defer srv.Close()
 	resp, err := http.Get(srv.URL + "/api/v1/push/vapid-key")
 	if err != nil {
@@ -62,7 +62,7 @@ func TestPushWiring(t *testing.T) {
 	if s, err := setupPush(off, api, log); err != nil || s != nil {
 		t.Fatalf("off: %v (sender %v)", err, s)
 	}
-	srv2 := httptest.NewServer(httpapi.NewRouter(nil, log, mountV1(off, api, nil, nil)))
+	srv2 := httptest.NewServer(httpapi.NewRouter(nil, log, mountV1(off, api, nil, nil, nil)))
 	defer srv2.Close()
 	resp, err = http.Get(srv2.URL + "/api/v1/push/vapid-key")
 	if err != nil {

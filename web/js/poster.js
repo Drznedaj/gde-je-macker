@@ -3,6 +3,7 @@
 // Contact is printed only when the post itself shows one. All drawing happens on the device: no QR web service.
 import qrcode from '../vendor/qrcode/qrcode.mjs';
 import { BRAND } from './config.js';
+import { track } from './stats.js';
 import { glyph } from './markers.js';
 import { areaName, cityList, loadCities } from './location.js';
 import { t, getLang, formatDate } from './i18n.js';
@@ -135,6 +136,7 @@ export function initPoster(ctx) {
     if (mine !== ticket) return;
     if (!p) { ctx.onClose(id); return; }
     current = p;
+    track('poster_opened');
     paint(p).focus({ preventScroll: true });
   }
 

@@ -4,6 +4,7 @@
 // {cell, species, lang, at}; the pin's coordinates live in memory while the dialog is open and are never stored,
 // logged or sent. The VAPID key comes from GET /push/vapid-key.
 import { ALERTS } from './config.js';
+import { track } from './stats.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
 import { t, getLang } from './i18n.js';
 import { postHref } from './router.js';
@@ -217,10 +218,12 @@ async function confirmSpot() {
   try {
     const sub = (prev && await existingSub()) || await browserSubscribe();
     await register({ cell, species: speciesOf(), lang: getLang() }, sub);
+    if (!prev) track('alert_on'); // a changed spot is not a new registration
     view = 'main';
     spotPt = null;
     focusHead = true;
   } catch (err) {
+    if (err?.message === 'denied') track('alert_blocked');
     if (!prev) { saveState(null); await releaseBrowserSub().catch(() => {}); }
     status = err instanceof ApiError && err.status === 429 ? t('alerts.err_429')
       : err instanceof ApiError && err.status === 400 ? t('err.pin_outside')
@@ -232,6 +235,7 @@ async function confirmSpot() {
 }
 
 async function turnOff() {
+  track('alert_off');
   busy = true; status = ''; paint();
   try {
     const sub = await existingSub();
@@ -409,6 +413,10 @@ async function openDialog() {
   status = '';
   view = 'main';
   spotPt = null;
+  if (!dlg.open) {
+    track('alert_dialog_opened');
+    if (needsHomeScreen() || !pushSupported()) track('alert_unsupported');
+  }
   await loadCities(); // the one-time note below needs the city list
   const s = loadState();
   askedNow = isLegacy(s) && !askedBefore();
