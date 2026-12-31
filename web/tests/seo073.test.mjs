@@ -60,9 +60,10 @@ test('preview image is a 1200x630 PNG and the icons exist', () => {
   assert.equal(apple.readUInt32BE(20), 180);
   for (const m of html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"/g)) {
     assert.ok(!m[1].startsWith('data:'));
-    assert.ok(existsSync(p(`../${m[1]}`)), m[1]);
+    assert.ok(existsSync(p(`..${m[1].startsWith('/') ? '' : '/'}${m[1]}`)), m[1]);
   }
-  assert.match(html, /<link rel="icon" href="img\/icon\.svg" type="image\/svg\+xml">/);
+  assert.match(html, /<link rel="icon" href="\/favicon\.ico" sizes="32x32">/);
+  assert.match(html, /<link rel="icon" href="\/favicon\.svg" type="image\/svg\+xml">/);
   assert.match(html, /<link rel="apple-touch-icon" href="img\/apple-touch-icon\.png">/);
 });
 
