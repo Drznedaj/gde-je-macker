@@ -110,6 +110,54 @@ echo "local edit" >> deploy/Caddyfile
 expect "check-only: tracked file modified on the VM" 1 bash deploy/deploy.sh --check-only "$C2"
 "${G[@]}" checkout -q -- deploy/Caddyfile
 
+# ---- story 081: nothing to deploy when only docs/rules changed since the RUNNING commit ----
+# Fake docker: reports a running server container on image gdm-server:$FAKE_TAG. flock always succeeds.
+mkdir "$T/fake"
+printf '#!/bin/sh\ncase "$*" in\n  *" ps "*) echo fakecid ;;\n  inspect*) echo "gdm-server:$FAKE_TAG" ;;\nesac\nexit 0\n' > "$T/fake/docker"
+printf '#!/bin/sh\nexit 0\n' > "$T/fake/flock"
+chmod +x "$T/fake/docker" "$T/fake/flock"
+# History on main, forked from C2: D1 docs only; D2 web + docs; D3 docs only; D4 unknown top-level
+# path; D5 moves a file from web/ to docs/.
+"${G[@]}" checkout -q -B main "$C2"
+mkdir -p docs web foo
+echo a > docs/a.md && echo r > README.md && "${G[@]}" add docs README.md && "${G[@]}" commit -q -m d1 && D1=$("${G[@]}" rev-parse HEAD)
+echo b > web/a.js && echo c >> docs/a.md && "${G[@]}" add docs web && "${G[@]}" commit -q -m d2 && D2=$("${G[@]}" rev-parse HEAD)
+echo d >> docs/a.md && "${G[@]}" add docs && "${G[@]}" commit -q -m d3 && D3=$("${G[@]}" rev-parse HEAD)
+echo e > foo/x.txt && "${G[@]}" add foo && "${G[@]}" commit -q -m d4 && D4=$("${G[@]}" rev-parse HEAD)
+"${G[@]}" mv web/a.js docs/a.js && "${G[@]}" commit -q -m d5 && D5=$("${G[@]}" rev-parse HEAD)
+"${G[@]}" push -q -f origin main 2>/dev/null
+# decide <running commit> <image tag> <new commit> [extra option]: sets $T/out via --check-only
+decide() {
+  "${G[@]}" checkout -q --detach "$1"
+  env PATH="$T/fake:$PATH" FAKE_TAG="$2" bash deploy/deploy.sh --check-only ${4:+"$4"} "$3" > "$T/out" 2>&1
+}
+check_decision() { # check_decision <name> <skip|release> <running> <tag> <new> [option]
+  local name=$1 want=$2
+  decide "$3" "$4" "$5" "${6-}"
+  if [ "$want" = skip ]; then
+    grep -q "decision: nothing to deploy: only docs/rules changed since $3" "$T/out" && ok "$name" || { bad "$name: expected skip"; sed 's/^/      /' "$T/out" >&2; }
+  else
+    grep -q "decision: release" "$T/out" && ok "$name" || { bad "$name: expected release"; sed 's/^/      /' "$T/out" >&2; }
+  fi
+}
+check_decision "skip: docs and README only" skip "$C2" "$C2" "$D1"
+check_decision "release: docs plus web/" release "$D1" "$D1" "$D2"
+check_decision "release: docs-only after a code commit that never went live" release "$C2" "$C2" "$D3"
+check_decision "skip: docs-only after the code commit went live" skip "$D2" "$D2" "$D3"
+check_decision "release: unknown top-level path" release "$D3" "$D3" "$D4"
+check_decision "release: file moved from web/ to docs/" release "$D4" "$D4" "$D5"
+check_decision "release: running image tag differs from the checkout" release "$D2" "$C2" "$D3"
+check_decision "release: no known running server image" release "$D2" "" "$D3"
+check_decision "release: --allow-older never skips" release "$D2" "$D2" "$D3" --allow-older
+check_decision "release: same commit again" release "$D2" "$D2" "$D2"
+
+# A real (not check-only) skip run: exit 0, nothing but the read-only container lookups is touched.
+"${G[@]}" checkout -q --detach "$C2"
+expect "skip run: docs-only release exits 0" 0 env PATH="$T/fake:$PATH" FAKE_TAG="$C2" bash deploy/deploy.sh "$D1"
+grep -q "nothing to deploy: only docs/rules changed since $C2" "$T/out" || bad "skip run did not log the reason"
+[ "$("${G[@]}" rev-parse HEAD)" = "$C2" ] || bad "skip run moved the checkout"
+grep -q "deployed: $C2" "$T/out" || bad "skip run did not log the deployed commit first"
+
 # without the production marker (and without ENV=dryrun) the script refuses on a dev machine
 if [ ! -e /etc/gde-je-macker/production ]; then
   rm deploy/.env
