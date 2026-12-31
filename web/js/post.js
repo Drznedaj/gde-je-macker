@@ -218,7 +218,7 @@ export function initPostPage(ctx) {
       clear();
       const back = el('button', { type: 'button' }, t('post.back'));
       back.addEventListener('click', () => ctx.onClose());
-      page.append(el('div', { className: 'pp-gone' }, el('p', { role: 'alert' }, t('post.gone')), back));
+      page.append(el('div', { className: 'pp-gone' }, el('div', { role: 'alert' }, el('h2', {}, t('post.gone')), el('p', {}, t('post.gone.body'))), back));
       return null;
     }
     current = p;
