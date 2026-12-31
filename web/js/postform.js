@@ -8,6 +8,8 @@ import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, deletePost
 import { acceptLinkToken, manageLinkUrl, removeSavedToken } from './safe.js';
 import { ownerInbox } from './messages.js';
 import { inAppBrowser } from './alerts.js';
+import { shareBlock } from './sharepost.js';
+import { isForeignManageLink, manageFailKey, rejectedLinkKey } from './sharelink.js';
 import { t, formatDate, getLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -169,6 +171,7 @@ function onClosed() {
   done = false;
   $('tk-link').value = '';
   $('tk-msg').textContent = '';
+  $('tk-share').replaceChildren();
   wmap?.remove();
   wmap = null;
   wmarker = null;
@@ -437,7 +440,7 @@ async function onSubmit(e) {
     saveToken(created.id, created.manage_token);
     track('post_published', v.kind === 'found' ? 'found' : 'lost');
     resetForm();
-    showDone(created.id, created.manage_token);
+    showDone(created);
     ctx.onChanged(created);
   } catch (err) {
     const s = err instanceof ApiError ? err.status : 0;
@@ -465,9 +468,10 @@ function resetForm() {
 }
 
 // ---- manage link, shown once, after publishing ----
-function showDone(id, token) {
+function showDone(created) {
   done = true;
-  const link = manageLink(id, token);
+  const link = manageLink(created.id, created.manage_token);
+  $('tk-share').replaceChildren(shareBlock(created, 'h3', { alwaysNote: true })); // public link first, the private one below it (story 088)
   for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = true;
   $('wz-done').hidden = false;
   for (const b of ['wz-back', 'wz-next', 'pf-submit']) $(b).hidden = true;
@@ -476,7 +480,8 @@ function showDone(id, token) {
   $('tk-inapp').hidden = !inAppBrowser(); // built-in browser: the saved link will not exist in Safari or Chrome
   paint();
   $('post-dlg').querySelector('.wz-body').scrollTop = 0;
-  $('tk-link').select();
+  const h = document.querySelector('#wz-done .wz-ok'); // keyboard and screen reader users land on the new content
+  h?.focus();
 }
 
 async function copyLink() {
@@ -497,7 +502,11 @@ function handleHash() {
   // The link token stays in memory until the server accepts it; a failing one never replaces a saved token.
   let token;
   try { token = decodeURIComponent(m[2]); } catch { token = ''; }
-  acceptLinkToken(id, token, { getSaved: getToken, check: tokenWorks, save: saveToken }).then((r) => openManage(id, r !== 'saved' && r));
+  const hadToken = !!getToken(id);
+  let checkErr = null; // what the link check threw: tells "the server refused it" from "no answer"
+  const check = async (i, tk) => { try { return await tokenWorks(i, tk); } catch (e) { checkErr = e; throw e; } };
+  acceptLinkToken(id, token, { getSaved: getToken, check, save: saveToken })
+    .then((r) => openManage(id, r !== 'saved' && r, isForeignManageLink(hadToken, r), r === 'rejected' ? rejectedLinkKey(checkErr) : null));
 }
 
 // A token works when GET /posts/{id}/manage answers 204 (401 otherwise). It has no side effects, so messages stay unread.
@@ -517,13 +526,16 @@ export function manageButton(id, closeFirst) {
 
 // `linkResult` is 'kept' or 'rejected' when a link token failed the server check: show "this link doesn't work",
 // and for 'kept' still open the manage view with the saved token.
-async function openManage(id, linkResult) {
+async function openManage(id, linkResult, foreign = false, rejectKey = null) {
   const dlg = $('manage-dlg');
   const token = getToken(id);
   let p;
-  try { p = await getPost(id, token); } catch { p = null; }
+  let loadErr = null;
+  try { p = await getPost(id, token); } catch (err) { p = null; loadErr = err ?? new Error('load'); }
   if (!p || !token) {
-    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(linkResult ? 'manage.link_bad' : 'manage.gone')), closeBtn(dlg));
+    const toMap = el('button', { type: 'button', className: 'primary' }, t('manage.to_map'));
+    toMap.addEventListener('click', () => dlg.close()); // the close handler clears #manage=..., which leaves the map
+    dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(rejectKey ?? (linkResult ? 'manage.link_bad' : manageFailKey(loadErr, !!token)))), el('div', { className: 'row' }, toMap, closeBtn(dlg)));
     if (!dlg.open) dlg.showModal();
     return;
   }
@@ -601,8 +613,17 @@ async function openManage(id, linkResult) {
     ctx.onChanged();
     dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'status' }, t('manage.deleted')), closeBtn(dlg));
   });
+  // Story 088: a link opened on a device that did not have it says whose link it is, and leads to the public post.
+  let privateLine = null;
+  if (foreign) {
+    const toPublic = el('button', { type: 'button' }, t('manage.view_public'));
+    toPublic.addEventListener('click', () => { dlg.close(); document.dispatchEvent(new CustomEvent('openpost', { detail: id })); });
+    privateLine = el('div', { className: 'private-line', role: 'note' }, el('p', {}, t('manage.private_line')), toPublic);
+  }
   dlg.replaceChildren(
     el('h2', { id: 'mg-title' }, `${t('manage.title')}: `, p.name || t('unnamed'), ' ', p.kind ? el('span', { className: `tag ${p.kind}` }, p.status === 'reunited' ? t('status.reunited') : t('kind.' + p.kind)) : null),
+    ...(privateLine ? [privateLine] : []),
+    ...(p.kind ? [shareBlock(p)] : []), // a kept reunited post has no kind: nothing to share
     ...(matchBox ? [matchBox] : []), // replaceChildren(null) would render the text "null"
     el('p', {}, `${t('last_seen')}: ${formatDate(p.last_seen_at)} · ${t('manage.expires')}: ${formatDate(p.expires_at)}`),
     el('p', {}, el('small', {}, t('manage.photos_note'))),

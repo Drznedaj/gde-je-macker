@@ -147,6 +147,51 @@ func TestPromptInjectionIsDelimitedData(t *testing.T) {
 	}
 }
 
+// A post with only a photo must not be held for missing description, place or date: the prompt
+// says so, and the content sent to the model has exactly the same four fields as before.
+func TestEmptyDescriptionRuleAndSameFields(t *testing.T) {
+	f := newFakeAPI(t, 200, "hold_injection.json", 0)
+	if _, err := client(t, f).Check(context.Background(), Content{Kind: "found", Species: "cat"}); err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		System   string `json:"system"`
+		Messages []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(f.lastBody(t), &req); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"NOT shown to you", "never a reason to hold or reject", "empty description",
+		"Approve only an ordinary lost or found pet post: text about an animal and/or photos of animals.",
+		"unless a hold or reject rule below applies (also to text or contact details visible inside a photo)",
+		"A post with no photo and no description is held"} {
+		if !strings.Contains(req.System, want) {
+			t.Errorf("system prompt lacks %q", want)
+		}
+	}
+	text := req.Messages[0].Content[0].Text
+	start, end := strings.Index(text, "<post_data>"), strings.Index(text, "</post_data>")
+	if start < 0 || end < start {
+		t.Fatalf("no post_data block: %s", text)
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(text[start+len("<post_data>"):end])), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Errorf("want exactly kind, species, name, description: %v", got)
+	}
+	for _, k := range []string{"kind", "species", "name", "description"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("missing field %q", k)
+		}
+	}
+}
+
 func TestCheckOutageIsTransient(t *testing.T) {
 	for _, status := range []int{500, 502, 429, 401} {
 		f := newFakeAPI(t, status, "", 0)

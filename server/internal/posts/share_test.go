@@ -184,8 +184,8 @@ func TestShareNotFoundPages(t *testing.T) {
 					if !strings.Contains(body, `og:title" content="Gde je Mačker"`) || !strings.Contains(body, `href="/"`) || strings.Contains(body, "share-open.js") {
 						t.Errorf("404 page must be general with a link home and no redirect:\n%s", body)
 					}
-					for _, want := range []string{"<title>Oglas nije dostupan | Gde je Mačker</title>",
-						"<h1>Ovaj oglas više nije dostupan</h1>", "Možda je ljubimac pronađen ili je oglas istekao.",
+					for _, want := range []string{"<title>Ovaj oglas trenutno nije dostupan | Gde je Mačker</title>",
+						"<h1>Ovaj oglas trenutno nije dostupan</h1>", "Možda još čeka proveru, ljubimac je pronađen ili je oglas istekao.",
 						`class="primary" href="/">Pogledajte mapu</a>`} {
 						if !strings.Contains(body, want) {
 							t.Errorf("404 page lacks %q", want)
