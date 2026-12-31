@@ -53,5 +53,5 @@ button.small { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 0;
 .stat-table td:not(:first-of-type) { font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
 .stat-days { margin: 8px 12px; }
-.stat-days summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.stat-days summary { min-height: 44px; display: list-item; padding: 10px 0; box-sizing: border-box; cursor: pointer; font-weight: 600; }
 .stat-days .stat-table { width: 100%; margin: 4px 0 8px; }

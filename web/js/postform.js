@@ -2,6 +2,7 @@
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
 import { SERBIA_BOX } from './config.js';
+import { attachSmallLabels } from './basemap.js';
 import { track } from './stats.js';
 import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, deletePost, getPost, checkManage, ApiError, MOCK } from './api.js';
 import { acceptLinkToken, manageLinkUrl, removeSavedToken } from './safe.js';
@@ -241,6 +242,7 @@ function ensureMap() {
     center: point ? [point.lon, point.lat] : main.getCenter().toArray(),
     zoom: point ? 15 : main.getZoom(),
   });
+  attachSmallLabels(wmap, getLang);
   wmap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   wmap.on('click', (e) => setPoint({ lat: +e.lngLat.lat.toFixed(5), lon: +e.lngLat.lng.toFixed(5) }));
   if (point) placeMarker(point);

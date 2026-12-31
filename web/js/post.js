@@ -8,6 +8,7 @@ import { messageForm } from './messages.js';
 import { photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
 import { t, getLang, formatDate } from './i18n.js';
 import { origin, areaName, cityList, loadCities } from './location.js';
+import { attachSmallLabels } from './basemap.js';
 import { shareUrl, posterHref, openPosterRoute } from './router.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -98,6 +99,7 @@ function miniMap(p, map) {
         container: box, style, center: [pt.lon, pt.lat], zoom: 14, interactive: false,
         attributionControl: { compact: true, customAttribution: MAP.attribution },
       });
+      attachSmallLabels(mini, getLang);
       new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat([pt.lon, pt.lat]).addTo(mini);
     } catch {
       mini = null;
