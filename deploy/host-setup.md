@@ -92,6 +92,8 @@ The `age` package of Ubuntu 24.04 is 1.1.1. It cannot encrypt to the post-quantu
 
 **Required: protect the backups bucket.** In the provider's console, create a bucket (or key) used only for backups and turn on object lock (or versioning plus a lifecycle rule that keeps non-current versions) with a retention of at least 8 weeks, before the first backup runs. The backup key lives on this VM; without the lock, anyone who takes over the VM can delete every backup with it. The age private key stays offline. Optionally create a free healthchecks.io check (period 1 day) and keep its ping URL for `BACKUP_HEALTHCHECK_URL` in `deploy/.env` (docs/deploy.md, "Backups").
 
+**Production settings of the backups bucket (Hetzner, Finland); the privacy page says "at most about 9 weeks" because of them:** object lock with a retention of exactly 56 days; a lifecycle rule that deletes noncurrent (old) versions 1 day after they become noncurrent; `backup.sh` keeps 14 daily and 8 weekly copies. A deleted post is therefore gone from the last copy after about 9 weeks (8 weeks of weekly copies plus the lock). If you change any of these, update the "How long we keep data" section of the privacy page (`docs/privacy-page.md`).
+
 ## 6. Production marker and database volume
 
 As root, once. The marker tells the dev `make db-*` targets (`db-nuke`, `db-rebuild`, `db-reset`, `db-drop-stale`, `db-seed`) that this machine is production, so they refuse to run here. The volume is created by hand because `deploy/compose.yml` declares it `external`: compose never creates it and `docker compose down -v` can never delete it.

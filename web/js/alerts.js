@@ -7,7 +7,7 @@ import { ALERTS } from './config.js';
 import { attachSmallLabels } from './basemap.js';
 import { track } from './stats.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
-import { t, getLang } from './i18n.js';
+import { t, getLang, legalLink } from './i18n.js';
 import { postHref } from './router.js';
 import { detectInApp, externalPageUrl, androidIntentUrl } from './inapp.js';
 import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, cellFeature, drawCellArea, isCityCentreCell } from './location.js';
@@ -326,8 +326,11 @@ function spotKids() {
   back.addEventListener('click', () => { view = 'main'; spotPt = null; paint(true); });
   spotUi = { err, status: st, confirm, map };
   return [el('h2', { id: 'alerts-title' }, t('alerts.spot_title')), el('p', {}, t('alerts.spot_help')), loc, err, map, st,
-    el('small', {}, t('alerts.privacy')), el('div', { className: 'row' }, confirm, back)];
+    el('small', {}, t('alerts.privacy')), legalNote(), el('div', { className: 'row' }, confirm, back)];
 }
+
+// Story 084: where the privacy page says what we keep for alerts (opens in a new tab).
+const legalNote = () => el('small', {}, t('legal.alerts_lead'), ' ', legalLink('privacy'));
 
 /** After the dialog children are in the page: builds the spot map, or the read-only area map when alerts are on. */
 function mountMaps(s) {
@@ -426,7 +429,7 @@ function paint(focusHeading = false) {
       }
       kids.push(el('fieldset', { className: 'seg-set' }, el('legend', {}, t('alerts.species')), seg));
     }
-    kids.push(el('small', {}, t(s ? 'alerts.on' : 'alerts.off')), el('small', {}, t('alerts.privacy')));
+    kids.push(el('small', {}, t(s ? 'alerts.on' : 'alerts.off')), el('small', {}, t('alerts.privacy')), legalNote());
   }
   kids.push(el('p', { className: 'err', role: 'status' }, status));
   const close = el('button', { type: 'button' }, t('close'));

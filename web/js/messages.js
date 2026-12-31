@@ -1,7 +1,7 @@
 // Private messages (ADR 0003): finder form, owner inbox in the manage view, owner Web Push opt-in.
 // The manage token is only sent in the X-Manage-Token header by api.js.
 import { ApiError, sendMessage, listMessages, deleteMessage, reportMessage, setOwnerPush, clearOwnerPush } from './api.js';
-import { t, getLang } from './i18n.js';
+import { t, getLang, legalLink } from './i18n.js';
 import { track } from './stats.js';
 import { OWNER_PUSH_KEY, loadPushConfig, pushSupported, permission, browserSubscribe, releaseBrowserSub } from './alerts.js';
 
@@ -54,6 +54,7 @@ export function messageForm(p) {
     el('label', { htmlFor: area.id }, t('msg.label')), area,
     count,
     el('small', { id: `${id}-note` }, t('msg.note')),
+    el('small', {}, t('legal.msg_lead'), ' ', legalLink('privacy')),
     chip ? el('label', { htmlFor: chip.id }, t('msg.chip_label')) : null, chip,
     chip ? el('small', { id: `${id}-chip-note` }, t('msg.chip_note')) : null,
     el('div', { className: 'row' }, send), status);

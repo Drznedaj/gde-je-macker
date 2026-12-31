@@ -293,5 +293,13 @@
  "alerts.pick_first": "Choose a city first.",
  "alerts.notif_body": "Tap to see the post.",
  "alerts.mock_title": "Lost dog nearby",
+ "legal.privacy": "Privacy",
+ "legal.terms": "Terms of use",
+ "legal.nav": "Legal information",
+ "legal.post_accept": "By publishing you accept the",
+ "legal.post_terms_link": "terms of use",
+ "legal.post_privacy_lead": "What we keep and for how long:",
+ "legal.alerts_lead": "What we keep when you turn on alerts:",
+ "legal.msg_lead": "What we keep and who can see the message:",
  "intro": "Gde je Mačker is a free map of lost and found dogs and cats in Serbia. Lost your pet or found someone else's? Post a listing with a photo and a spot on the map, no account or sign-up needed. People nearby can get an alert."
 }

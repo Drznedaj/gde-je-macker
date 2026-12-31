@@ -13,6 +13,13 @@ export const BRAND = {
 export const DEFAULT_LANG = 'sr-Latn';
 export const LANGS = ['sr-Latn', 'sr-Cyrl', 'en'];
 
+// Story 084: static privacy and terms pages, one per language (docs/privacy-page.md).
+export const LEGAL = {
+  privacy: { 'sr-Latn': '/privatnost/', 'sr-Cyrl': '/privatnost/cirilica/', en: '/privacy/' },
+  terms: { 'sr-Latn': '/uslovi/', 'sr-Cyrl': '/uslovi/cirilica/', en: '/terms/' },
+};
+export const legalPath = (kind, lang) => LEGAL[kind]?.[lang] ?? LEGAL[kind]?.[DEFAULT_LANG];
+
 export const MAP = {
   center: [20.46, 44.8], // Belgrade [lon, lat]
   zoom: 11,

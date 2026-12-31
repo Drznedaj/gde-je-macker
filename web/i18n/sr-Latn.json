@@ -293,5 +293,13 @@
  "alerts.pick_first": "Prvo izaberite grad.",
  "alerts.notif_body": "Dodirnite da vidite oglas.",
  "alerts.mock_title": "Nestao pas u blizini",
+ "legal.privacy": "Privatnost",
+ "legal.terms": "Uslovi korišćenja",
+ "legal.nav": "Pravne informacije",
+ "legal.post_accept": "Objavom prihvatate",
+ "legal.post_terms_link": "uslove korišćenja",
+ "legal.post_privacy_lead": "Šta čuvamo i koliko dugo:",
+ "legal.alerts_lead": "Šta čuvamo kad uključite obaveštenja:",
+ "legal.msg_lead": "Šta čuvamo i ko sve vidi poruku:",
  "intro": "Gde je Mačker je besplatna mapa nestalih i pronađenih pasa i mačaka u Srbiji. Nestao vam je ljubimac ili ste pronašli tuđeg? Objavite oglas sa fotografijom i mestom na mapi, bez naloga i bez prijave. Ljudi u blizini mogu da dobiju obaveštenje."
 }

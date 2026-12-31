@@ -9,3 +9,5 @@ body.share{margin:0;font:var(--fs-body)/1.45 var(--font);color:var(--text);backg
 a.primary{display:flex;align-items:center;justify-content:center;min-height:var(--tap);padding:6px 14px;margin:16px 0;text-align:center;text-decoration:none;font-weight:600;background:var(--primary);color:var(--on-primary);border:1px solid var(--primary);border-radius:var(--radius-control)}
 a.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
 :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.share-card .share-legal{margin:24px 0 0;font-size:var(--fs-secondary)}
+.share-legal a{color:var(--text-2);display:inline-block;min-height:var(--tap);line-height:var(--tap)}
