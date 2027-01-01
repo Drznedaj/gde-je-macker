@@ -1,6 +1,7 @@
 // Map markers (story 030): round photo pins, "+N" cluster squares, and the small helpers the list rows share.
 // Uses the global maplibregl (vendor script). Nothing here is stored: the user position lives in memory only.
 import { t } from './i18n.js';
+import { retrier } from './photoretry.js';
 
 // HTML vs layers threshold. Each HTML marker is a real DOM node with a photo, which looks best and is
 // keyboard reachable, but a few hundred of them make panning janky. So: up to HTML_MAX points in the
@@ -34,19 +35,26 @@ const GLYPHS = {
 export const glyph = (species) => svg(GLYPHS[species] ?? GLYPHS.dog);
 
 // Round photo (or species glyph when there is no photo or it fails to load).
+// Story 096: while the picture is not approved yet (404) the drawing stays in the same box; a young post retries by itself.
 export function photoNode(p, cls) {
   const box = document.createElement('span');
   box.className = cls;
   const url = p.photos?.[0]?.url;
-  const fallback = () => box.replaceChildren(glyph(p.species));
-  if (!url) { fallback(); return box; }
-  const img = document.createElement('img');
-  img.alt = '';
-  img.draggable = false;
-  img.loading = 'lazy';
-  img.addEventListener('error', fallback, { once: true });
-  img.src = url;
-  box.append(img);
+  const drawing = () => box.replaceChildren(glyph(p.species));
+  if (!url) { drawing(); return box; }
+  const load = (retry) => {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.draggable = false;
+    img.loading = 'lazy';
+    img.addEventListener('error', () => {
+      drawing();
+      if (retry) retrier().watch(url, { post: p, node: () => box.firstChild, ready: () => load(false) });
+    }, { once: true });
+    img.src = url;
+    box.replaceChildren(img);
+  };
+  load(true);
   return box;
 }
 

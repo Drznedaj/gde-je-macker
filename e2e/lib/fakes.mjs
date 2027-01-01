@@ -2,7 +2,7 @@
 // on 127.0.0.1 only.
 //
 // Fake AI: stands in for the Anthropic Messages API. It answers approve, hold or reject by a marker in the post
-// text ("[[hold]]", "[[reject]]", else approve) and records every request it was sent (GET /__requests).
+// text ("[[hold]]", "[[reject]]", else approve; "[[slow]]" answers after 8 s) and records every request it was sent (GET /__requests).
 // Fake push service: stands in for FCM. It accepts any Web Push POST with 201 and records it (GET /__pushes).
 import http from 'node:http';
 
@@ -44,7 +44,9 @@ export async function startFakeAI() {
       let postData = null;
       try { postData = m ? JSON.parse(m[1]) : null; } catch { /* left null */ }
       requests.push({ at: Date.now(), system: body.system ?? '', postData, photos: blocks.filter((b) => b.type === 'image').length, userText: text });
-      const v = verdictFor(`${postData?.name ?? ''} ${postData?.description ?? ''}`);
+      const said = `${postData?.name ?? ''} ${postData?.description ?? ''}`;
+      const v = verdictFor(said);
+      if (said.toLowerCase().includes('[[slow]]')) await new Promise((ok) => setTimeout(ok, 8000)); // story 096: a late answer
       return json(res, 200, { id: 'msg_fake', type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(v) }] });
     }
     json(res, 404, { error: 'not found' });

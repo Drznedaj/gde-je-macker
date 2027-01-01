@@ -4,7 +4,8 @@ import { MAP } from './config.js';
 import { reportPost } from './api.js';
 import { manageButton } from './postform.js';
 import { messageForm } from './messages.js';
-import { photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
+import { photoNode, glyph, relTime, distanceKm, fmtDistance } from './markers.js';
+import { retrier } from './photoretry.js';
 import { t, getLang, formatDate } from './i18n.js';
 import { origin, areaName, cityList, loadCities } from './location.js';
 import { attachSmallLabels } from './basemap.js';
@@ -57,11 +58,42 @@ function hero(p) {
     wrap.append(none);
     return wrap;
   }
-  const strip = el('div', { className: 'pp-photos', tabIndex: 0 },
-    ...list.map((ph, i) => el('img', { src: ph.url, alt: `${photoAlt(p)} (${i + 1}/${n})`, loading: i ? 'lazy' : 'eager', draggable: false })));
+  // Story 096: a picture that answers 404 (not approved yet) is the species drawing in the same slot, then swapped in when ready.
+  let waiting = 0;
+  const note = el('p', { className: 'pp-pending', textContent: t('photo.pending') });
+  note.hidden = true;
+  const slot = (ph, i) => {
+    const alt = `${photoAlt(p)} (${i + 1}/${n})`;
+    const drawing = () => {
+      const d = el('span', { className: 'pp-ph' }, glyph(p.species));
+      d.setAttribute('role', 'img');
+      d.setAttribute('aria-label', t('no_photo'));
+      return d;
+    };
+    const load = (retry) => {
+      const img = el('img', { alt, loading: i ? 'lazy' : 'eager', draggable: false });
+      let cur = img;
+      img.addEventListener('error', () => {
+        const d = drawing();
+        cur.replaceWith(d);
+        cur = d;
+        if (!retry) return;
+        const watching = retrier().watch(ph.url, {
+          post: p, node: () => cur,
+          ready: () => { waiting = Math.max(0, waiting - 1); note.hidden = !waiting; const next = load(false); cur.replaceWith(next); cur = next; },
+        });
+        if (watching) { waiting += 1; note.hidden = false; }
+      }, { once: true });
+      img.src = ph.url;
+      return img;
+    };
+    return load(true);
+  };
+  const strip = el('div', { className: 'pp-photos', tabIndex: 0 }, ...list.map(slot));
   strip.setAttribute('role', 'region');
   strip.setAttribute('aria-label', t('gallery.label'));
   wrap.append(strip);
+  wrap.note = note;
   if (n < 2) return wrap;
   const counter = el('span', { className: 'pp-counter', textContent: `1 / ${n}` });
   const index = () => Math.min(n - 1, Math.max(0, Math.round(strip.scrollLeft / (strip.clientWidth || 1))));
@@ -218,8 +250,9 @@ export function initPostPage(ctx) {
     buttons.append(posterLink);
     bar.append(buttons);
 
-    page.append(el('div', { className: 'pp-scroll' }, top, hero(p),
-      el('div', { className: 'pp-body' }, head, card, dl, desc, msg, more, form)), bar);
+    const heroBox = hero(p);
+    page.append(el('div', { className: 'pp-scroll' }, top, heroBox,
+      el('div', { className: 'pp-body' }, heroBox.note, head, card, dl, desc, msg, more, form)), bar);
     page.hidden = false;
     page.setAttribute('aria-label', t('post.page'));
     mini.start();

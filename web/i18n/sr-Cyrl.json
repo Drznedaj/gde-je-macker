@@ -56,6 +56,7 @@
  "report.error": "Пријава није послата.",
  "photo.alt": "{kind}, {species}, виђен/а {date}",
  "no_photo": "Нема фотографије",
+ "photo.pending": "Слика се појављује чим прође проверу.",
  "locate": "Прикажи моју локацију",
  "locate.unavailable": "Локација није доступна",
  "unit.km": "км",
