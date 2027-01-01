@@ -33,7 +33,7 @@ override GUARD_ENV_FILE := deploy/.env
 
 # The guard must finish before a destructive recipe starts, also under make -j.
 .NOTPARALLEL:
-.PHONY: run build test e2e e2e-cleanup-test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+.PHONY: run build test e2e smoke-live e2e-cleanup-testdb-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
 
 # Project rule (allow-list, case-insensitive; compose lower-cases names too): only "gde-je-macker" or a throwaway
 # project matching gdm-t* / gdm-qa*. Everything else is refused, so "gdm" (production), "gdm-dry" and any other
@@ -271,6 +271,10 @@ test-web:     ## JS unit tests (node:test, no npm packages)
 # Extra Playwright arguments: make e2e E2E_ARGS="--grep 088". Nothing here touches the dev database or production.
 e2e:          ## browser tests on a throwaway stack (real Caddy + server + database, fake AI and push)
 	cd e2e && npm ci --ignore-scripts && node run.mjs $(E2E_ARGS)
+
+SMOKE_URL ?= https://gdejemacker.rs
+smoke-live:    ## story 093: read-only look at the LIVE site in a real browser: make smoke-live [SMOKE_URL=https://host]
+	cd e2e && npm ci --ignore-scripts && SMOKE_URL="$(SMOKE_URL)" node live/run.mjs $(SMOKE_ARGS)
 
 e2e-cleanup-test: ## proves that a browser-test run leaves no container, network or volume (failing run, SIGTERM, old leftovers)
 	cd e2e && npm ci --ignore-scripts && node --test selftest-cleanup.mjs

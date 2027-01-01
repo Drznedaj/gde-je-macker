@@ -155,6 +155,16 @@ What `deploy.sh` does, in order (a failure before the switch changes nothing tha
 
 Logs of a run are in the workflow log (the SSH session output). `make deploy-forced-selftest` (part of `make deploy-selftest`) proves the input checks.
 
+### Live smoke check (story 093)
+
+After a release that really happened (not a stale run that skipped itself, and not a failed deploy), the job `smoke` in `deploy.yml` opens the live site (`https://gdejemacker.rs`, the public default, not a secret) from GitHub's machine in a real Chromium (phone and desktop size) and checks what a visitor sees: the map and the list, the city picker, one existing post, a 404, the legal pages and `/beograd/` in both scripts, the security headers, the redirect domains and the 401 of `/admin`. It is read only: every request that is not GET or HEAD is stopped inside the browser, and the job has no secrets, no `production` environment and only `contents: read`. Details and the list of checks: `docs/testing.md`, "Live smoke check". Run it yourself with `make smoke-live` (optionally `SMOKE_URL=https://host`).
+
+**When the job is red, nothing is rolled back** (the release is live). Do this:
+1. Open the run log of the job "Live smoke check". Failed checks are named by what they check; the log has no post content on purpose. The job retries each check once, so a red run is not a short network problem.
+2. Look at the site yourself from outside (browser on your phone, `make deploy-verify URL=https://gdejemacker.rs` from another machine).
+3. Decide: a small bug, fix forward with a new PR; a broken site, revert the merge commit on `main` (a new PR; its release deploys the old code). `deploy.sh --allow-older` / the manual rollback below is for a broken server.
+4. A check that is wrong (the site is fine) is a test bug: fix the test in `e2e/live/`.
+
 ### Schema compatibility rule
 
 A rollback only switches code back; it never reverses a schema change. So every migration must work with the PREVIOUS server version: add tables and columns (nullable or with a default) first, and remove or rename things in a later release, after no running server uses them (expand, then contract). No `CREATE INDEX CONCURRENTLY` or other statements that cannot run in a transaction. A new table or sequence needs its own `GRANT ... TO macker_app`. Never edit a migration that has been deployed: add a new file (the checksum check refuses the edit). If a migration itself is bad, restore the backup taken before it (see Backups).

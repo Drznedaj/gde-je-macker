@@ -68,6 +68,9 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+    # Story 093: true only when this run really released (not when it skipped itself as stale); the smoke job below waits for it.
+    outputs:
+      released: ${{ steps.fresh.outputs.stale == 'false' }}
     env:
       SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
@@ -129,3 +132,46 @@ jobs:
       - name: Remove the key
         if: always()
         run: rm -rf "$RUNNER_TEMP/ssh"
+
+  # Story 093: after a real release, a browser looks at the live site from outside (docs/deploy.md "Live smoke check").
+  # Read only (every write is stopped in the browser), no secrets, no environment. A red run rolls NOTHING back.
+  smoke:
+    name: Live smoke check
+    needs: deploy
+    # Only when the deploy job succeeded AND released (a stale run that skipped itself has nothing new to look at).
+    if: needs.deploy.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Same image as the browser tests in ci.yml (tag = @playwright/test version in e2e/package.json, checked below).
+      PW_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Install the test tool (no install scripts)
+        working-directory: e2e
+        run: npm ci --ignore-scripts
+      - name: The browser image and the npm package must be the same Playwright version
+        run: |
+          npm_version=$(node -p "require('./e2e/node_modules/@playwright/test/package.json').version")
+          image_tag="${PW_IMAGE%%@*}"
+          if [ "$image_tag" != "mcr.microsoft.com/playwright:v${npm_version}-noble" ]; then
+            echo "::error::Playwright version drift: e2e/package.json has ${npm_version} but PW_IMAGE in .github/workflows/deploy.yml is ${image_tag}. Change both (and ci.yml) together."
+            exit 1
+          fi
+          echo "Playwright ${npm_version}: image and npm package match"
+      - name: A copy of playwright-core for the browser container (make reinstalls e2e/node_modules)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cp -r e2e/node_modules/playwright-core/. "$RUNNER_TEMP/pw/"
+      # The address is the public default of the Makefile (https://gdejemacker.rs): this job has no secrets, so not DEPLOY_SITE_URL.
+      # No screenshots, traces or upload of results: the repository is public and a page can show a real post.
+      - name: Look at the live site (read only; the browser starts in the official image, no Docker socket inside)
+        env:
+          SMOKE_BROWSER_IMAGE: ${{ env.PW_IMAGE }}
+          SMOKE_PW_DIR: ${{ runner.temp }}/pw
+        run: make smoke-live
