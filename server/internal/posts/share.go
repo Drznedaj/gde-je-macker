@@ -161,6 +161,11 @@ func (h *Handler) MountRoot(mux *http.ServeMux) {
 		s.siteURL = h.siteURL
 	}
 	s.mount(mux)
+	c := newCityHandler(h)
+	if h.siteURL != "" {
+		c.siteURL = h.siteURL
+	}
+	c.mount(mux)
 }
 
 func (s *shareHandler) mount(mux *http.ServeMux) {

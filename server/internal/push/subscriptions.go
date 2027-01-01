@@ -1,7 +1,7 @@
 package push
 
-// Alerts web opt-in: devices register one precision-6 geohash cell (never
-// coordinates) plus their Web Push endpoint. The endpoint, keys and client
+// Alerts web opt-in: devices register up to 5 places, each a precision-6 geohash
+// cell (never coordinates) plus a radius of 2, 5 or 10 km, and their Web Push endpoint. The endpoint, keys and client
 // address are never logged; the limiter keeps a salted hash of the address in
 // memory only.
 
@@ -19,6 +19,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -51,12 +53,34 @@ const (
 // ErrCellFull is returned by SubStore.Upsert when the cell is at MaxPerCell.
 var ErrCellFull = errors.New("push: cell is full")
 
+// Area is one alert place: a precision-6 cell and the radius the person chose.
+// The pin inside the cell and its name never reach the server (ADR 0014).
+type Area struct {
+	Cell    string
+	RadiusM int
+}
+
+// MaxAreas is the most places one device can have; the database enforces it too.
+const MaxAreas = 5
+
+// AreaRadii are the radii a person can choose (metres).
+var AreaRadii = [...]int{2000, 5000, 10000}
+
+// LegacyRadiusM is the radius of the one place made from an old `cells` body.
+const LegacyRadiusM = 2000
+
 // Subscription is a validated registration.
 type Subscription struct {
-	Endpoint      string
-	P256dh        string
-	Auth          string
-	Cell          string
+	Endpoint string
+	P256dh   string
+	Auth     string
+	// Areas are the places (1 to 5, one per cell). They replace the stored places.
+	Areas []Area
+	// Legacy is true for the old `cells: [one]` body (open old page or old service worker). Areas then
+	// holds that one cell at LegacyRadiusM and is stored ONLY when the device has no places yet: a
+	// device that already has places keeps them exactly as they are and just refreshes its keys,
+	// language, species filter and last_seen. An old body therefore never wipes several places.
+	Legacy        bool
 	Lang          string
 	SpeciesFilter []string // nil = all species
 }
@@ -81,36 +105,74 @@ type pgSubStore struct{ db Execer }
 // NewSubStore returns the Postgres-backed store.
 func NewSubStore(db Execer) SubStore { return pgSubStore{db} }
 
-// Upsert stores the subscription. A subscription that is not yet in the cell is
-// refused with ErrCellFull once the cell holds MaxPerCell rows; existing rows
-// are never evicted, and one that is already in the cell may always refresh.
-// The count and the insert run in one transaction under an advisory lock on the
-// cell, so parallel registrations cannot overshoot the cap (story 062).
+// Upsert stores the subscription and its places. A device that is not yet in a
+// cell is refused with ErrCellFull once the cell holds MaxPerCell devices;
+// existing rows are never evicted, and a device already in the cell may always
+// refresh. Everything runs in one transaction under advisory locks on the
+// cells (taken in sorted order, so two registrations cannot deadlock), so
+// parallel registrations cannot overshoot the cap (story 062). A refused
+// registration changes nothing.
 func (p pgSubStore) Upsert(ctx context.Context, s Subscription) error {
 	tx, err := p.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	cells := make([]string, 0, len(s.Areas))
+	for _, a := range s.Areas {
+		cells = append(cells, a.Cell)
+	}
+	sort.Strings(cells)
 	// Each statement of a READ COMMITTED transaction takes a fresh snapshot, so the
-	// count below sees every registration that committed while we waited for the lock.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('alert-cell:' || $1::text, 0))`, s.Cell); err != nil {
-		return err
+	// counts below see every registration that committed while we waited for the lock.
+	for _, c := range slices.Compact(cells) {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('alert-cell:' || $1::text, 0))`, c); err != nil {
+			return err
+		}
 	}
-	tag, err := tx.Exec(ctx, `
-INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, cells, lang, species_filter)
-SELECT 'webpush', $1::text, $2::text, $3::text, ARRAY[$4::text], $5::text, $6::text[]::species[]
-WHERE EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = $1::text AND cells @> ARRAY[$4::text])
-   OR (SELECT count(*) FROM push_subscriptions WHERE cells @> ARRAY[$4::text]) < $7::int
+	var id string
+	if err := tx.QueryRow(ctx, `
+INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, lang, species_filter)
+VALUES ('webpush', $1::text, $2::text, $3::text, $4::text, $5::text[]::species[])
 ON CONFLICT (endpoint) DO UPDATE SET
-  p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, cells = EXCLUDED.cells,
-  lang = EXCLUDED.lang, species_filter = EXCLUDED.species_filter, last_seen = now()`,
-		s.Endpoint, s.P256dh, s.Auth, s.Cell, s.Lang, s.SpeciesFilter, MaxPerCell)
-	if err != nil {
+  p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
+  lang = EXCLUDED.lang, species_filter = EXCLUDED.species_filter, last_seen = now()
+RETURNING id::text`, s.Endpoint, s.P256dh, s.Auth, s.Lang, s.SpeciesFilter).Scan(&id); err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrCellFull
+	if s.Legacy {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM push_subscription_areas WHERE subscription_id = $1::uuid`, id).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return tx.Commit(ctx) // an old body never touches places the person already has
+		}
+	}
+	for _, a := range s.Areas {
+		var held bool
+		var others int
+		if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM push_subscription_areas WHERE cell = $1::text AND subscription_id = $2::uuid),
+       (SELECT count(*) FROM push_subscription_areas WHERE cell = $1::text AND subscription_id <> $2::uuid)::int`,
+			a.Cell, id).Scan(&held, &others); err != nil {
+			return err
+		}
+		if !held && others >= MaxPerCell {
+			return ErrCellFull
+		}
+	}
+	if !s.Legacy {
+		if _, err := tx.Exec(ctx, `DELETE FROM push_subscription_areas WHERE subscription_id = $1::uuid`, id); err != nil {
+			return err
+		}
+	}
+	for _, a := range s.Areas {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO push_subscription_areas (subscription_id, cell, radius_m) VALUES ($1::uuid, $2::text, $3::int)
+ON CONFLICT (subscription_id, cell) DO UPDATE SET radius_m = EXCLUDED.radius_m`, id, a.Cell, a.RadiusM); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -159,13 +221,19 @@ func (p pgSubStore) DeleteStale(ctx context.Context, cutoff time.Time) (int64, e
 // ---- validation ----
 
 type subRequest struct {
-	Transport     string   `json:"transport"`
-	Endpoint      string   `json:"endpoint"`
-	P256dh        string   `json:"p256dh"`
-	Auth          string   `json:"auth"`
-	Cells         []string `json:"cells"`
-	Lang          string   `json:"lang"`
-	SpeciesFilter []string `json:"species_filter"`
+	Transport     string        `json:"transport"`
+	Endpoint      string        `json:"endpoint"`
+	P256dh        string        `json:"p256dh"`
+	Auth          string        `json:"auth"`
+	Areas        []areaRequest `json:"areas"`
+	Cells         []string      `json:"cells"` // old body: exactly one cell, a 2 km place
+	Lang          string        `json:"lang"`
+	SpeciesFilter []string      `json:"species_filter"`
+}
+
+type areaRequest struct {
+	Cell    string `json:"cell"`
+	RadiusM int    `json:"radius_m"`
 }
 
 // ValidEndpoint reports whether a client-supplied endpoint is acceptable:
@@ -258,7 +326,30 @@ func (r subRequest) validate() (Subscription, bool) {
 	if err != nil || len(au) != 16 {
 		return s, false
 	}
-	if len(r.Cells) != 1 || !validCell(r.Cells[0]) {
+	var areas []Area
+	legacy := false
+	switch {
+	case len(r.Areas) > 0 && len(r.Cells) > 0:
+		return s, false // one body, one shape
+	case len(r.Areas) > 0:
+		if len(r.Areas) > MaxAreas {
+			return s, false
+		}
+		at := map[string]int{}
+		for _, a := range r.Areas {
+			if !validCell(a.Cell) || !slices.Contains(AreaRadii[:], a.RadiusM) {
+				return s, false
+			}
+			// Two places in one cell are one place for the server: the larger radius wins.
+			at[a.Cell] = max(at[a.Cell], a.RadiusM)
+		}
+		for c, rad := range at {
+			areas = append(areas, Area{Cell: c, RadiusM: rad})
+		}
+		sort.Slice(areas, func(i, j int) bool { return areas[i].Cell < areas[j].Cell })
+	case len(r.Cells) == 1 && validCell(r.Cells[0]):
+		areas, legacy = []Area{{Cell: r.Cells[0], RadiusM: LegacyRadiusM}}, true
+	default:
 		return s, false
 	}
 	lang := r.Lang
@@ -283,7 +374,7 @@ func (r subRequest) validate() (Subscription, bool) {
 		Endpoint: r.Endpoint,
 		// Stored as canonical unpadded base64url.
 		P256dh: base64.RawURLEncoding.EncodeToString(pk), Auth: base64.RawURLEncoding.EncodeToString(au),
-		Cell: r.Cells[0], Lang: lang, SpeciesFilter: species,
+		Areas: areas, Legacy: legacy, Lang: lang, SpeciesFilter: species,
 	}, true
 }
 

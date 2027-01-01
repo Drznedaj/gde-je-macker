@@ -1,14 +1,14 @@
-// Package alerts sends the lost/found pet alert to nearby devices after
-// moderation approves a post, and widens it once for a lost post (ADR 0009).
+// Package alerts sends the lost/found pet alert once to the devices whose chosen
+// place (cell + radius of 2, 5 or 10 km) reaches the post, after moderation
+// approves it (ADR 0009, amended by ADR 0014).
 //
 // The queue is the posts table itself: the approve hook sets alert_due_at, the
 // worker claims due posts with FOR UPDATE SKIP LOCKED and moves alert_stage in
-// the same statement, so a restart or a second server never sends a stage twice.
+// the same statement, so a restart or a second server never sends an alert twice.
 package alerts
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +23,6 @@ import (
 	"github.com/Drznedaj/gde-je-macker/server/internal/httpapi"
 	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
 	"github.com/Drznedaj/gde-je-macker/server/internal/push"
-	"github.com/Drznedaj/gde-je-macker/server/internal/radius"
 )
 
 const (
@@ -43,31 +42,15 @@ const (
 	firstUUID     = "00000000-0000-0000-0000-000000000000"
 )
 
-//go:embed default_radius.yaml
-var defaultRadius []byte
-
-// DefaultRadius is the embedded copy of config/radius.yaml. The container image
-// only holds the server binary; a test keeps the copy identical to the config.
-func DefaultRadius() (*radius.Config, error) { return radius.Parse(defaultRadius) }
-
-// LoadRadius reads the table at path, or the embedded copy when path is empty.
-func LoadRadius(path string) (*radius.Config, error) {
-	if path == "" {
-		return DefaultRadius()
-	}
-	return radius.Load(path)
-}
-
 // Sender is the part of push.Sender the worker uses (tests use a fake).
 type Sender interface {
 	SendWith(ctx context.Context, to posts.OwnerPush, payload []byte, o push.Options) error
 }
 
-// Result counts what one claimed post (one stage) did. It holds no ids.
+// Result counts what one claimed post did. It holds no ids.
 type Result struct {
-	Stage   int // 1 = initial, 2 = widened ring
-	Cells   int // precision-6 cells covered (stage 2: ring cells only)
-	Matched int // subscriptions found in those cells
+	Cells   int // cells searched, summed over the three radii
+	Matched int // subscriptions found (one per device, however many of its places match)
 	Sent    int
 	Dropped int // skipped silently: 24 h cap reached or already alerted about this post
 	Gone    int // push service said the subscription no longer exists (deleted)
@@ -78,7 +61,6 @@ type Result struct {
 type Worker struct {
 	pool     *pgxpool.Pool
 	send     Sender
-	radius   *radius.Config
 	topicKey []byte // PUSH_TOPIC_KEY: keys the opaque Topic header
 	log      *slog.Logger
 	workers  int
@@ -91,8 +73,8 @@ type Worker struct {
 }
 
 // NewWorker returns a worker with the default pool size and cap.
-func NewWorker(pool *pgxpool.Pool, send Sender, rc *radius.Config, topicKey []byte, log *slog.Logger) *Worker {
-	return &Worker{pool: pool, send: send, radius: rc, topicKey: topicKey, log: log, workers: DefaultWorkers, cap: DailyCap}
+func NewWorker(pool *pgxpool.Pool, send Sender, topicKey []byte, log *slog.Logger) *Worker {
+	return &Worker{pool: pool, send: send, topicKey: topicKey, log: log, workers: DefaultWorkers, cap: DailyCap}
 }
 
 // Run ticks every interval until ctx ends, and again at once while there is work.
@@ -117,21 +99,17 @@ func (w *Worker) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// job is a claimed post. It carries what the radius and the title need, nothing else.
+// job is a claimed post. It carries what the match and the title need, nothing
+// else. lat and lon are the ROUNDED public point (same rule as the public API,
+// ADR 0014): the exact point never reaches the match.
 type job struct {
-	id                              string
-	stage                           int
-	kind, species                   string
-	sex, neutered, outside, density string
-	lat, lon                        float64
+	id            string
+	kind, species string
+	lat, lon      float64
 }
 
-const claimCols = `p.id::text, p.kind::text, p.species::text, p.sex::text, p.neutered::text, p.goes_outside::text,
-	coalesce(p.density::text, ''), ST_Y(p.last_seen_point::geometry), ST_X(p.last_seen_point::geometry)`
-
-// Stage 1: approved + active, never alerted. A lost post gets its stage 2 due
-// time now; a found post has no stage 2.
-const claimStage1 = `
+// claimSQL: approved + active, never alerted. One alert per post; there is no second stage.
+const claimSQL = `
 WITH c AS (
 	SELECT id FROM posts
 	WHERE alert_stage = 'none' AND alert_due_at <= now() AND status = 'active' AND moderation = 'approved'
@@ -139,41 +117,26 @@ WITH c AS (
 		AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
 	ORDER BY alert_due_at LIMIT $1
 	FOR UPDATE SKIP LOCKED)
-UPDATE posts p SET alert_stage = 'initial',
-	alert_due_at = CASE WHEN p.kind = 'lost' THEN now() + $3::interval END
+UPDATE posts p SET alert_stage = 'initial', alert_due_at = NULL
 FROM c WHERE p.id = c.id
-RETURNING ` + claimCols
+RETURNING p.id::text, p.kind::text, p.species::text, ST_Y(p.last_seen_point::geometry), ST_X(p.last_seen_point::geometry)`
 
-// Stage 2: only a lost post that is still active and approved.
-const claimStage2 = `
-WITH c AS (
-	SELECT id FROM posts
-	WHERE alert_stage = 'initial' AND alert_due_at <= now() AND status = 'active' AND moderation = 'approved'
-		AND kind = 'lost' AND last_seen_point IS NOT NULL
-		AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
-	ORDER BY alert_due_at LIMIT $1
-	FOR UPDATE SKIP LOCKED)
-UPDATE posts p SET alert_stage = 'widened', alert_due_at = NULL
-FROM c WHERE p.id = c.id
-RETURNING ` + claimCols
-
-func (w *Worker) claim(ctx context.Context, stage int) ([]job, error) {
-	q, args := claimStage1, []any{claimBatch, w.only, fmt.Sprintf("%d hours", w.radius.Stage2AfterHours)}
-	if stage == 2 {
-		q, args = claimStage2, args[:2]
-	}
-	rows, err := w.pool.Query(ctx, q, args...)
+func (w *Worker) claim(ctx context.Context) ([]job, error) {
+	rows, err := w.pool.Query(ctx, claimSQL, claimBatch, w.only)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (job, error) {
-		j := job{stage: stage}
-		return j, r.Scan(&j.id, &j.kind, &j.species, &j.sex, &j.neutered, &j.outside, &j.density, &j.lat, &j.lon)
+		var j job
+		if err := r.Scan(&j.id, &j.kind, &j.species, &j.lat, &j.lon); err != nil {
+			return j, err
+		}
+		j.lat, j.lon = posts.Round3(j.lat), posts.Round3(j.lon)
+		return j, nil
 	})
 }
 
-// Tick claims due posts (both stages) and sends their alerts. It returns one
-// Result per claimed post.
+// Tick claims due posts and sends their alerts. It returns one Result per claimed post.
 func (w *Worker) Tick(ctx context.Context) ([]Result, error) {
 	w.mu.Lock()
 	due := time.Since(w.lastMaint) >= maintainEvery
@@ -187,24 +150,22 @@ func (w *Worker) Tick(ctx context.Context) ([]Result, error) {
 		}
 	}
 	var out []Result
-	for _, stage := range []int{1, 2} {
-		jobs, err := w.claim(ctx, stage)
-		if err != nil {
-			return out, err
+	jobs, err := w.claim(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, j := range jobs {
+		if ctx.Err() != nil {
+			return out, nil
 		}
-		for _, j := range jobs {
-			if ctx.Err() != nil {
-				return out, nil
-			}
-			if w.afterClaim != nil {
-				w.afterClaim()
-			}
-			r := w.fanOut(ctx, j)
-			// Counts only: never a post id, endpoint or cell.
-			w.log.Info("alert sent", "stage", r.Stage, "cells", r.Cells, "matched", r.Matched,
-				"sent", r.Sent, "dropped", r.Dropped, "gone", r.Gone, "failed", r.Failed)
-			out = append(out, r)
+		if w.afterClaim != nil {
+			w.afterClaim()
 		}
+		r := w.fanOut(ctx, j)
+		// Counts only: never a post id, endpoint, cell or radius of a device.
+		w.log.Info("alert sent", "cells", r.Cells, "matched", r.Matched,
+			"sent", r.Sent, "dropped", r.Dropped, "gone", r.Gone, "failed", r.Failed)
+		out = append(out, r)
 	}
 	return out, nil
 }
@@ -231,32 +192,33 @@ type subRow struct {
 	already                          bool
 }
 
+// subsSQL finds the devices with a place that reaches the post. $1, $6, $7 are the cells
+// covered for radius 2, 5 and 10 km. It starts from the places index (radius, cell) and
+// UNION removes duplicates, so a device whose places overlap is found once and alerted once.
+// It never scans every registration.
 const subsSQL = `
+WITH hit AS (
+	SELECT subscription_id FROM push_subscription_areas WHERE radius_m = 2000 AND cell = ANY($1::text[]) AND subscription_id > $4::uuid
+	UNION
+	SELECT subscription_id FROM push_subscription_areas WHERE radius_m = 5000 AND cell = ANY($6::text[]) AND subscription_id > $4::uuid
+	UNION
+	SELECT subscription_id FROM push_subscription_areas WHERE radius_m = 10000 AND cell = ANY($7::text[]) AND subscription_id > $4::uuid
+)
 SELECT s.id::text, s.endpoint, coalesce(s.p256dh, ''), coalesce(s.auth, ''), s.lang,
 	(SELECT count(*) FROM alert_sends a WHERE a.subscription_id = s.id AND a.sent_at > now() - interval '24 hours')::int,
 	EXISTS (SELECT 1 FROM alert_sends a WHERE a.subscription_id = s.id AND a.post_id = $2::uuid)
 FROM push_subscriptions s
-WHERE s.cells && $1::text[]
-	AND ($3::text[] IS NULL OR NOT (s.cells && $3::text[]))
+WHERE s.id IN (SELECT subscription_id FROM hit)
 	AND s.transport = 'webpush'
-	AND (s.species_filter IS NULL OR $4::species = ANY (s.species_filter))
-	AND s.id > $5::uuid
+	AND (s.species_filter IS NULL OR $3::species = ANY (s.species_filter))
 	AND NOT EXISTS (SELECT 1 FROM post_owner_push o WHERE o.post_id = $2::uuid AND o.endpoint = s.endpoint)
-ORDER BY s.id LIMIT $6`
+ORDER BY s.id LIMIT $5`
 
 func (w *Worker) fanOut(ctx context.Context, j job) Result {
-	res := Result{Stage: j.stage}
-	rad := w.radius.Calculate(radius.Input{
-		Species: radius.Species(j.species), GoesOutside: radius.GoesOutside(j.outside),
-		Sex: radius.Sex(j.sex), Neutered: radius.Neutered(j.neutered), Density: densityOf(j.density),
-	})
-	inner := Cover(j.lat, j.lon, rad.Stage1M)
-	cells, exclude := inner, []string(nil)
-	if j.stage == 2 {
-		cells, exclude = Ring(Cover(j.lat, j.lon, rad.Stage2M), inner), inner
-	}
-	res.Cells = len(cells)
-	if len(cells) == 0 {
+	var res Result
+	c2, c5, c10 := CoverArea(j.lat, j.lon, 2000), CoverArea(j.lat, j.lon, 5000), CoverArea(j.lat, j.lon, 10000)
+	res.Cells = len(c2) + len(c5) + len(c10)
+	if res.Cells == 0 {
 		return res
 	}
 
@@ -266,13 +228,13 @@ func (w *Worker) fanOut(ctx context.Context, j job) Result {
 		// Re-check right before every batch: a post that was reunited, removed or
 		// pulled back to review meanwhile is never alerted.
 		ok, err := w.stillLive(ctx, j.id)
-		if err == nil && !ok && j.stage == 1 && last == firstUUID {
+		if err == nil && !ok && last == firstUUID {
 			w.unclaim(ctx, j.id)
 		}
 		if err != nil || !ok {
 			break
 		}
-		rows, err := w.pool.Query(ctx, subsSQL, cells, j.id, exclude, j.species, last, subBatch)
+		rows, err := w.pool.Query(ctx, subsSQL, c2, j.id, j.species, last, subBatch, c5, c10)
 		if err != nil {
 			w.log.Warn("alerts subscription query failed", "reason", httpapi.SafeErr(err))
 			break
@@ -326,14 +288,6 @@ func (w *Worker) fanOut(ctx context.Context, j job) Result {
 	}
 	res.Sent, res.Dropped, res.Gone, res.Failed = int(sent.Load()), int(dropped.Load()), int(gone.Load()), int(failed.Load())
 	return res
-}
-
-func densityOf(s string) radius.Density {
-	// NULL density stays the urban baseline until the classifier exists (ADR 0009).
-	if s == "rural" {
-		return radius.DensityRural
-	}
-	return radius.DensityUrban
 }
 
 func (w *Worker) stillLive(ctx context.Context, id string) (bool, error) {
@@ -432,10 +386,4 @@ func (w *Worker) deliver(ctx context.Context, j job, s subRow) error {
 		return posts.ErrPushGone
 	}
 	return errNotSent
-}
-
-// LoadRadiusFromEnv is LoadRadius with the path from RADIUS_CONFIG.
-func LoadRadiusFromEnv(lookup func(string) (string, bool)) (*radius.Config, error) {
-	p, _ := lookup("RADIUS_CONFIG")
-	return LoadRadius(p)
 }

@@ -1,8 +1,9 @@
 // Alerts opt-in (story 042) and the Web Push helpers shared with owner messages (story 017).
-// The device registers ONE precision-6 geohash cell of the spot the user marks on a small map (story 072).
-// The spot is separate from browsing: city or device-location changes never touch it. localStorage keeps only
-// {cell, species, lang, at}; the pin's coordinates live in memory while the dialog is open and are never stored,
-// logged or sent. The VAPID key comes from GET /push/vapid-key.
+// Story 094 (ADR 0014): the device registers 1 to 5 places, each a precision-6 geohash cell plus a radius of 2, 5 or
+// 10 km that the person chooses. The places are separate from browsing: city or device-location changes never touch them.
+// localStorage keeps the places {id, cell, radius_m, lat, lon, label} on this device only (the circle is drawn around the
+// pin); only {cell, radius_m} is sent and mirrored for the service worker, never the pin or the label.
+// The VAPID key comes from GET /push/vapid-key.
 import { ALERTS } from './config.js';
 import { attachSmallLabels } from './basemap.js';
 import { track } from './stats.js';
@@ -10,7 +11,8 @@ import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './ap
 import { t, getLang, legalLink } from './i18n.js';
 import { postHref } from './router.js';
 import { detectInApp, externalPageUrl, androidIntentUrl } from './inapp.js';
-import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, cellFeature, drawCellArea, isCityCentreCell } from './location.js';
+import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, drawAreaData, isCityCentreCell, circleFeature, circlesBounds, RADII } from './location.js';
+import { MAX_PLACES, DEFAULT_RADIUS, LABELS, normalizeState, needsPinCheck, circlesCollection, circlesOf, toAreas, toMirror, nextLabel, withPlace, withoutPlace } from './alertplaces.js';
 
 const KEY = 'gjm.alerts';
 const ASKED_KEY = 'gjm.alerts.spot'; // "we already asked you to mark your own spot" (legacy city-centre registrations)
@@ -96,8 +98,8 @@ export async function releaseBrowserSub() {
   await (await reg?.pushManager.getSubscription())?.unsubscribe();
 }
 
-// ---- stored state: cell, species, lang, last registration time. Mirrored to IndexedDB for sw.js. ----
-const loadState = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+// ---- stored state: places, species, lang, last registration time. Areas are mirrored to IndexedDB for sw.js. ----
+const loadState = () => { try { return normalizeState(JSON.parse(localStorage.getItem(KEY))); } catch { return null; } };
 function saveState(s) {
   try { if (s) localStorage.setItem(KEY, JSON.stringify(s)); else localStorage.removeItem(KEY); } catch { /* ignore */ }
   mirror(s);
@@ -111,12 +113,12 @@ async function mirror(s) {
       r.onerror = () => bad(r.error);
     });
     const store = db.transaction('kv', 'readwrite').objectStore('kv');
-    if (s) store.put({ cell: s.cell, species: s.species, lang: s.lang, key: pushKey() }, 'alerts'); else store.delete('alerts');
+    if (s) store.put(toMirror(s, pushKey()), 'alerts'); else store.delete('alerts');
   } catch { /* the service worker then simply cannot re-post */ }
 }
 
 async function register(s, sub) {
-  const body = { ...sub, cells: [s.cell], lang: s.lang };
+  const body = { ...sub, areas: toAreas(s.places), lang: s.lang };
   if (s.species !== 'both') body.species_filter = [s.species];
   await putAlertSub(body);
   saveState({ ...s, at: Date.now() });
@@ -148,17 +150,25 @@ let busy = false;
 let bell;
 let getMainMap = () => null;
 let view = 'main'; // 'main' | 'spot' (the "mark your neighbourhood" step)
-let spotPt = null; // the pin, memory only; cleared when the dialog closes
+let spotPt = null; // the pin of the place being added or changed; kept in the place only once confirmed
+let spotRadius = DEFAULT_RADIUS; // radius chosen in the spot step
+let spotLabel = null; // 'home' | 'work' | 'other' | null
+let spotId = null; // id of the place being changed, null when adding
+let removeId = null; // id of the place the person is asked to remove (the last one turns alerts off)
 let spotMsg = '';
 let spotUi = null; // live nodes of the spot step, so a pin move never repaints (and so never rebuilds) the map
-let amap = null; // the dialog's map (spot step, or the read-only area map)
+let amap = null; // the dialog's map (spot step, or the read-only map of all circles)
 let amarker = null;
-let areaCell = null; // the cell drawn on amap
+let areaData = null; // the circles drawn on amap (GeoJSON), kept so a new map gets them
 let askedNow = false; // the one-time "mark your own spot" note is shown in this dialog opening
 
 const askedBefore = () => { try { return localStorage.getItem(ASKED_KEY) === '1'; } catch { return true; } };
 const markAsked = () => { try { localStorage.setItem(ASKED_KEY, '1'); } catch { /* ignore */ } };
-const isLegacy = (s) => !!s && isCityCentreCell(s.cell, cityList());
+/** A registration made before story 094 that still points at a city centre (no pin of its own). */
+const isLegacyPlace = (p) => needsPinCheck(p) && isCityCentreCell(p.cell, cityList());
+const isLegacy = (s) => !!s && s.places.some(isLegacyPlace);
+const placeName = (p, i) => (p.label ? t(`alerts.label_${p.label}`) : t('alerts.place_n', { n: i + 1 }));
+const radiusKm = (m) => m / 1000;
 
 function dropMap() {
   try { amap?.remove(); } catch { /* ignore */ }
@@ -166,12 +176,18 @@ function dropMap() {
   amarker = null;
 }
 
-/** Draws the cell as a filled shape (idempotent; waits for the style to load). */
-function drawArea(cell) {
-  areaCell = cell;
+/** Draws circles (a GeoJSON feature or collection) as filled shapes (idempotent; waits for the style to load). */
+function drawArea(data) {
+  areaData = data;
   const m = amap;
   if (!m) return;
-  drawCellArea(m, cell, () => m === amap);
+  drawAreaData(m, data, () => m === amap);
+}
+
+/** Zooms the dialog map so every given circle {lat, lon, radius_m} is in view. */
+function fitCircles(list) {
+  if (!amap || !list.length) return;
+  try { amap.fitBounds(circlesBounds(list), { padding: 24, animate: false, maxZoom: 16 }); } catch { /* map not ready: keeps its view */ }
 }
 
 function makeMap(container, { center, zoom, interactive }) {
@@ -183,7 +199,7 @@ function makeMap(container, { center, zoom, interactive }) {
   amap = new maplibregl.Map({ container, style, center, zoom, interactive, attributionControl: interactive ? undefined : false });
   attachSmallLabels(amap, getLang);
   if (interactive) amap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-  if (areaCell) drawArea(areaCell);
+  if (areaData) drawArea(areaData);
 }
 
 const SERBIA_CENTER = [20.8, 44.0];
@@ -206,28 +222,37 @@ function bellIcon() {
 }
 
 /** Opens the "mark your neighbourhood" step. Nothing is registered until the user confirms the pin. */
-function startSpot() {
+function startSpot(id = null) {
   const s = loadState();
+  const place = id ? s?.places.find((p) => p.id === id) : null;
   spotMsg = '';
   spotPt = null;
-  areaCell = null;
+  areaData = null;
+  removeId = null;
+  spotId = place ? place.id : null;
+  spotRadius = place?.radius_m ?? DEFAULT_RADIUS;
+  spotLabel = place ? place.label ?? null : nextLabel(s?.places ?? []);
   const dev = devicePoint();
-  if (dev && inSerbia(dev)) spotPt = { lat: +dev.lat.toFixed(5), lon: +dev.lon.toFixed(5) };
-  else if (s && !isLegacy(s)) spotPt = cellCenter(s.cell); // changing an own spot: start at its middle
+  if (place) spotPt = needsPinCheck(place) ? cellCenter(place.cell) : { lat: place.lat, lon: place.lon }; // changing: start at its pin
+  else if (dev && inSerbia(dev)) spotPt = { lat: +dev.lat.toFixed(5), lon: +dev.lon.toFixed(5) };
   view = 'spot';
   paint(true);
 }
 
-/** Registers the confirmed spot: subscribes (prompting only here, from the tap), then sends the cell. */
+/** Registers the confirmed place: subscribes (prompting only here, from the tap), then sends cells and radii only. */
 async function confirmSpot() {
   const cell = spotCell(spotPt);
   if (!cell) { spotMsg = t('err.pin_outside'); paintSpotUi(); return; }
   const prev = loadState();
+  const place = { cell, radius_m: spotRadius, lat: spotPt.lat, lon: spotPt.lon };
+  if (spotLabel) place.label = spotLabel;
+  const places = withPlace(prev?.places ?? [], place, spotId);
+  if (!places) { spotMsg = t('alerts.max_places'); paintSpotUi(); return; }
   busy = true; status = ''; spotMsg = ''; paintSpotUi();
   try {
     const sub = (prev && await existingSub()) || await browserSubscribe();
-    await register({ cell, species: speciesOf(), lang: getLang() }, sub);
-    if (!prev) track('alert_on'); // a changed spot is not a new registration
+    await register({ places, species: speciesOf(), lang: getLang() }, sub);
+    if (!prev) track('alert_on'); // another or a changed place is not a new registration
     view = 'main';
     spotPt = null;
     focusHead = true;
@@ -241,6 +266,23 @@ async function confirmSpot() {
   }
   busy = false;
   if (view === 'spot') paintSpotUi(); else paint();
+}
+
+/** Removes one place. Alerts stay on for the others; removing the last one asks first, then turns alerts off. */
+async function removePlace(id) {
+  const s = loadState();
+  if (!s) return;
+  const places = withoutPlace(s.places, id);
+  if (!places.length) { removeId = null; await turnOff(); return; }
+  removeId = null;
+  busy = true; status = ''; paint();
+  try {
+    const sub = await existingSub() ?? await browserSubscribe();
+    await register({ ...s, places }, sub);
+  } catch (err) {
+    status = err instanceof ApiError && err.status === 429 ? t('alerts.err_429') : t('alerts.err');
+  }
+  busy = false; paint();
 }
 
 async function turnOff() {
@@ -259,7 +301,7 @@ async function turnOff() {
 function paintSpotUi() {
   if (!spotUi) return;
   spotUi.err.textContent = spotMsg;
-  spotUi.status.textContent = spotPt ? t('alerts.spot_set') : t('alerts.spot_none');
+  spotUi.status.textContent = spotPt ? t('alerts.spot_set', { km: radiusKm(spotRadius) }) : t('alerts.spot_none');
   spotUi.confirm.disabled = busy || !spotPt;
 }
 
@@ -294,7 +336,20 @@ function setSpot(p) {
   spotMsg = '';
   spotPt = p;
   placePin();
-  drawArea(spotCell(p));
+  drawSpotCircle();
+  paintSpotUi();
+}
+
+/** The circle of the place being set: centred on the pin, with the chosen radius. */
+function drawSpotCircle() {
+  drawArea(spotPt ? circleFeature(spotPt.lat, spotPt.lon, spotRadius) : null);
+}
+const fitSpot = () => { if (spotPt) fitCircles([{ ...spotPt, radius_m: spotRadius }]); };
+
+function setRadius(r) {
+  spotRadius = r;
+  drawSpotCircle();
+  fitSpot();
   paintSpotUi();
 }
 
@@ -309,7 +364,7 @@ function locateSpot(btn) {
     if (!pt) { spotMsg = t('alerts.locate_failed'); paintSpotUi(); return; }
     const p = { lat: +pt.lat.toFixed(5), lon: +pt.lon.toFixed(5) };
     setSpot(p);
-    if (inSerbia(p)) amap?.jumpTo({ center: [p.lon, p.lat], zoom: 15 });
+    if (inSerbia(p)) { amap?.jumpTo({ center: [p.lon, p.lat], zoom: 13 }); fitSpot(); }
   });
 }
 
@@ -324,9 +379,22 @@ function spotKids() {
   confirm.addEventListener('click', confirmSpot);
   const back = el('button', { type: 'button' }, t('alerts.spot_back'));
   back.addEventListener('click', () => { view = 'main'; spotPt = null; paint(true); });
+  // Radius: three large radio buttons (native radios: arrows move between them, screen readers say "1 of 3").
+  const seg = el('div', { className: 'seg' });
+  for (const r of RADII) {
+    const inp = el('input', { type: 'radio', name: 'alerts-radius', value: String(r), checked: r === spotRadius });
+    inp.addEventListener('change', () => { if (inp.checked) setRadius(r); });
+    seg.append(el('label', {}, inp, el('span', {}, t('alerts.radius_km', { km: radiusKm(r) }))));
+  }
+  const radius = el('fieldset', { className: 'seg-set' }, el('legend', {}, t('alerts.radius')), seg);
+  // Optional name of the place: stays on this device, never sent.
+  const sel = el('select', { id: 'alerts-label' }, el('option', { value: '' }, t('alerts.label_none')),
+    ...LABELS.map((l) => el('option', { value: l, selected: l === spotLabel }, t(`alerts.label_${l}`))));
+  sel.addEventListener('change', () => { spotLabel = sel.value || null; });
+  const lab = el('label', { htmlFor: 'alerts-label', className: 'alerts-label' }, t('alerts.label'), sel);
   spotUi = { err, status: st, confirm, map };
-  return [el('h2', { id: 'alerts-title' }, t('alerts.spot_title')), el('p', {}, t('alerts.spot_help')), loc, err, map, st,
-    el('small', {}, t('alerts.privacy')), legalNote(), el('div', { className: 'row' }, confirm, back)];
+  return [el('h2', { id: 'alerts-title' }, t(spotId ? 'alerts.spot_title_change' : 'alerts.spot_title')), el('p', {}, t('alerts.spot_help')), loc, err, map, st,
+    radius, lab, el('small', {}, t('alerts.privacy')), legalNote(), el('div', { className: 'row' }, confirm, back)];
 }
 
 // Story 084: where the privacy page says what we keep for alerts (opens in a new tab).
@@ -337,8 +405,10 @@ function mountMaps(s) {
   if (!dlg.open) return;
   if (view === 'spot' && spotUi) {
     const city = currentCity();
-    const c = spotPt ? { center: [spotPt.lon, spotPt.lat], zoom: 15 }
-      : s && !isLegacy(s) ? { center: [cellCenter(s.cell).lon, cellCenter(s.cell).lat], zoom: 14 }
+    const first = s?.places.find((p) => !isLegacyPlace(p));
+    const fc = first && cellCenter(first.cell);
+    const c = spotPt ? { center: [spotPt.lon, spotPt.lat], zoom: 13 }
+      : fc ? { center: [fc.lon, fc.lat], zoom: 12 }
         : city ? { center: [city.lon, city.lat], zoom: 12 } : { center: SERBIA_CENTER, zoom: 6 };
     makeMap(spotUi.map, { ...c, interactive: true });
     amap?.on('click', (e) => setSpot({ lat: +e.lngLat.lat.toFixed(5), lon: +e.lngLat.lng.toFixed(5) }));
@@ -349,13 +419,44 @@ function mountMaps(s) {
       const m = amap?.getCenter();
       if (m) setSpot({ lat: +m.lat.toFixed(5), lon: +m.lng.toFixed(5) });
     });
-    if (spotPt) { placePin(); drawArea(spotCell(spotPt)); }
+    if (spotPt) { placePin(); drawSpotCircle(); fitSpot(); }
     paintSpotUi();
   } else if (view === 'main' && s && body.querySelector('.alerts-map')) {
-    const m = cellCenter(s.cell);
-    areaCell = s.cell;
-    makeMap(body.querySelector('.alerts-map'), { center: [m.lon, m.lat], zoom: 13, interactive: false });
+    const circles = circlesOf(s.places);
+    areaData = circlesCollection(s.places);
+    makeMap(body.querySelector('.alerts-map'), { center: [circles[0].lon, circles[0].lat], zoom: 11, interactive: false });
+    fitCircles(circles);
   }
+}
+
+/** The list of places: name, "about N km", change and remove; an old registration also gets the "check the pin" line. */
+function placesList(s) {
+  const ul = el('ul', { className: 'alerts-places' });
+  s.places.forEach((p, i) => {
+    const name = placeName(p, i);
+    const li = el('li', {});
+    const head = el('div', { className: 'alerts-place-head' }, el('strong', {}, name), ' ', el('span', {}, t('alerts.about_km', { km: radiusKm(p.radius_m) })));
+    li.append(head);
+    if (needsPinCheck(p)) li.append(el('small', { className: 'err' }, t('alerts.check_pin')));
+    if (removeId === p.id) {
+      const last = s.places.length === 1;
+      const yes = el('button', { type: 'button', className: 'primary', disabled: busy }, t(last ? 'alerts.remove_last_yes' : 'alerts.remove_yes'));
+      yes.addEventListener('click', () => removePlace(p.id));
+      const no = el('button', { type: 'button', disabled: busy }, t('alerts.remove_no'));
+      no.addEventListener('click', () => { removeId = null; paint(); });
+      li.append(el('p', { role: 'alert' }, t(last ? 'alerts.remove_last_q' : 'alerts.remove_q', { name })), el('div', { className: 'row' }, yes, no));
+    } else {
+      const change = el('button', { type: 'button', className: 'chip', disabled: busy }, t('alerts.change'));
+      change.setAttribute('aria-label', `${t('alerts.change')}: ${name}`);
+      change.addEventListener('click', () => startSpot(p.id));
+      const rm = el('button', { type: 'button', className: 'chip', disabled: busy }, t('alerts.remove'));
+      rm.setAttribute('aria-label', `${t('alerts.remove')}: ${name}`);
+      rm.addEventListener('click', () => { removeId = p.id; paint(); });
+      li.append(el('div', { className: 'row' }, change, rm));
+    }
+    ul.append(li);
+  });
+  return ul;
 }
 
 let focusHead = false; // the next paint follows a view switch: move focus to the heading
@@ -416,9 +517,14 @@ function paint(focusHeading = false) {
       if (askedNow && isLegacy(s)) kids.push(el('p', { className: 'err', role: 'status' }, t('alerts.legacy')));
       const map = el('div', { className: 'wz-map alerts-map', role: 'img' });
       map.setAttribute('aria-label', t('alerts.area_map'));
-      const change = el('button', { type: 'button', className: 'chip', disabled: busy }, t('alerts.change'));
-      change.addEventListener('click', startSpot);
-      kids.push(el('p', { className: 'alerts-area' }, t('alerts.area_text')), map, change);
+      kids.push(el('p', { className: 'alerts-area' }, t('alerts.area_text')), placesList(s), map);
+      if (s.places.length < MAX_PLACES) {
+        const add = el('button', { type: 'button', className: 'chip', disabled: busy }, t('alerts.add_place'));
+        add.addEventListener('click', () => startSpot());
+        kids.push(add);
+      } else {
+        kids.push(el('small', {}, t('alerts.max_places')));
+      }
     }
     if (s) {
       const seg = el('div', { className: 'seg' });
@@ -445,6 +551,7 @@ async function openDialog() {
   status = '';
   view = 'main';
   spotPt = null;
+  removeId = null;
   if (!dlg.open) {
     track('alert_dialog_opened');
     if (inAppBrowser() || needsHomeScreen() || !pushSupported()) track('alert_unsupported');
@@ -500,7 +607,7 @@ export async function initAlerts({ before, getMap = () => null }) {
   dlg.append(body);
   document.body.append(dlg);
   bell.addEventListener('click', openDialog);
-  dlg.addEventListener('close', () => { view = 'main'; spotPt = null; areaCell = null; spotUi = null; dropMap(); });
+  dlg.addEventListener('close', () => { view = 'main'; spotPt = null; areaData = null; removeId = null; spotUi = null; dropMap(); });
   if (mockPush && loadState()) mockGranted = params.get('perm') !== 'denied';
   document.addEventListener('langchange', langChanged);
   if (mockPush) {

@@ -41,9 +41,9 @@
 <h2>Ukratko</h2>
 <ul>
 <li>Nema naloga, reklama ni kolačića, niti nas prate druge firme.</li>
-<li>Oglas je javan za sve dok traje. Tačnu tačku čuvamo samo da bismo izračunali ko dobija obaveštenje. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost.</li>
+<li>Oglas je javan za sve dok traje. U bazi čuvamo tačnu tačku, ali ko dobija obaveštenje računa se iz mesta zaokruženog na oko 100 m, koje vidi i javnost. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost.</li>
 <li>Kontakt je neobavezan. Ako ga upišete, javan je.</li>
-<li>Obaveštenja: čuvamo adresu vašeg pregledača i oblast manju od kilometra, nikad tačno mesto.</li>
+<li>Obaveštenja: čuvamo adresu vašeg pregledača, do pet oblasti manjih od kilometra i poluprečnik koji ste izabrali (2, 5 ili 10 km), nikad tačno mesto.</li>
 <li>Oglas traje 30 dana i briše se 14 dana posle isteka. Dugme „Obriši oglas“ briše ga odmah.</li>
 <li>Za automatsku proveru, tekst i fotografije oglasa šalju se kompaniji Anthropic u SAD. Kontakt, mesto i broj čipa se ne šalju.</li>
 <li>Vaša prava i pitanja: pišite na <a href="mailto:info@gdejemacker.rs">info@gdejemacker.rs</a>.</li>
@@ -61,7 +61,7 @@
 <ul>
 <li>vrstu životinje, ime, opis, pol, da li je kastriran/sterilisan, da li izlazi napolje, kada je viđen i da li je čipovan;</li>
 <li>fotografije. Vaš uređaj ih smanjuje, a mi ih ponovo snimamo i pri tom brišemo podatke upisane u fotografiju, na primer mesto snimanja. Na slici i dalje mogu da se vide ljudi, kućni brojevi i slično;</li>
-<li>mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku: koristi se samo da izračunamo ko dobija obaveštenje. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost;</li>
+<li>mesto gde je ljubimac viđen. U bazi čuvamo tačnu tačku, ali ko dobija obaveštenje računa se iz mesta zaokruženog na oko 100 m, koje vidi i javnost. Najbliži grad na stranici za deljenje i gruba statistika (oblast oko 5 km) računaju se iz mesta zaokruženog na oko 100 m, koje vidi i javnost;</li>
 <li>kontakt, ako ga upišete. Prikazuje se iza dugmeta „Prikaži kontakt“, ali ga može dobiti svako ko otvori oglas;</li>
 <li>tajni link za upravljanje oglasom. Čuvamo samo njegov otisak (heš), ne i sam link. Zato vam ga ne možemo vratiti ako ga izgubite.</li>
 </ul>
@@ -84,7 +84,7 @@
 <p>Obaveštenja uključujete sami, zvonom u aplikaciji. Čuvamo:</p>
 <ul>
 <li>adresu vašeg pregledača za obaveštenja i ključeve za šifrovanje (daje ih vaš pregledač);</li>
-<li>jednu oblast (ćeliju) oko mesta koje ste označili, veličine oko 0,6 × 0,9 km. Tačno mesto ne napušta vaš uređaj;</li>
+<li>do pet oblasti (ćelija) oko mesta koja ste označili (na primer kuća, posao), svaka veličine oko 0,6 × 0,9 km, i uz svaku poluprečnik koji ste izabrali: 2, 5 ili 10 km. Pin i naziv mesta ostaju samo na vašem uređaju i ne šalju se. Tačno mesto ne napušta vaš uređaj;</li>
 <li>jezik i vrstu životinje koju pratite (pas, mačka ili oba);</li>
 <li>vreme poslednje upotrebe;</li>
 <li>spisak poslatih obaveštenja (oglas i vreme, bez teksta), najviše 2 dana. Služi da ne pošaljemo isto dvaput i da ne pošaljemo više od 10 obaveštenja dnevno.</li>
@@ -116,7 +116,7 @@
 <ul>
 <li>linkove za upravljanje oglasima koje ste objavili (localStorage);</li>
 <li>izabrani jezik i grad;</li>
-<li>podešavanja obaveštenja: oblast, vrstu životinje, jezik, vreme poslednje prijave i spisak oglasa za koje ste uključili obaveštenje o porukama. Kopija oblasti, vrste i jezika ide u IndexedDB da bi obaveštenja radila i kad je sajt zatvoren;</li>
+<li>podešavanja obaveštenja: mesta koja ste označili (pin, naziv, oblast i poluprečnik), vrstu životinje, jezik, vreme poslednje prijave i spisak oglasa za koje ste uključili obaveštenje o porukama. Kopija oblasti i poluprečnika, vrste i jezika (bez pina i naziva) ide u IndexedDB da bi obaveštenja radila i kad je sajt zatvoren;</li>
 <li>nedovršen oglas, samo u ovoj kartici dok je ne zatvorite (sessionStorage): tekst, kontakt i tačno mesto koje ste označili. Fotografije i broj čipa se ne čuvaju.</li>
 </ul>
 <p>Ako obrišete podatke sajta u pregledaču, sve ovo nestaje, pa gubite i linkove za upravljanje. Mapa, fontovi i slike dolaze sa našeg servera. Dugmad za deljenje vode na tuđi sajt tek kad kliknete na njih.</p>

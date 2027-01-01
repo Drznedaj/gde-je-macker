@@ -48,19 +48,24 @@ func Cover(lat, lon, radiusM float64) []string {
 	return out
 }
 
-// Ring returns the cells of outer that are not in inner (both sorted).
-func Ring(outer, inner []string) []string {
-	skip := make(map[string]bool, len(inner))
-	for _, c := range inner {
-		skip[c] = true
+// AreaRadii are the radii a person can choose for a place (metres, ADR 0014).
+var AreaRadii = [...]int{2000, 5000, 10000}
+
+// CoverArea returns the cells whose place of radius radiusM matches the post at
+// (lat, lon). It is Cover with 1 % extra: the web circle is drawn on a slightly
+// different earth model than the haversine here and the box distance clamps
+// latitude and longitude separately, so without the margin a device right at
+// the edge of its circle could be missed by a few metres.
+func CoverArea(lat, lon float64, radiusM int) []string {
+	return Cover(lat, lon, float64(radiusM)*1.01)
+}
+
+// CellOf returns the precision-6 geohash cell holding the point ("" outside the globe).
+func CellOf(lat, lon float64) string {
+	if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		return ""
 	}
-	var out []string
-	for _, c := range outer {
-		if !skip[c] {
-			out = append(out, c)
-		}
-	}
-	return out
+	return encodeCell(lonIndex(lon), latIndex(lat))
 }
 
 func latIndex(lat float64) int {

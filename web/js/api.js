@@ -387,12 +387,24 @@ function mockLogAlert(method, body) {
   console.log(`[mock] ${method} /api/v1/alerts/subscriptions 204`, JSON.stringify({ ...body, p256dh: undefined, auth: undefined, keys: undefined, endpoint: host }));
 }
 
-/** Upsert by endpoint. Exactly one precision-6 cell; never coordinates. */
+/**
+ * Upsert by endpoint. `areas`: 1 to 5 {cell, radius_m} (2000, 5000 or 10000), replacing the stored places; never coordinates.
+ * Old body `cells: [one]` (story 094 rule, like the server): one 2 km place only when the device has none yet.
+ */
 export async function putAlertSub(body) {
   if (MOCK) {
-    if (body.cells?.length !== 1 || !CELL_RE.test(body.cells[0])) throw new ApiError(400);
-    mockAlertSubs.set(body.endpoint, body);
-    mockLogAlert('POST', body);
+    const hasAreas = Array.isArray(body.areas);
+    const hasCells = Array.isArray(body.cells);
+    if (hasAreas === hasCells) throw new ApiError(400); // exactly one of the two
+    let areas = body.areas;
+    if (hasCells) {
+      if (body.cells.length !== 1 || !CELL_RE.test(body.cells[0])) throw new ApiError(400);
+      areas = mockAlertSubs.get(body.endpoint)?.areas ?? [{ cell: body.cells[0], radius_m: 2000 }];
+    } else if (!areas.length || areas.length > 5 || areas.some((a) => !CELL_RE.test(a?.cell) || ![2000, 5000, 10000].includes(a.radius_m))) {
+      throw new ApiError(400);
+    }
+    mockAlertSubs.set(body.endpoint, { ...body, areas, cells: undefined });
+    mockLogAlert('POST', { ...body, areas, cells: undefined });
     return;
   }
   const res = await fetch(`${API_BASE}/alerts/subscriptions`, jsonReq(null, body));

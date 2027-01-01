@@ -90,6 +90,15 @@ test('a working saved token is kept: the old behaviour stays', async () => {
   assert.equal(await linkKey({ status: 401 }, 'saved-token'), 'kept');
 });
 
+test('a pending post is public: the publish notes say it is published and checked (ADR 0002, story 075 fix 2)', () => {
+  const want = {
+    'sr-Latn': 'Oglas je objavljen i prolazi kratku proveru. Ako nešto nije jasno, biće sakriven dok ga ne pogledamo.',
+    'sr-Cyrl': 'Оглас је објављен и пролази кратку проверу. Ако нешто није јасно, биће сакривен док га не погледамо.',
+    en: 'The post is published and goes through a short check. If something is unclear, it will be hidden until we have looked at it.',
+  };
+  for (const l of LANGS) for (const k of ['share.after_check', 'share.pending']) assert.equal(dict[l][k], want[l], `${l} ${k}`);
+});
+
 test('new texts exist in all three languages', () => {
   for (const l of LANGS) for (const k of ['share.after_check', 'manage.link_retry']) assert.ok(dict[l][k], `${l} ${k}`);
 });

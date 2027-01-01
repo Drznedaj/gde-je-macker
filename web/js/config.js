@@ -17,6 +17,7 @@ export const LANGS = ['sr-Latn', 'sr-Cyrl', 'en'];
 export const LEGAL = {
   privacy: { 'sr-Latn': '/privatnost/', 'sr-Cyrl': '/privatnost/cirilica/', en: '/privacy/' },
   terms: { 'sr-Latn': '/uslovi/', 'sr-Cyrl': '/uslovi/cirilica/', en: '/terms/' },
+  city: { 'sr-Latn': '/beograd/', 'sr-Cyrl': '/beograd/cirilica/', en: '/beograd/' }, // story 075 (no English page yet)
 };
 export const legalPath = (kind, lang) => LEGAL[kind]?.[lang] ?? LEGAL[kind]?.[DEFAULT_LANG];
 

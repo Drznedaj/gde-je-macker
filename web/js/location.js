@@ -89,12 +89,42 @@ export function cellFeature(cell) {
  * (isStyleLoaded() is also false while tiles load, and 'load' fires only once). `isCurrent()` guards a map that was replaced.
  */
 const areaAsk = new WeakMap();
-export function drawCellArea(map, cell, isCurrent = () => true) {
+export const drawCellArea = (map, cell, isCurrent) => drawAreaData(map, cell ? cellFeature(cell) : null, isCurrent);
+
+// Story 094: a true geodesic circle (R = mean earth radius) around a point, as a GeoJSON polygon of `steps` corners.
+const EARTH_M = 6371008.8;
+export const RADII = [2000, 5000, 10000];
+export function circleFeature(lat, lon, radiusM, steps = 72) {
+  const la = (lat * Math.PI) / 180;
+  const lo = (lon * Math.PI) / 180;
+  const d = radiusM / EARTH_M;
+  const ring = [];
+  for (let i = 0; i < steps; i++) {
+    const br = (2 * Math.PI * i) / steps;
+    const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(br));
+    const lo2 = lo + Math.atan2(Math.sin(br) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+    ring.push([(lo2 * 180) / Math.PI, (la2 * 180) / Math.PI]);
+  }
+  ring.push(ring[0]);
+  return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
+}
+/** Pure: [[west, south], [east, north]] around circles [{lat, lon, radius_m}]. */
+export function circlesBounds(list) {
+  let w = Infinity; let s = Infinity; let e = -Infinity; let n = -Infinity;
+  for (const c of list) {
+    const dLat = (c.radius_m / EARTH_M) * (180 / Math.PI);
+    const dLon = dLat / Math.cos((c.lat * Math.PI) / 180);
+    w = Math.min(w, c.lon - dLon); e = Math.max(e, c.lon + dLon);
+    s = Math.min(s, c.lat - dLat); n = Math.max(n, c.lat + dLat);
+  }
+  return [[w, s], [e, n]];
+}
+export function drawAreaData(map, feature, isCurrent = () => true) {
   const ask = {};
   areaAsk.set(map, ask); // a newer call supersedes a pending retry
   const apply = () => {
     if (!isCurrent() || areaAsk.get(map) !== ask) return true;
-    const data = cell ? cellFeature(cell) : { type: 'FeatureCollection', features: [] };
+    const data = feature ?? { type: 'FeatureCollection', features: [] };
     const src = map.getSource('alert-area');
     if (src) { src.setData(data); return true; }
     try {
@@ -158,11 +188,12 @@ export function setDevice(pt, quiet = false) {
   homeChanged();
 }
 
-function setCity(c) {
+// remember=false: the city is used for this visit only (a city page link), the saved city stays as it was.
+function setCity(c, remember = true) {
   device = null;
   city = c;
   picked = true;
-  try { localStorage.setItem(KEY, c.id); } catch { /* ignore */ }
+  if (remember) { try { localStorage.setItem(KEY, c.id); } catch { /* ignore */ } }
   onChange({ source: 'city' });
   homeChanged();
 }
@@ -273,6 +304,17 @@ export async function initLocation(cb) {
   await loadCities();
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* ignore */ }
+  // Story 075: the city pages link to /?city=beograd. A known id from the address is used for this visit only (the saved
+  // city is not overwritten) and is then dropped from the address, like `new`.
+  const q = new URLSearchParams(location.search);
+  const asked = q.get('city');
+  if (asked !== null) {
+    q.delete('city');
+    const rest = q.toString();
+    history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
+  }
+  const visit = cities.find((x) => x.id === asked);
+  if (visit) { setCity(visit, false); return; }
   const c = cities.find((x) => x.id === saved);
   if (c) { setCity(c); return; }
   whenHome(async () => {
