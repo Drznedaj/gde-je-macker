@@ -20,10 +20,11 @@ export function translit(s) {
 // names present in the loaded tiles (see attachLabels). `table` is a Map of Cyrillic name -> Latin name.
 export function labelExpr(lang, table) {
   if (lang === 'sr-Cyrl') return ['coalesce', ['get', 'name:sr'], ['get', 'name']];
-  if (lang === 'en') return ['coalesce', ['get', 'name:en'], ['get', 'name']];
   const src = ['to-string', ['coalesce', ['get', 'name:sr'], ['get', 'name']]];
   const tr = table && table.size ? ['match', src, ...[...table].flat(), src] : src;
-  return ['coalesce', ['get', 'name:sr-Latn'], ['get', 'name:sr_Latn'], tr];
+  const latin = ['coalesce', ['get', 'name:sr-Latn'], ['get', 'name:sr_Latn'], tr];
+  // English: name:en when the tiles have it, otherwise exactly what sr-Latn shows (story 100).
+  return lang === 'en' ? ['coalesce', ['get', 'name:en'], ...latin.slice(1)] : latin;
 }
 
 // --- Kosovo (story 068) -------------------------------------------------------------------------------------------
@@ -115,7 +116,7 @@ export function attachLabels(map, spec, getLang, small = false) {
     shown = table.size;
   };
   const scan = () => {
-    if (getLang() !== 'sr-Latn' || !map.getSource(SRC)) return;
+    if ((getLang() !== 'sr-Latn' && getLang() !== 'en') || !map.getSource(SRC)) return;
     for (const sl of srcLayers) {
       for (const f of map.querySourceFeatures(SRC, { sourceLayer: sl })) {
         for (const k of ['name:sr', 'name']) {
