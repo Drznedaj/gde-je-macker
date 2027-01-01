@@ -211,6 +211,7 @@ type cityData struct {
 	Brand, Home, Switch                  string
 	LatLabel, CyrLabel, Privacy, Back    string
 	PrivacyURL                           string
+	Guide, GuideURL                      string
 	BtnLost, BtnFound, BtnMap, BtnReport string
 	LostURL, FoundURL, MapURL            string
 	Sections                             []citySection
@@ -290,7 +291,7 @@ var cityTmpl = template.Must(template.New("city").Parse(`<!doctype html>
 </section>
 </main>
 <footer class="city-foot">
-<a href="{{.Home}}">{{.Back}}</a> · <a href="{{.PrivacyURL}}">{{.Privacy}}</a>
+<a href="{{.Home}}">{{.Back}}</a> · <a href="{{.PrivacyURL}}">{{.Privacy}}</a> · <a href="{{.GuideURL}}">{{.Guide}}</a>
 </footer>
 </body>
 </html>
@@ -352,8 +353,9 @@ func (c *cityHandler) build(cp cityPage, cyr bool, posts []cityPost) cityData {
 	}
 	lang := "sr-Latn"
 	privacy := "/privatnost/"
+	guide := "/vodici/ljubimac-pobegao-od-vatrometa/" // story 076
 	if cyr {
-		lang, privacy = "sr-Cyrl", "/privatnost/cirilica/"
+		lang, privacy, guide = "sr-Cyrl", "/privatnost/cirilica/", guide+"cirilica/"
 	}
 	// ?city= and ?lang= are for this visit only: the app uses them once and removes them from the address.
 	base := "/?city=" + cp.Slug + "&lang=" + lang
@@ -368,6 +370,7 @@ func (c *cityHandler) build(cp cityPage, cyr bool, posts []cityPost) cityData {
 		LatLabel: "Latinica", CyrLabel: "Ћирилица",
 		Switch:  tr("Izbor pisma"),
 		Privacy: tr("Privatnost"), PrivacyURL: privacy, Back: tr("Nazad na mapu"),
+		Guide: tr("Pobegao od vatrometa: šta da radite"), GuideURL: guide,
 		LostURL: base + "&new=lost", FoundURL: base + "&new=found", MapURL: base,
 		BtnLost: tr("Nestao mi je ljubimac"), BtnFound: tr("Našao sam"), BtnMap: tr("Otvori mapu"),
 		BtnReport: tr("Prijavite ljubimca"),

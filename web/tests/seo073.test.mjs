@@ -85,15 +85,15 @@ test('robots.txt', () => {
   assert.equal((body.match(/User-agent:/g) ?? []).length, 1);
 });
 
-test('sitemap.xml has the home page, the six privacy and terms pages (story 084) and the two Belgrade pages (story 075)', () => {
+test('sitemap.xml has the home page, the six privacy and terms pages (story 084), the two Belgrade pages (story 075) and the two guide pages (story 076)',() => {
   const s = read('../sitemap.xml');
   assert.match(s, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
   assert.match(s, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
   const locs = [...s.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
   assert.equal(locs[0], 'https://gdejemacker.rs/');
-  assert.equal(locs.length, 9);
-  assert.equal((s.match(/<url>/g) ?? []).length, 9);
-  assert.equal((s.match(/<\/url>/g) ?? []).length, 9);
+  assert.equal(locs.length, 11);
+  assert.equal((s.match(/<url>/g) ?? []).length, 11);
+  assert.equal((s.match(/<\/url>/g) ?? []).length, 11);
   assert.ok(s.trimEnd().endsWith('</urlset>'));
 });
 

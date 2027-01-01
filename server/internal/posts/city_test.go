@@ -61,6 +61,7 @@ func TestCityPageLinksAndTexts(t *testing.T) {
 	for _, want := range []string{
 		`href="/?city=beograd&amp;lang=sr-Latn&amp;new=lost"`, `href="/?city=beograd&amp;lang=sr-Latn&amp;new=found"`,
 		`href="/?city=beograd&amp;lang=sr-Latn"`, `href="/privatnost/"`,
+		`<a href="/vodici/ljubimac-pobegao-od-vatrometa/">Pobegao od vatrometa: šta da radite</a>`, // story 076
 		"Oglas je na mapi odmah po objavi i prolazi kratku automatsku proveru. Ako nešto nije jasno, sakriven je dok ga ne pogledamo.",
 		"Kad oglas prođe proveru, ljudi u blizini koji su uključili obaveštenja dobijaju poruku.",
 		"Za obaveštenja čuvamo samo oblast manju od kilometra, nikad vaše tačno mesto.",
@@ -76,6 +77,7 @@ func TestCityPageLinksAndTexts(t *testing.T) {
 	}
 	for _, want := range []string{`href="/?city=beograd&amp;lang=sr-Cyrl&amp;new=lost"`, `href="/?city=beograd&amp;lang=sr-Cyrl&amp;new=found"`,
 		`href="/?city=beograd&amp;lang=sr-Cyrl"`, `href="/privatnost/cirilica/"`, "његово ћебе",
+			`<a href="/vodici/ljubimac-pobegao-od-vatrometa/cirilica/">Побегао од ватромета: шта да радите</a>`,
 		"За обавештења чувамо само област мању од километра, никад ваше тачно место."} {
 		if !strings.Contains(cyr, want) {
 			t.Errorf("Cyrillic page lacks %q", want)

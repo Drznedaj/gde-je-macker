@@ -9,7 +9,7 @@ import { SOURCE, UPDATED, CONTROLLER, SITE, NAMES, OWNER_CHECKS } from './legal-
 
 const KEEP0 = '';
 const KEEP1 = '';
-const keep = (s) => `${KEEP0}${s}${KEEP1}`;
+export const keep = (s) => `${KEEP0}${s}${KEEP1}`;
 
 const L2C = {
   a: 'а', b: 'б', c: 'ц', č: 'ч', ć: 'ћ', d: 'д', đ: 'ђ', e: 'е', f: 'ф', g: 'г', h: 'х', i: 'и', j: 'ј', k: 'к', l: 'л',
@@ -43,9 +43,10 @@ export function toLatin(s) {
   return out;
 }
 
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const finish = (s, lang) => {
+/** Turns the text parts of an HTML string into Cyrillic (sr-Cyrl) and removes the keep marks. Markup is left alone. */
+export const finish = (s, lang) => {
   const parts = s.split(/(<!--[\s\S]*?-->|<[^>]+>|[\s\S]*?)/);
   const out = parts.map((p, i) => (i % 2 ? p : lang === 'sr-Cyrl' ? toCyrillic(p) : p)).join('');
   return out.replace(/[]/g, '');
