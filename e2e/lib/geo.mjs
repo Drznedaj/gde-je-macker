@@ -19,9 +19,11 @@ export function cellCenter(cell) {
 
 /** Alert tests of different projects and specs must not share a cell, so each uses its own city (the map opens there). */
 export const alertCity = (testInfo, slot = 0) => {
-  const cities = ['novi-sad', 'nis', 'subotica', 'kragujevac', 'zrenjanin', 'pancevo'];
+  // 3 projects x 5 slots = 15 different cities (slot 0 to 4), so no two alert tests share a cell.
+  const cities = ['novi-sad', 'nis', 'subotica', 'kragujevac', 'zrenjanin', 'pancevo', 'cacak', 'kraljevo', 'smederevo', 'leskovac', 'krusevac', 'vranje', 'sabac', 'sombor', 'pirot'];
   const base = testInfo.project.name === 'phone-chrome' ? 0 : testInfo.project.name === 'desktop-chrome' ? 1 : 2;
-  return cities[(base + slot * 3) % cities.length];
+  if (slot > 4) throw new Error('alertCity: slot 0 to 4 only');
+  return cities[base + slot * 3];
 };
 
 const EARTH_M = 6371008.8;

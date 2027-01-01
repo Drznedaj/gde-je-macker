@@ -48,6 +48,8 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   // 3. A second place (story 094), a few km north of the first one.
   const dlg = page.locator('#alerts-dlg');
   const total = async () => (await received(request, sub)).length;
+  // "No alert": the count must stay at `n` for a short window (the worker runs every second in the test build), not just once.
+  const stays = async (n) => { for (let i = 0; i < 5; i++) { expect(await total()).toBe(n); await page.waitForTimeout(600); } };
   const post = async (pt) => { const p = await lostAt(request, page, pt); await waitPublic(request, p.id); return p; };
   await dlg.getByRole('button', { name: 'Add a place' }).click();
   await markSpot(page, { north: 45 }); // the pin in the middle of the map, then 45 arrow presses north: about 4.5 km from the first place
@@ -69,7 +71,7 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   const marker = await post(pin2); // an alert: proves that `outside` was handled before it
   await waitForPushes(request, sub, 4);
   expect(JSON.parse((await received(request, sub))[3].text).post_id).toBe(marker.id);
-  expect(await total()).toBe(4);
+  await stays(4);
   await dlg.getByRole('button', { name: 'Change: Work' }).click();
   await dlg.getByLabel('10 km', { exact: true }).check({ force: true });
   await dlg.getByRole('button', { name: 'Confirm this spot' }).click();
@@ -84,7 +86,7 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   const both = await post(pin1);
   const next = await post(pin1);
   const seven = await waitForPushes(request, sub, 7);
-  await expect.poll(total).toBe(7); // exactly one alert for `both`, not two
+  await stays(7); // exactly one alert for `both`, not two
   expect(seven.slice(5).map((p) => JSON.parse(p.text).post_id).sort()).toEqual([both.id, next.id].sort());
 
   // 6. Remove the second place: its area gives nothing any more. The first place is still on.
@@ -96,7 +98,7 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   const last = await post(pin1);
   await waitForPushes(request, sub, 8);
   expect(JSON.parse((await received(request, sub))[7].text).post_id).toBe(last.id);
-  expect(await total()).toBe(8);
+  await stays(8);
 
   // 7. Remove the last place: it asks first, then alerts are off. A control device registered for the same cell still gets the next post, ours does not.
   await dlg.getByRole('button', { name: 'Remove: Home' }).click();
@@ -108,7 +110,7 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   expect(reg.status(), await reg.text()).toBeLessThan(300);
   await post(pin1);
   await waitForPushes(request, control, 1);
-  expect(await total()).toBe(8);
+  await stays(8);
   expect(w.problems).toEqual([]);
   await context.close();
 });
