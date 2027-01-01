@@ -162,6 +162,35 @@ func (e *tenv) stage(post string) (stage string, due bool) {
 	return
 }
 
+// foreign registers a device that belongs to no test of this package, standing in for
+// the rows other packages' tests leave in the shared database.
+func (e *tenv) foreign(name string, lat, lon float64) {
+	e.t.Helper()
+	var id string
+	err := e.pool.QueryRow(context.Background(), `
+		INSERT INTO push_subscriptions (transport, endpoint, p256dh, auth, lang)
+		VALUES ('webpush', $1, 'p', 'a', 'en') RETURNING id::text`,
+		"https://push.example.com/foreign-"+e.tag+"-"+name).Scan(&id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.subs = append(e.subs, id)
+	e.place(id, lat, lon, 2000)
+}
+
+// sendRows counts the alert_sends rows of a post that belong to this test's own devices.
+func (e *tenv) sendRows(post string) int {
+	e.t.Helper()
+	var n int
+	err := e.pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM alert_sends s JOIN push_subscriptions p ON p.id = s.subscription_id
+		WHERE s.post_id = $1 AND p.endpoint LIKE $2`, post, e.ep("")+"%").Scan(&n)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
 func (e *tenv) wantSent(name string, n int) {
 	e.t.Helper()
 	if got := len(e.send.sentTo(e.ep(name))); got != n {
@@ -179,6 +208,7 @@ func TestStage1NearbyOnlyWithFiltersAndPayload(t *testing.T) {
 	fa, fo := offset(bgLat, bgLon, 5000, 0)
 	e.sub("far", fa, fo, "sr-Latn", nil)
 	e.sub("owner", bgLat, bgLon, "sr-Latn", nil)
+	e.foreign("other-package", bgLat, bgLon) // another package's device in the same area
 	e.exec(`INSERT INTO post_owner_push (post_id, transport, endpoint, p256dh, auth) VALUES ($1, 'webpush', $2, 'p', 'a')`, post, e.ep("owner"))
 
 	rs := e.tick(e.worker(post))
@@ -217,9 +247,7 @@ func TestStage1NearbyOnlyWithFiltersAndPayload(t *testing.T) {
 	if st, _ := e.stage(post); st != "initial" {
 		t.Errorf("alert_stage = %s", st)
 	}
-	var rows int
-	e.pool.QueryRow(context.Background(), `SELECT count(*) FROM alert_sends WHERE post_id = $1`, post).Scan(&rows)
-	if rows != 2 {
+	if rows := e.sendRows(post); rows != 2 {
 		t.Errorf("alert_sends rows = %d, want 2", rows)
 	}
 }
@@ -446,6 +474,7 @@ func TestHeldAfterClaimIsRequeuedOnReapproval(t *testing.T) {
 	e := newTEnv(t)
 	post := e.post("lost", "dog", bgLat, bgLon)
 	e.sub("home", bgLat, bgLon, "sr-Latn", nil)
+	e.foreign("other-package", bgLat, bgLon)
 	w := e.worker(post)
 	w.afterClaim = func() { e.exec(`UPDATE posts SET moderation = 'held' WHERE id = $1`, post) }
 	e.tick(w)
@@ -466,9 +495,7 @@ func TestHeldAfterClaimIsRequeuedOnReapproval(t *testing.T) {
 	}
 	e.tick(e.worker(post))
 	e.wantSent("home", 1)
-	var n int
-	e.pool.QueryRow(context.Background(), `SELECT count(*) FROM alert_sends WHERE post_id = $1`, post).Scan(&n)
-	if n != 1 {
+	if n := e.sendRows(post); n != 1 {
 		t.Errorf("alert_sends rows = %d", n)
 	}
 }
