@@ -18,6 +18,8 @@ export const LEGAL = {
   privacy: { 'sr-Latn': '/privatnost/', 'sr-Cyrl': '/privatnost/cirilica/', en: '/privacy/' },
   terms: { 'sr-Latn': '/uslovi/', 'sr-Cyrl': '/uslovi/cirilica/', en: '/terms/' },
   city: { 'sr-Latn': '/beograd/', 'sr-Cyrl': '/beograd/cirilica/', en: '/beograd/' }, // story 075 (no English page yet)
+  // Story 076: first guide (Serbian only; English visitors get the Latin page).
+  guide_fireworks: { 'sr-Latn': '/vodici/ljubimac-pobegao-od-vatrometa/', 'sr-Cyrl': '/vodici/ljubimac-pobegao-od-vatrometa/cirilica/', en: '/vodici/ljubimac-pobegao-od-vatrometa/' },
 };
 export const legalPath = (kind, lang) => LEGAL[kind]?.[lang] ?? LEGAL[kind]?.[DEFAULT_LANG];
 
