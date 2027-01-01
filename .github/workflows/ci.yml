@@ -55,7 +55,7 @@ jobs:
   # Story 092, ADR 0012, docs/testing.md. Same workflow, so a red result also stops the release.
   # Story 101: one job per browser project, in parallel, each with its own throwaway stack (own database, fake AI and push
   # service; no secrets). The stack, the fakes and the tests run on the runner; only the browsers run in Playwright's official
-  # image (pinned by digest), through `playwright run-server`. So there is no apt and no browser download in CI.
+  # image (pinned by digest), started by e2e/run.mjs (`launchServer`). So there is no apt and no browser download in CI.
   e2e-project:
     name: Browser tests ${{ matrix.project }}
     runs-on: ubuntu-latest
