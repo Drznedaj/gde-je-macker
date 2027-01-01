@@ -1,0 +1,9 @@
+{
+  "name": "gde-je-macker-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests only. Never shipped with the site.",
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}
