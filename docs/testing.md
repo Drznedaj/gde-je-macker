@@ -41,3 +41,17 @@ When you update Playwright, change the version, the image tag and the digest tog
 The job "Browser tests (real browser, throwaway stack)" is green only when all three passed (also red when one was cancelled or skipped).
 1 retry (a test that passes only on the retry is reported as flaky); traces and screenshots are uploaded after a failure, one artifact per project.
 `make e2e-cleanup-test` runs once, in the phone-chrome job.
+
+## Live smoke check (story 093)
+`make smoke-live` (address: `SMOKE_URL`, default `https://gdejemacker.rs`) looks at the running site in a real Chromium, phone (375x812) and
+desktop (1280x800). The same code runs after every real release as the job `smoke` in `.github/workflows/deploy.yml` (browser in the same pinned
+Playwright image as `ci.yml`; `e2e/live/run.mjs` starts it). Files: `e2e/live/` (own config `playwright.config.mjs`, `smoke.spec.mjs`, `guard.mjs`, `target.mjs`).
+
+Checks: home has the map canvas and the list or its empty text; the city picker opens (nothing is picked); an existing post opens through `/p/{id}` (skipped, and the log says so, when the list is empty); an unknown address answers 404; `/privacy/`, `/terms/`, `/privatnost/`, `/uslovi/` (Latin and Cyrillic) and `/beograd/` (both scripts) answer 200 with their heading; CSP, HSTS and nosniff headers; `www.gdejemacker.rs` and `gdejemacker.com` redirect to the main site (only when the address is the live domain); `/admin` answers 401 without credentials (a GET, never a login); no console or page errors. 1 retry per test.
+
+**Read only.** The guard (`guard.mjs`) stops every request that is not GET or HEAD before it leaves the browser (service workers are off, so nothing bypasses it) and fails the test. The statistics call (`POST /api/v1/stats`, also `sendBeacon`) is stopped too but is the one expected block and not an error. The check never creates anything and never logs in.
+
+**Nothing from a real post in logs.** Screenshots, traces and video are off, results go to the system temp folder, the job uploads nothing, check names do not contain content, post ids and long address parts are cut to `<id>`, and the failed navigation of the post page is replaced by a fixed message. Keep it so when you add a check: name the check, never print what the page showed.
+
+**Proof against the throwaway stack** (the live site is never used for this; on a local address the checks that need real domains are skipped, and the missing-tiles message is tolerated):
+`make e2e E2E_ARGS="--config live/playwright.config.mjs" SMOKE_SELFTEST=1` starts the stack as usual, runs the smoke checks on it, and `selftest.spec.mjs` runs them again with a deliberate fault: a page that POSTs to `/api/v1/posts` must make the run red; a page that sends a beacon to `/api/v1/stats` must stay green and the block must be counted; a missing page (`/terms/` renamed) must make the run red. It also seeds one post (on the stack only) so the `/p/{id}` check really runs. Run it when you change `e2e/live/`.
