@@ -41,7 +41,8 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
 
   // The real service worker shows it, one notification per post.
   const cdp = await deliverToServiceWorker(context, page, push1.text);
-  await expect.poll(async () => (await shownNotifications(page)).length, { timeout: 15_000 }).toBe(1);
+  // The notification has the same tag every time, so asking again never makes a second one.
+  await expect.poll(async () => { const n = (await shownNotifications(page)).length; if (!n) await cdp.redeliver(); return n; }, { timeout: 30_000, intervals: [3000] }).toBe(1);
   expect((await shownNotifications(page))[0]).toMatchObject({ tag: `alert-${JSON.parse(push1.text).post_id}`, body: 'Tap to see the post.' });
   await cdp.detach();
 

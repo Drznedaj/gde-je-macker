@@ -61,6 +61,13 @@ func e2eNewPusher(keys push.Keys, subject string, log *slog.Logger) (*push.Sende
 	return push.New(keys, subject, log)
 }
 
+func e2eRelaxAlerts(a *push.Alerts) {
+	e2eCheckEnv()
+	if a != nil && os.Getenv("E2E_RELAX_LIMITS") == "1" {
+		a.E2ERelaxLimits()
+	}
+}
+
 func e2eRelax(h *posts.Handler) {
 	e2eCheckEnv()
 	if os.Getenv("E2E_RELAX_LIMITS") == "1" {

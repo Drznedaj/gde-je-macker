@@ -23,6 +23,8 @@ func e2eNewPusher(keys push.Keys, subject string, log *slog.Logger) (*push.Sende
 
 func e2eRelax(*posts.Handler) {}
 
+func e2eRelaxAlerts(*push.Alerts) {}
+
 func e2eFlushStats(context.Context, *stats.Collector) {}
 
 // workerTick is how often the moderation and alert workers look for work.

@@ -39,6 +39,7 @@ test('alerts map: circles (and tiles) are drawn on every opening of the dialog @
 
 // The same check in mock mode (no server, fake push in the page), where the PM saw the blank map: several openings, first one included.
 test('alerts map in mock mode: circles are drawn on every opening, the first one too', async ({ browser }, testInfo) => {
+  test.skip(testInfo.project.name === 'iphone-webkit', 'on an iPhone the bell asks to add the site to the Home Screen first (covered by 077)');
   test.setTimeout(120_000);
   const { page, context, w } = await freshPage(browser, testInfo, { city: alertCity(testInfo, 4) });
   allow(page, /fixtures\/posts\.json/); // mock mode asks for sample posts that the real site does not serve

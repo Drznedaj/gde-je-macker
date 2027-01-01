@@ -90,6 +90,7 @@ func run(log *slog.Logger) error {
 	}
 	go worker.Run(ctx, workerTick())
 	alerts := setupAlerts(ctx, cfg, push.NewSubStore(pool), log)
+	e2eRelaxAlerts(alerts) // no-op in the normal build (story 092)
 	adm, err := setupAdmin(cfg, os.LookupEnv, pool, files, log)
 	if err != nil {
 		return err

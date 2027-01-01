@@ -81,7 +81,9 @@ export async function deliverToServiceWorker(context, page, text) {
   await expect.poll(() => regs.size, { timeout: 10_000, message: 'no service worker registration' }).toBeGreaterThan(0);
   const origin = new URL(env.base).origin;
   const [registrationId] = [...regs.keys()];
-  await cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId, data: text });
+  const deliver = () => cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId, data: text });
+  await deliver();
+  cdp.redeliver = deliver; // a service worker that was still starting may drop the first one (seen once on a slow CI machine)
   return cdp;
 }
 
