@@ -2,6 +2,7 @@
 // Never touches a manage token: the URL comes from the id only (router.shareUrl).
 import { track } from './stats.js';
 import { t } from './i18n.js';
+import { trackDialog } from './history.js';
 import { shareUrl } from './router.js';
 import { moderationNoteKey, shareText } from './sharelink.js';
 
@@ -30,7 +31,7 @@ function shareMenu(p, url) {
   });
   const close = el('button', { type: 'button' }, t('close'));
   close.addEventListener('click', () => dlg.close());
-  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('close', () => { if (!dlg.open) dlg.remove(); });
   dlg.append(el('h2', { id: 'sh-title' }, t('share.title')),
     ...(isMobile() ? [link(`viber://forward?text=${text}`, t('share.viber'))] : []),
     link(`https://wa.me/?text=${text}`, t('share.whatsapp')),
@@ -38,6 +39,8 @@ function shareMenu(p, url) {
     copy, status, el('div', { className: 'row' }, close));
   document.body.append(dlg);
   dlg.showModal();
+  // Story 098: one history entry per tap; Forward shows the same menu again.
+  trackDialog(dlg, { reopen: () => { if (!dlg.isConnected) document.body.append(dlg); dlg.showModal(); } });
 }
 
 /** System share sheet when there is one, otherwise the share menu. */

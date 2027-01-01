@@ -2,6 +2,7 @@ import { adminRequest, createTokenSource, createUndo, errorMessage, KIND, SPECIE
 
 import { mockEnabled, adminPhotoPath } from '../js/safe.js';
 import { mountStats } from './stats.js';
+import { appHistory } from '../js/history.js';
 
 const MOCK = mockEnabled(location.search, location.hostname);
 const API = '/api/v1/admin';
@@ -215,8 +216,22 @@ function showTab(name) {
   $('tab-stats').setAttribute('aria-pressed', String(name === 'stats'));
   (name === 'stats' ? stats.load : load)();
 }
-$('tab-queue').addEventListener('click', () => showTab('queue'));
-$('tab-stats').addEventListener('click', () => showTab('stats'));
+// Story 098: the Statistika tab is one history step above the queue (Back returns to the queue, Forward to the stats).
+let statsLayer = null;
+$('tab-queue').addEventListener('click', () => {
+  if (statsLayer) { const l = statsLayer; statsLayer = null; appHistory.close(l); }
+  showTab('queue');
+});
+$('tab-stats').addEventListener('click', () => {
+  if (tab !== 'stats' && !statsLayer) {
+    const l = appHistory.open({
+      onPop: ({ direct }) => { if (statsLayer === l) statsLayer = null; if (!direct) showTab('queue'); },
+      onForward: () => { statsLayer = l; showTab('stats'); return true; },
+    });
+    statsLayer = l;
+  }
+  showTab('stats');
+});
 $('refresh').addEventListener('click', () => (tab === 'stats' ? stats.load() : load()));
 if (MOCK) mock = await import('./mock.js');
 load();

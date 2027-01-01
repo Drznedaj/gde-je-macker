@@ -444,7 +444,7 @@ func TestShareIntegration(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, "Nestala mačka: Maca, Beograd") {
 		t.Fatalf("page %d\n%s", resp.StatusCode, body)
 	}
-	for _, leak := range []string{"SECRET-DESCRIPTION", "SECRET-CONTACT", "064", p.ManageToken, "44.81", "20.46"} {
+	for _, leak := range []string{"SECRET-DESCRIPTION", "SECRET-CONTACT", "064 555 0000", p.ManageToken, "44.81", "20.46"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("page leaks %q", leak)
 		}

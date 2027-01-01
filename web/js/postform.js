@@ -11,6 +11,7 @@ import { inAppBrowser } from './alerts.js';
 import { shareBlock } from './sharepost.js';
 import { isForeignManageLink, manageFailKey, rejectedLinkKey } from './sharelink.js';
 import { t, formatDate, getLang } from './i18n.js';
+import { appHistory, trackDialog, closeDialog } from './history.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -122,10 +123,10 @@ export function initPostForm(context) {
   chip = chipFields('pf');
   form.description.closest('label').before(chip.root);
   restoreDraft();
-  $('new-post').addEventListener('click', openForm);
+  $('new-post').addEventListener('click', () => openForm({ tap: true })); // a real button: a tap adds an entry
   $('pf-cancel').addEventListener('click', closeForm);
   $('tk-done').addEventListener('click', closeForm);
-  $('wz-back').addEventListener('click', () => go(step - 1));
+  $('wz-back').addEventListener('click', () => moveTo(step - 1));
   $('wz-next').addEventListener('click', next);
   $('wz-locate').addEventListener('click', locate);
   $('photo-input').addEventListener('change', onFiles);
@@ -149,26 +150,83 @@ export function initPostForm(context) {
   });
   window.addEventListener('hashchange', handleHash);
   $('manage-dlg').addEventListener('close', () => {
-    if (location.hash.startsWith('#manage=')) history.replaceState(null, '', location.pathname + location.search);
+    if (location.hash.startsWith('#manage=')) history.replaceState(history.state, '', location.pathname + location.search);
   });
   handleHash();
 }
 
-function openForm() {
+// Story 098: the form is one history layer (step 1) and every further step is one more layer, so Back goes 3 -> 2 -> 1 -> closed
+// and Forward goes up again, checking the fields of the step it leaves. Typed text lives in the form fields and stays.
+let formLayer = null;
+const stepLayers = {}; // step number -> layer
+
+/** Opens the form. `tap` says the person tapped (one history entry); a link (?new=lost) passes false and adds none. */
+export function openPostForm({ tap = false } = {}) { openForm({ tap }); }
+
+function openForm({ tap = false, again = false } = {}) {
   const f = $('post-form');
   if (!f.last_seen_at.value) f.last_seen_at.value = nowLocalInput();
   f.last_seen_at.max = nowLocalInput();
   done = false;
   chip.sync(f.kind.value === 'found');
   syncKind();
-  if (!$('post-dlg').open) $('post-dlg').showModal();
+  const was = $('post-dlg').open;
+  if (!was) $('post-dlg').showModal();
   go(1);
+  if (!was && !again) formLayer = trackDialog($('post-dlg'), { entry: tap, reopen: () => openForm({ again: true }) });
+}
+
+function pushStep(s) {
+  const l = appHistory.open({
+    onPop: ({ direct }) => { delete stepLayers[s]; if (!direct) go(s - 1); },
+    onForward: () => {
+      const errs = stepErrors();
+      if (Object.keys(errs).length) { showErrors(errs); return false; } // Forward cannot skip an error
+      stepLayers[s] = l;
+      go(s);
+      return true;
+    },
+  });
+  stepLayers[s] = l;
+}
+
+/** A step change with its history entries: one per step forward, and the same number closed going back. */
+function moveTo(n) {
+  const to = Math.max(1, Math.min(STEPS, n));
+  for (let s = step + 1; s <= to; s++) pushStep(s);
+  if (to < step && stepLayers[to + 1]) {
+    appHistory.close(stepLayers[to + 1]); // also closes the steps above it
+    for (let s = to + 1; s <= STEPS; s++) delete stepLayers[s];
+  }
+  go(to);
+}
+
+// After publishing the manage link is shown once: the first Back stays on that screen and repeats the warning, the second leaves.
+function guardDone() {
+  const top = stepLayers[STEPS];
+  for (const l of [formLayer, ...Object.values(stepLayers)]) if (l) l.dead = true; // Forward never brings the form back
+  if (!top) return;
+  let warned = false;
+  top.onPop = ({ direct }) => {
+    if (direct) return undefined;
+    if (!warned) {
+      warned = true;
+      const msg = $('tk-msg');
+      msg.textContent = t('token.warn');
+      msg.setAttribute('role', 'alert');
+      $('tk-link').scrollIntoView({ block: 'center' }); // on a phone the message sits below the visible part
+      return false;
+    }
+    setTimeout(() => closeDialog($('post-dlg')), 0); // closes the dialog itself, and the entries below the screen go with it
+    return undefined;
+  };
 }
 
 function closeForm() { $('post-dlg').close(); }
 
 function onClosed() {
   done = false;
+  for (const s of Object.keys(stepLayers)) delete stepLayers[s];
   $('tk-link').value = '';
   $('tk-msg').textContent = '';
   $('tk-share').replaceChildren();
@@ -228,11 +286,13 @@ function go(n) {
   $('pf-title').focus();
 }
 
+// The errors of the fields that belong to the step being left (Next and Forward both use this).
+const stepErrors = () => Object.fromEntries(Object.entries(validate(values())).filter(([k]) => STEP_OF[k] === step));
+
 function next() {
-  const errs = validate(values());
-  const mine = Object.fromEntries(Object.entries(errs).filter(([k]) => STEP_OF[k] === step));
+  const mine = stepErrors();
   if (Object.keys(mine).length) { showErrors(mine); return; }
-  go(step + 1);
+  moveTo(step + 1);
 }
 
 // ---- inline map (step 2) ----
@@ -415,7 +475,7 @@ async function onSubmit(e) {
   const errs = validate(v);
   if (Object.keys(errs).length) {
     const target = Math.min(...Object.keys(errs).map((k) => STEP_OF[k] ?? STEPS));
-    if (target !== step) go(target);
+    if (target !== step) moveTo(target);
     showErrors(errs);
     return;
   }
@@ -470,6 +530,7 @@ function resetForm() {
 // ---- manage link, shown once, after publishing ----
 function showDone(created) {
   done = true;
+  guardDone();
   const link = manageLink(created.id, created.manage_token);
   $('tk-share').replaceChildren(shareBlock(created, 'h3', { alwaysNote: true })); // public link first, the private one below it (story 088)
   for (let s = 1; s <= STEPS; s++) $(`wz-${s}`).hidden = true;
@@ -497,7 +558,7 @@ function handleHash() {
   const id = decodeURIComponent(m[1]);
   // Drop the token from the URL bar but keep the post id, so a reload reopens the manage view
   // (token comes from localStorage; the fragment is never sent to the server).
-  history.replaceState(null, '', `${location.pathname}${location.search}#manage=${encodeURIComponent(id)}`);
+  history.replaceState(history.state, '', `${location.pathname}${location.search}#manage=${encodeURIComponent(id)}`);
   if (!m[2]) { openManage(id); return; }
   // The link token stays in memory until the server accepts it; a failing one never replaces a saved token.
   let token;
@@ -520,14 +581,20 @@ async function tokenWorks(id, token) {
 export function manageButton(id, closeFirst) {
   if (!getToken(id)) return null;
   const b = el('button', { type: 'button' }, t('manage.open'));
-  b.addEventListener('click', () => { closeFirst?.(); openManage(id); });
+  b.addEventListener('click', () => { closeFirst?.(); openManage(id, undefined, false, null, { tap: true }); });
   return b;
 }
 
 // `linkResult` is 'kept' or 'rejected' when a link token failed the server check: show "this link doesn't work",
 // and for 'kept' still open the manage view with the saved token.
-async function openManage(id, linkResult, foreign = false, rejectKey = null) {
+async function openManage(id, linkResult, foreign = false, rejectKey = null, { tap = false, again = false } = {}) {
   const dlg = $('manage-dlg');
+  // Story 098: a tap adds one history entry; a #manage= link adds none; Forward shows it again without a new entry.
+  const present = () => {
+    const was = dlg.open;
+    if (!was) dlg.showModal();
+    if (!was && !again) trackDialog(dlg, { entry: tap, reopen: () => { openManage(id, undefined, false, null, { again: true }); } });
+  };
   const token = getToken(id);
   let p;
   let loadErr = null;
@@ -536,7 +603,7 @@ async function openManage(id, linkResult, foreign = false, rejectKey = null) {
     const toMap = el('button', { type: 'button', className: 'primary' }, t('manage.to_map'));
     toMap.addEventListener('click', () => dlg.close()); // the close handler clears #manage=..., which leaves the map
     dlg.replaceChildren(el('h2', { id: 'mg-title' }, t('manage.title')), el('p', { role: 'alert' }, t(rejectKey ?? (linkResult ? 'manage.link_bad' : manageFailKey(loadErr, !!token)))), el('div', { className: 'row' }, toMap, closeBtn(dlg)));
-    if (!dlg.open) dlg.showModal();
+    present();
     return;
   }
   const msg = el('p', { role: 'status', ariaLive: 'polite' });
@@ -563,7 +630,7 @@ async function openManage(id, linkResult, foreign = false, rejectKey = null) {
     ? el('div', { className: 'chip-match', role: 'status' }, el('b', {}, t('chip.match')),
       el('ul', {}, ...matches.map((mid, i) => {
         const a = el('a', { href: `#post=${encodeURIComponent(mid)}` }, t('chip.match_link', { n: i + 1 }));
-        a.addEventListener('click', (e) => { e.preventDefault(); dlg.close(); document.dispatchEvent(new CustomEvent('openpost', { detail: mid })); });
+        a.addEventListener('click', (e) => { e.preventDefault(); closeDialog(dlg); document.dispatchEvent(new CustomEvent('openpost', { detail: mid })); });
         return el('li', {}, a);
       }))) : null;
   const save = el('button', { type: 'button', className: 'primary' }, t('manage.save'));
@@ -617,7 +684,7 @@ async function openManage(id, linkResult, foreign = false, rejectKey = null) {
   let privateLine = null;
   if (foreign) {
     const toPublic = el('button', { type: 'button' }, t('manage.view_public'));
-    toPublic.addEventListener('click', () => { dlg.close(); document.dispatchEvent(new CustomEvent('openpost', { detail: id })); });
+    toPublic.addEventListener('click', () => { closeDialog(dlg); document.dispatchEvent(new CustomEvent('openpost', { detail: id })); });
     privateLine = el('div', { className: 'private-line', role: 'note' }, el('p', {}, t('manage.private_line')), toPublic);
   }
   dlg.replaceChildren(
@@ -638,7 +705,7 @@ async function openManage(id, linkResult, foreign = false, rejectKey = null) {
     el('div', { className: 'row' }, forget, closeBtn(dlg)),
     el('small', {}, t('manage.forget_note')),
     el('div', { className: 'row danger-zone' }, del));
-  if (!dlg.open) dlg.showModal();
+  present();
   if (linkResult) msg.scrollIntoView({ block: 'center' });
 }
 

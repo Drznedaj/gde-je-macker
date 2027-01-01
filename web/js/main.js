@@ -1,6 +1,6 @@
 import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS, DEFAULT_RADIUS_KM } from './config.js';
 import { listPosts, getPost, listReunited, MOCK } from './api.js';
-import { initPostForm, isPicking, presetKind } from './postform.js';
+import { initPostForm, isPicking, presetKind, openPostForm } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec, loadKosovoNames } from './basemap.js';
 import { initPostPage } from './post.js';
 import { initRouter, openPostRoute, closeRoute, closePosterRoute, parseRoute } from './router.js';
@@ -13,6 +13,7 @@ import { chipsFromParams, toggleChip, apiKind as apiKindOf, chipSpecies as chipS
 import { initStats, track } from './stats.js';
 import { stripTracking, postFromSearch } from './inapp.js';
 import { createRouteFlow } from './routeflow.js';
+import { trackDialog } from './history.js';
 import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
 const $ = (id) => document.getElementById(id);
@@ -283,16 +284,18 @@ function initReunited() {
     } catch { msg.textContent = t('reunited.err'); }
   };
   more.addEventListener('click', loadPage);
-  const show = () => {
+  const show = (again = false) => {
     offset = 0; grid.replaceChildren();
     const close = el('button', { type: 'button' }, t('close'));
     close.addEventListener('click', () => dlg.close());
     more.textContent = t('reunited.more');
     dlg.replaceChildren(el('h2', { id: 'ru-title' }, t('reunited.title')), grid, msg, el('div', { className: 'row' }, more, close));
-    if (!dlg.open) dlg.showModal();
+    const was = dlg.open;
+    if (!was) dlg.showModal();
+    if (!was && !again) trackDialog(dlg, { reopen: () => show(true) }); // story 098: one history entry per tap
     loadPage();
   };
-  open.addEventListener('click', show);
+  open.addEventListener('click', () => show());
   document.addEventListener('langchange', () => { if (dlg.open) show(); });
 }
 
@@ -357,7 +360,7 @@ function init() {
   delete area.dataset.i18n;
   area.replaceChildren(el('button', { type: 'button', id: 'area-btn', className: 'area-btn' }));
   $('area-btn').setAttribute('aria-haspopup', 'dialog');
-  $('area-btn').addEventListener('click', openPicker);
+  $('area-btn').addEventListener('click', () => openPicker({ tap: true }));
   paintArea();
   $('lang-btn').addEventListener('click', () => setLang(LANG_ORDER[(LANG_ORDER.indexOf(getLang()) + 1) % LANG_ORDER.length]));
   document.addEventListener('langchange', () => {
@@ -376,10 +379,7 @@ function init() {
   }
   // Bottom actions open the post form preset to lost or found.
   for (const [id, kind] of [['act-lost', 'lost'], ['act-found', 'found']]) {
-    $(id).addEventListener('click', () => {
-      presetKind($('post-form'), kind);
-      $('new-post').click();
-    });
+    $(id).addEventListener('click', () => openReport(kind, true));
   }
   // The pin picker "clicks" the old map tab: show the map by collapsing the sheet.
   $('tab-map').addEventListener('click', () => sheet?.set('peek'));
@@ -414,7 +414,13 @@ function openFromAddress() {
   q.delete('new');
   const rest = q.toString();
   history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
-  $(kind === 'lost' ? 'act-lost' : 'act-found').click();
+  openReport(kind, false); // from a link: no history entry
+}
+
+// Story 098: `tap` is passed explicitly (a script click is never trusted), true from the two buttons, false from a link.
+function openReport(kind, tap) {
+  presetKind($('post-form'), kind);
+  openPostForm({ tap });
 }
 
 startEarlyFetch();
