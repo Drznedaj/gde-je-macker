@@ -207,7 +207,7 @@ function guardDone() {
   top.onPop = ({ direct }) => {
     if (direct) return undefined;
     if (!warned) { warned = true; $('tk-msg').textContent = t('token.warn'); return false; }
-    setTimeout(() => appHistory.close(formLayer), 0); // the entries below the screen go with it
+    setTimeout(() => closeDialog($('post-dlg')), 0); // closes the dialog itself, and the entries below the screen go with it
     return undefined;
   };
 }

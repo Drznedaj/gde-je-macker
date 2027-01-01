@@ -262,6 +262,38 @@ test('dialog: Back closes it; X / Escape (the close event) closes the layer and 
   assert.equal(d.open, false, 'Forward after X does not reopen it');
 });
 
+test('published screen: first Back stays, second Back really closes the dialog and takes every entry', async () => {
+  const w = world();
+  const d = fakeDialog();
+  d.showModal();
+  trackDialog(d, { h: w.h });
+  const s2 = w.h.open(win([], 'step2'));
+  const s3 = w.h.open(win([], 'step3'));
+  assert.equal(w.idx, 3);
+  let warned = false;
+  s3.dead = true; s2.dead = true; d._layer.dead = true;
+  s3.onPop = ({ direct }) => {
+    if (direct) return undefined;
+    if (!warned) { warned = true; return false; }
+    setTimeout(() => closeDialog(d, w.h), 0); // what postform.js does
+    return undefined;
+  };
+  await w.userBack();
+  await tick();
+  assert.equal(d.open, true);
+  assert.equal(w.idx, 3, 'first Back: stays');
+  await w.userBack();
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(d.open, false, 'second Back: the dialog is closed');
+  assert.equal(w.idx, 0);
+  assert.equal(w.h.size, 0);
+  await w.userForward();
+  await tick();
+  assert.equal(d.open, false, 'Forward never brings the form back');
+});
+
 test('dialog: closeDialog closes the layer at once, so the next open lands on the right entry', async () => {
   const w = world();
   const d = fakeDialog();
