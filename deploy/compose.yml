@@ -24,6 +24,11 @@ services:
       - "443:443/udp" # HTTP/3
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
+      # Optional: hosts that only redirect to SITE_DOMAIN (story 065), separated by spaces (quote the value in
+      # deploy/.env). Unset AND empty must not reach Caddy as an empty address (Caddy treats an empty variable as
+      # a value and refuses the block), so the default is a harmless http:// name on the reserved .invalid TLD:
+      # it needs no certificate and nobody can reach it. The selftest renders this and proves it.
+      REDIRECT_DOMAINS: ${REDIRECT_DOMAINS:-http://redirect-unused.invalid}
       # Admin page password (bcrypt hash from `caddy hash-password`, single-quoted in deploy/.env: docs/deploy.md).
       ADMIN_BASIC_AUTH_USER: ${ADMIN_BASIC_AUTH_USER:-admin}
       ADMIN_BASIC_AUTH_HASH: ${ADMIN_BASIC_AUTH_HASH:?set ADMIN_BASIC_AUTH_HASH in deploy/.env}

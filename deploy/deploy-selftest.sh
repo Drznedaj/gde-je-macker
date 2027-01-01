@@ -86,6 +86,23 @@ expect "forced rejects: extra option" 2 run_forced "$S" --allow-older
 expect "manual rejects: abbreviated id" 2 bash deploy/deploy.sh --check-only "${S:0:10}"
 expect "manual rejects: unknown option" 2 bash deploy/deploy.sh --evil "$S"
 
+# ---- story 065: REDIRECT_DOMAINS check of step 5 (redirect_check, sourced from deploy.sh; runs nothing else) ----
+rc_ok() { expect "redirect_check accepts: $2" 0 bash -c '. deploy/deploy.sh; redirect_check "$@"' _ "$1" "$2"; }
+rc_no() { expect "redirect_check refuses: $2 (site '$1')" 1 bash -c '. deploy/deploy.sh; redirect_check "$@"' _ "$1" "$2"; }
+rc_ok gdejemacker.rs ""
+rc_ok "" ""
+rc_ok "not a host!" ""
+rc_ok gdejemacker.rs "www.gdejemacker.rs gdejemacker.com www.gdejemacker.com xn--80afdeab8ao3b5d4j.xn--90a3ac www.xn--80afdeab8ao3b5d4j.xn--90a3ac"
+rc_ok gdejemacker.rs "http://old.example.org https://x.example.org"
+rc_ok localhost "www.localhost"
+for bad in "http://" "https://" ":80" "a.example.org:8080" "a.example.org/x" "http://a.example.org/x" "*" "*.example.org" "a.example.org,b.example.org" "a.example.org {" "ftp://a.example.org" "-a.example.org" "a..example.org" "a.example.org;x" 'a$b.example.org' " "; do
+  rc_no gdejemacker.rs "$bad"
+done
+rc_no "" "a.example.org"
+rc_no "http://gdejemacker.rs" "a.example.org"
+rc_no "gdejemacker.rs:443" "a.example.org"
+rc_no "a b" "a.example.org"
+
 # ---- commit checks (--check-only: fetch and validate, change nothing) ----
 expect "check-only: id on origin/main" 0 bash deploy/deploy.sh --check-only "$C2"
 expect "check-only: refuses older id without --allow-older" 1 bash deploy/deploy.sh --check-only "$C1"

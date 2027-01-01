@@ -123,6 +123,21 @@ To rotate either secret, change the value in `deploy/.env` and run `make deploy-
 6. Verify from ANOTHER machine (so the closed-port checks mean something): `make deploy-verify URL=https://<domain>`.
 7. Install the backup timer (see Backups) and run one backup and one restore test.
 
+## Redirect hosts (story 065)
+
+`REDIRECT_DOMAINS` in `deploy/.env` lists hosts that only redirect to `https://SITE_DOMAIN` with the same path and query. They serve nothing else (no files, no API, no `/admin`). Unset or empty is valid: only `SITE_DOMAIN` is served, and nothing is requested for unknown hosts (no catch-all site).
+
+- **Format.** Separated by spaces, the whole value in double quotes. Commas do not work (Caddy reads `a,b` as one address; the self-test proves the space form). Non-Latin names are punycode.
+- **Production line** (the Cyrillic domain and its `www` as punycode; `SITE_DOMAIN` stays `gdejemacker.rs`):
+  ```
+  REDIRECT_DOMAINS="www.gdejemacker.rs gdejemacker.com www.gdejemacker.com xn--80afdeab8ao3b5d4j.xn--90a3ac www.xn--80afdeab8ao3b5d4j.xn--90a3ac"
+  ```
+- **DNS first.** The A/AAAA records of a host must already point to the VM when it is added: Caddy asks for its certificate at once, and with wrong DNS the request fails (and is retried with a back-off). A host without a certificate does not stop the main site or the other hosts; each host gets its own certificate. Check CAA records too: none may forbid Let's Encrypt or ZeroSSL.
+- **Add one later.** Point its DNS at the VM, append it to the quoted list in `deploy/.env` on the VM, then recreate Caddy with a release (`make deploy-release SHA=<commit>`; the release recreates Caddy when the value changed) or `docker compose -f deploy/compose.yml up -d caddy`. Check: `REDIRECT_HOSTS="<hosts>" make deploy-verify URL=https://<domain>`. Remove one by deleting it from the list the same way.
+- **What it answers.** `https://host/path?q` gives `308` to `https://SITE_DOMAIN/path?q`. 308, not 301: both are permanent, but 308 keeps the method and body. `http://host/...` is redirected to https on the same host first (Caddy's automatic redirect), then to the main site; an `http://host` entry in the list goes straight to the main site. HSTS has the main site's value (`max-age=31536000`), never `includeSubDomains` or `preload`. Its logs follow the main site's rule: no client address, port, headers or query string.
+- **Checks.** `deploy/deploy.sh` (step 5) validates the Caddyfile with the real `REDIRECT_DOMAINS` and `SITE_DOMAIN` from `deploy/.env` before anything is switched: a value with characters other than host names, or a malformed or duplicate host, stops the release with "nothing was changed". `make deploy-selftest` proves empty, unset, several hosts with punycode, and bad values.
+- **Only a value change?** `deploy/.env` is not in git, so a change there needs a release (or the `up -d caddy` above) to reach Caddy; a release that changes only docs is skipped.
+
 ## Automatic deploys (story 067)
 
 Flow: a commit lands on `main` -> CI is green -> `.github/workflows/deploy.yml` builds the server image and pushes it to GHCR (`ghcr.io/<owner>/<repo>/server:<full commit id>`; this job has no deploy key) -> the job `deploy` (environment `production`, no approval step) connects to the VM over SSH -> the VM runs `deploy/deploy.sh <commit id>` -> the job runs `deploy/verify.sh` against the site from GitHub's machine. Merging to `main` is therefore a release. Only the newest commit deploys: if `main` moved on while a run waited, the stale run skips itself (the newer commit has its own run); a deploy that has started is never cancelled, and deploys never overlap. What still protects the site: CI must be green first, `deploy/backup.sh` runs before any migration, the health check after the switch (rolls back on failure), rollback, and only `main` may deploy (environment restricted to `main`). Big PRs (migrations, deploy files, CI, agent config and the other areas listed in CLAUDE.md) are merged only by the owner.
