@@ -23,3 +23,20 @@ export const alertCity = (testInfo, slot = 0) => {
   const base = testInfo.project.name === 'phone-chrome' ? 0 : testInfo.project.name === 'desktop-chrome' ? 1 : 2;
   return cities[(base + slot * 3) % cities.length];
 };
+
+const EARTH_M = 6371008.8;
+const RAD = Math.PI / 180;
+
+/** The point `northM` metres north and `eastM` metres east of `pt` (small distances only). */
+export const offset = (pt, northM, eastM = 0) => ({
+  lat: +(pt.lat + (northM / EARTH_M) / RAD).toFixed(5),
+  lon: +(pt.lon + (eastM / EARTH_M) / RAD / Math.cos(pt.lat * RAD)).toFixed(5),
+});
+
+/** Distance between two points in metres (haversine, the same earth radius as the server). */
+export function distanceM(a, b) {
+  const dLat = (b.lat - a.lat) * RAD;
+  const dLon = (b.lon - a.lon) * RAD;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}

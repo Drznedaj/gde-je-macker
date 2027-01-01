@@ -50,19 +50,33 @@ export async function finishPublish(page) {
   await expect(page.locator('#post-dlg')).not.toBeVisible();
 }
 
-/** Opens the alerts dialog, marks a spot (the middle of the map unless `at` is given) and confirms. Returns the stored cell. */
-export async function turnOnAlerts(page, { at } = {}) {
-  await page.locator('#alerts-btn').click();
+/** What the device stores for alerts (story 094): {places: [{id, cell, radius_m, lat, lon, label}], species, ...}, or null. */
+export async function alertsState(page) {
+  return JSON.parse(await page.evaluate(() => localStorage.getItem('gjm.alerts')));
+}
+
+/** In the alerts spot step: puts the pin (a tap on the map; the middle unless `at` is given), picks the radius, confirms. */
+export async function markSpot(page, { at, radiusKm, north = 0 } = {}) {
   const dlg = page.locator('#alerts-dlg');
-  await dlg.getByRole('button', { name: 'Tell me about lost pets nearby' }).click();
   const map = dlg.locator('.alerts-map');
   await expect(map).toBeVisible();
   await expect(map.locator('canvas')).toBeVisible();
   await map.click(at ? { position: at } : {});
   await expect(dlg.getByText('Pin placed.')).toBeVisible();
+  // `north` arrow-key presses on the pin move it about 100 m each, the same on every screen size.
+  for (let i = 0; i < north; i++) await dlg.locator('.maplibregl-marker').press('ArrowUp');
+  if (radiusKm) await dlg.getByLabel(`${radiusKm} km`, { exact: true }).check({ force: true });
   await dlg.getByRole('button', { name: 'Confirm this spot' }).click();
-  await expect(dlg.getByRole('button', { name: 'Change spot' })).toBeVisible();
-  return JSON.parse(await page.evaluate(() => localStorage.getItem('gjm.alerts'))).cell;
+  await expect(dlg.getByRole('button', { name: 'Add a place' }).or(dlg.getByText('You can have at most 5 places'))).toBeVisible();
+}
+
+/** Opens the alerts dialog, marks a first place (the middle of the map unless `at` is given) and confirms. Returns its stored cell. */
+export async function turnOnAlerts(page, { at, radiusKm } = {}) {
+  await page.locator('#alerts-btn').click();
+  const dlg = page.locator('#alerts-dlg');
+  await dlg.getByRole('button', { name: 'Tell me about lost pets nearby' }).click();
+  await markSpot(page, { at, radiusKm });
+  return (await alertsState(page)).places[0].cell;
 }
 
 /** Accepts every confirm() question the page asks (delete, reunite, ...). */

@@ -2,7 +2,7 @@
 // Each test fails when its fix is taken out (the proof is in the report of story 092).
 import { test, expect, env, unique, freshPage, noteToken, allow } from '../lib/test.mjs';
 import { createPost, waitPublic, publicPost, aiRequests, admin, SLOW } from '../lib/api.mjs';
-import { openHome, publishViaWizard, finishPublish, openManageLink, acceptConfirms, turnOnAlerts } from '../lib/ui.mjs';
+import { openHome, publishViaWizard, finishPublish, openManageLink, acceptConfirms, turnOnAlerts, alertsState } from '../lib/ui.mjs';
 import { alertCity } from '../lib/geo.mjs';
 import { newSubscription, installFakePush } from '../lib/push.mjs';
 
@@ -43,7 +43,7 @@ test('072 the own alert spot is kept when the city or the location changes @chro
   await page.locator('#city-dlg').getByRole('button', { name: 'Subotica' }).click();
   await expect(page.locator('#area-btn')).toContainText('Subotica');
   await page.reload();
-  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('gjm.alerts'))).cell).toBe(cell);
+  expect((await alertsState(page)).places.map((p) => p.cell)).toEqual([cell]);
   await page.locator('#alerts-btn').click();
   await expect(page.locator('#alerts-dlg').getByText('Alerts are on for this device.')).toBeVisible();
   expect(w.problems).toEqual([]);
@@ -133,7 +133,7 @@ test('088 the public link comes first, the private link is marked; deleted and o
   expect(order.lock).toBe(true);
   expect(order.warn).toContain('Do not send it to anyone');
   await expect(page.locator('#tk-share .share-block input')).toHaveValue(`${env.base}/p/${post.id}`);
-  await expect(page.locator('#tk-share .share-note')).toContainText('Others see the post only once it passes the check');
+  await expect(page.locator('#tk-share .share-note')).toContainText('goes through a short check'); // text since story 075: the post is published at once and checked
   expect(await page.locator('#tk-link').inputValue()).toContain('#manage=');
   await finishPublish(page);
   await waitPublic(request, post.id);

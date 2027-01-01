@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
@@ -40,9 +41,12 @@ function requireLocal() {
 }
 
 // ---- small helpers ----
+const children = new Set(); // every child process, so an interrupted run can stop a half-finished `compose up` before it removes the stack
 function run(cmd, args, { cwd = ROOT, env = process.env, input, quiet = false } = {}) {
   return new Promise((ok) => {
     const p = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    children.add(p);
+    p.on('close', () => children.delete(p));
     let out = ''; let err = '';
     p.stdout.on('data', (d) => { out += d; if (!quiet) process.stdout.write(d); });
     p.stderr.on('data', (d) => { err += d; if (!quiet) process.stderr.write(d); });
@@ -69,7 +73,31 @@ async function until(what, fn, { tries = 60, every = 1000 } = {}) {
 }
 
 // ---- the stack ----
-const state = { project: '', compose: null, server: null, fakes: [], composeUp: false, env: {}, done: false };
+const state = { project: '', compose: null, server: null, fakes: [], composeUp: false, env: {}, done: false, problems: [] };
+
+// ONE list of every variable that e2e/compose.yml requires. `compose up` gets the real values, `compose down` gets the same names
+// (with a dummy value where the real one is not known), so that `down` can never fail on a missing `${VAR:?}`.
+const STACK_VARS = ['E2E_EXTRA_HOST', 'E2E_DB_PORT', 'E2E_HTTPS_PORT', 'E2E_ADMIN_USER', 'E2E_ADMIN_HASH', 'E2E_WEB_DIR', 'E2E_TILES_DIR'];
+const composeEnv = (values = {}) => ({ ...process.env, ...Object.fromEntries(STACK_VARS.map((k) => [k, values[k] ?? 'x'])) });
+
+// Runs that are alive right now. A stack whose run is not in this list is a leftover.
+const LIVE_DIR = path.join(os.tmpdir(), 'gdm-e2e-live');
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+function registerRun(project) {
+  fs.mkdirSync(LIVE_DIR, { recursive: true });
+  fs.writeFileSync(path.join(LIVE_DIR, project), String(process.pid));
+}
+function unregisterRun(project) { try { fs.rmSync(path.join(LIVE_DIR, project), { force: true }); } catch { /* ignore */ } }
+function liveRuns() {
+  const live = new Set();
+  let names = [];
+  try { names = fs.readdirSync(LIVE_DIR); } catch { return live; }
+  for (const n of names) {
+    const pid = Number(fs.readFileSync(path.join(LIVE_DIR, n), 'utf8'));
+    if (pid > 0 && isAlive(pid)) live.add(n); else fs.rmSync(path.join(LIVE_DIR, n), { force: true });
+  }
+  return live;
+}
 
 async function detectCompose() {
   const a = await run('docker', ['compose', 'version'], { quiet: true });
@@ -81,31 +109,93 @@ async function detectCompose() {
 
 const dc = (args, opts = {}) => {
   const [cmd, ...pre] = state.compose;
-  return run(cmd, [...pre, '-f', path.join(HERE, 'compose.yml'), '-p', state.project, ...args], { cwd: HERE, env: { ...process.env, ...state.env }, ...opts });
+  if (state.done) return Promise.resolve({ code: 1, out: '', err: 'the run is ending' }); // nothing new after an interrupt
+  return run(cmd, [...pre, '-f', path.join(HERE, 'compose.yml'), '-p', state.project, ...args], { cwd: HERE, env: composeEnv(state.env), ...opts });
 };
 
+const LABEL = 'com.docker.compose.project';
+const KINDS = [
+  ['container', ['ps', '-a', '-q'], ['rm', '-f', '-v']],
+  ['network', ['network', 'ls', '-q'], ['network', 'rm']],
+  ['volume', ['volume', 'ls', '-q'], ['volume', 'rm', '-f']],
+];
+
+// Ask Docker what still carries the label of this project: containers, networks, volumes.
+async function leftovers(project) {
+  const found = [];
+  for (const [kind, list] of KINDS) {
+    const r = await run('docker', [...list, '--filter', `label=${LABEL}=${project}`], { quiet: true });
+    if (r.code !== 0) found.push(`${kind}: could not ask Docker (${r.err.trim()})`);
+    else for (const id of r.out.split('\n').filter(Boolean)) found.push(`${kind} ${id}`);
+  }
+  return found;
+}
+
+// Every gdm-t-e2e-* project Docker knows about (any container, network or volume with the label).
+async function knownProjects() {
+  const names = new Set();
+  const fmt = `{{.Label "${LABEL}"}}`;
+  for (const args of [['ps', '-a'], ['network', 'ls'], ['volume', 'ls']]) {
+    const r = await run('docker', [...args, '--filter', `label=${LABEL}`, '--format', fmt], { quiet: true });
+    if (r.code !== 0) die(`could not list Docker projects (${r.err.trim()})`);
+    for (const n of r.out.split('\n').map((x) => x.trim())) if (n.startsWith(PREFIX)) names.add(n);
+  }
+  return [...names];
+}
+
+// Removes one throwaway stack and checks that it is really gone. Returns true when nothing is left.
 async function removeProject(project) {
-  if (!project.startsWith(PREFIX)) return; // never touch any other project
+  if (!project.startsWith(PREFIX)) return true; // never touch any other project
   const compose = state.compose ?? await detectCompose();
   const [cmd, ...pre] = compose;
-  await run(cmd, [...pre, '-f', path.join(HERE, 'compose.yml'), '-p', project, 'down', '-v', '--remove-orphans'], {
-    cwd: HERE, env: { ...process.env, E2E_EXTRA_HOST: 'x.test:127.0.0.1', E2E_DB_PORT: '1', E2E_HTTPS_PORT: '1', E2E_ADMIN_USER: 'x', E2E_ADMIN_HASH: 'x', E2E_TILES_DIR: STACK }, quiet: true,
-  });
+  const d = await run(cmd, [...pre, '-f', path.join(HERE, 'compose.yml'), '-p', project, 'down', '-v', '--remove-orphans'], { cwd: HERE, env: composeEnv(project === state.project ? state.env : {}), quiet: true });
+  if (d.code !== 0) console.error(`[e2e] compose down for ${project} failed (exit ${d.code}): ${(d.err || d.out).trim().split('\n').slice(-3).join(' | ')}`);
+  let left = await leftovers(project);
+  if (left.length) {
+    // Second try, straight through Docker, only for things that carry this project's label.
+    for (const [, list, rm] of KINDS) {
+      const r = await run('docker', [...list, '--filter', `label=${LABEL}=${project}`], { quiet: true });
+      const ids = r.out.split('\n').filter(Boolean);
+      if (ids.length) await run('docker', [...rm, ...ids], { quiet: true });
+    }
+    left = await leftovers(project);
+  }
+  if (left.length) {
+    const msg = `stack ${project} was NOT removed completely, left: ${left.join(', ')}`;
+    console.error(`[e2e] ERROR: ${msg}`);
+    state.problems.push(msg);
+    return false;
+  }
+  return true;
+}
+
+// At the start: remove every gdm-t-e2e-* stack whose run is gone, never one whose run is still going.
+async function removeStaleStacks() {
+  const live = liveRuns();
+  for (const project of await knownProjects()) {
+    if (live.has(project)) { log(`leaving ${project} alone: its run is still going`); continue; }
+    log(`removing the leftover stack ${project}`);
+    if (!await removeProject(project)) die(`could not remove the leftover stack ${project}`);
+  }
 }
 
 let cleaning = null;
 export function cleanup() {
   cleaning ??= (async () => {
     state.done = true;
+    for (const c of children) { try { c.kill('SIGTERM'); } catch { /* already gone */ } } // a half-finished `compose up` must not create more after `down`
     try { state.server?.kill('SIGTERM'); } catch { /* already gone */ }
     for (const f of state.fakes) { try { await f.close(); } catch { /* ignore */ } }
-    if (state.project) await removeProject(state.project);
-    try { fs.rmSync(path.join(STACK, 'project'), { force: true }); } catch { /* ignore */ }
+    if (state.project) {
+      await sleep(300);
+      await removeProject(state.project);
+      unregisterRun(state.project);
+    }
   })();
   return cleaning;
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(sig, () => { log(`${sig}: cleaning up`); cleanup().finally(() => process.exit(130)); });
+  process.on(sig, () => { log(`${sig}: cleaning up`); cleanup().finally(() => process.exit(state.problems.length ? 1 : 130)); });
 }
 
 function caddyfile(serverPort) {
@@ -154,7 +244,7 @@ async function startStack() {
   fs.writeFileSync(TOKENS, '');
   state.compose = await detectCompose();
   state.project = `${PREFIX}${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`;
-  fs.writeFileSync(path.join(STACK, 'project'), state.project);
+  registerRun(state.project); // from now on other runs know that this stack belongs to a living run
 
   // The same guard the dev database targets use: refuses a production host, a remote Docker, or a project name outside gdm-t*.
   const g = await run('make', ['-s', 'db-guard', `DB_PROJECT=${state.project}`], { quiet: false });
@@ -189,6 +279,8 @@ async function startStack() {
     E2E_WEB_DIR: webDir,
     E2E_TILES_DIR: withTiles ? path.join(ROOT, 'web', 'tiles') : path.join(STACK, 'no-tiles'),
   };
+  const missing = STACK_VARS.filter((k) => !state.env[k]);
+  if (missing.length) die(`e2e/run.mjs: no value for ${missing.join(', ')}`);
   state.composeUp = true;
   log(`starting the database (project ${state.project})`);
   let r = await dc(['up', '-d', '--build', 'db']);
@@ -258,11 +350,9 @@ async function scanLogs() {
 
 async function main() {
   requireLocal();
-  // A run that was killed hard (power, kill -9) leaves its project name here; remove that stack first.
-  try {
-    const old = fs.readFileSync(path.join(STACK, 'project'), 'utf8').trim();
-    if (old) { log(`removing the stack left by an earlier run: ${old}`); await removeProject(old); }
-  } catch { /* nothing left over */ }
+  state.compose = await detectCompose();
+  // Runs that were killed hard (power, kill -9, a crash) leave stacks behind: remove all of them, but never one of a run that is still going.
+  await removeStaleStacks();
 
   const env = await startStack();
   log(`site: ${env.E2E_BASE_URL}`);
@@ -276,4 +366,9 @@ async function main() {
 main()
   .then((code) => { process.exitCode = code; })
   .catch((e) => { console.error('[e2e]', e.message); process.exitCode = 1; })
-  .finally(async () => { await cleanup(); log('stack removed'); process.exit(process.exitCode ?? 0); });
+  .finally(async () => {
+    await cleanup();
+    if (state.problems.length) { console.error(`[e2e] ERROR: ${state.problems.length} stack(s) left behind, see above. Remove them by hand: docker ps -a --filter label=com.docker.compose.project`); process.exitCode = 1; }
+    else log('stack removed (checked: no container, network or volume of this run is left)');
+    process.exit(process.exitCode ?? 0);
+  });

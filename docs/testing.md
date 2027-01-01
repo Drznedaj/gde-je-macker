@@ -13,7 +13,10 @@
 ## Debug
 A failed test keeps a screenshot and a trace in `e2e/test-results/`; open a trace with
 `cd e2e && npx playwright show-trace test-results/<folder>/trace.zip`. The server log of the run is `e2e/.stack/server.log`
-(deleted at the next run). If a run was killed hard, the next run removes its leftover `gdm-t-e2e-*` containers first.
+(deleted at the next run). If a run was killed hard, the next run removes ALL leftover `gdm-t-e2e-*` stacks (containers,
+networks, volumes) first, but never the stack of a run that is still going (runs register their process in the system temp
+folder). At the end a run asks Docker whether anything with its project label is left; if so it says so and exits with an
+error. `make e2e-cleanup-test` proves this (a failing run, a SIGTERM, old leftovers; about 25 seconds).
 
 ## Add a test
 - A file in `e2e/tests/NN-name.spec.mjs`; import `test` and `expect` from `../lib/test.mjs`, never from `@playwright/test`
