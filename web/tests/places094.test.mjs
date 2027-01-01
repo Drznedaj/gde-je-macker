@@ -84,7 +84,7 @@ test('add, change and remove places; the sixth is refused; a chosen label is kep
 
 test('097 a new place starts without a name; changing a place keeps its name', () => {
   assert.doesNotMatch(alertsSrc, /nextLabel/);
-  assert.match(alertsSrc, /spotLabel = place \? place\.label \?\? null : null;/);
+  assert.match(alertsSrc, /spotLabel = place\?\.label \?\? null;/);
 });
 
 test('the pin is stored only inside the places on this device: the request body is built from toAreas', () => {

@@ -53,8 +53,6 @@ export const toAreas = (places) => places.map((p) => ({ cell: p.cell, radius_m: 
 /** What the service worker may keep (IndexedDB): the same areas, species, language, push key. No pin, no label. */
 export const toMirror = (s, key) => ({ areas: toAreas(s.places), species: s.species, lang: s.lang, key });
 
-/** First label not used yet, so a new place starts as home, then work, then other. */
-
 /** Returns a new list with `place` added (no id) or replacing the place with `id`. Null when the list is full. */
 export function withPlace(places, place, id = null) {
   if (id) return places.map((p) => (p.id === id ? { ...place, id } : p));
