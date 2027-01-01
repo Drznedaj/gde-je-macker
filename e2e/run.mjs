@@ -326,11 +326,56 @@ async function startStack() {
   });
   const spki = crypto.createHash('sha256').update(leaf.publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
 
+  const browserEnv = await startBrowserContainer(spki);
+
   return {
+    ...browserEnv,
     E2E_SPKI: spki, E2E_DB_CONTAINER: `${state.project}-db-1`,
     E2E_BASE_URL: siteUrl, E2E_AI_URL: ai.url, E2E_PUSH_URL: push.url, E2E_ADMIN_USER: ADMIN_USER, E2E_ADMIN_PASS: ADMIN_PASS,
     E2E_ADMIN_TOKEN: ADMIN_TOKEN, E2E_PHOTO_DIR: path.join(STACK, 'photos'), E2E_TOKENS_FILE: TOKENS, E2E_TILES: withTiles ? '1' : '0',
   };
+}
+
+// CI only (story 101): the browsers run in Playwright's official image, the tests stay on this machine and connect to it.
+// Set E2E_BROWSER_IMAGE (image@digest), E2E_PW_DIR (a copy of playwright-core) and E2E_BROWSER (chromium | webkit).
+// Without E2E_BROWSER_IMAGE (a Mac, or anything else) nothing happens here: the installed Chrome is used as before.
+// The browser is launched HERE, with the launch options in the config (Chromium must trust this stack's certificate key, args of the
+// client are not enough for a service worker). The container carries the project label, so the normal cleanup removes it.
+// No Docker socket and no secret inside the container; only the playwright-core copy is mounted, read-only.
+async function startBrowserContainer(spki) {
+  const image = process.env.E2E_BROWSER_IMAGE;
+  if (!image) return {};
+  const pwDir = process.env.E2E_PW_DIR;
+  const browser = process.env.E2E_BROWSER;
+  if (!pwDir || !['chromium', 'webkit'].includes(browser)) die('E2E_BROWSER_IMAGE needs E2E_PW_DIR and E2E_BROWSER=chromium|webkit');
+  const port = await freePort();
+  const dir = path.join(STACK, 'browser');
+  fs.mkdirSync(dir, { recursive: true });
+  const options = browser === 'chromium'
+    ? { headless: true, channel: 'chromium', args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', `--ignore-certificate-errors-spki-list=${spki}`] }
+    : { headless: true };
+  fs.writeFileSync(path.join(dir, 'launch.cjs'), [
+    "const pw = require('/pw');",
+    `const options = ${JSON.stringify({ ...options, host: '127.0.0.1', port, wsPath: 'pw' })};`,
+    `pw.${browser}.launchServer(options).then((s) => console.log('browser server', s.wsEndpoint()), (e) => { console.error(e); process.exit(1); });`,
+    '',
+  ].join('\n'));
+  log(`starting ${browser} in ${image.split('@')[0]}`);
+  const r = await run('docker', ['run', '-d', '--init', '--ipc=host', '--network', 'host', '--user', 'pwuser', '--label', `${LABEL}=${state.project}`,
+    '-v', `${pwDir}:/pw:ro`, '-v', `${dir}:/cfg:ro`, image, 'node', '/cfg/launch.cjs'], { quiet: true });
+  if (r.code !== 0) throw new Error(`could not start the browser container: ${r.err.trim()}`);
+  const id = r.out.trim();
+  try {
+    await until('the browser server', async () => new Promise((ok) => {
+      const s = net.connect(port, '127.0.0.1', () => { s.end(); ok(true); });
+      s.on('error', () => ok(false));
+    }), { tries: 60, every: 500 });
+  } catch (e) {
+    const l = await run('docker', ['logs', id], { quiet: true });
+    console.error((l.out + l.err).split('\n').slice(-15).join('\n'));
+    throw e;
+  }
+  return { PW_TEST_CONNECT_WS_ENDPOINT: `ws://127.0.0.1:${port}/pw` };
 }
 
 // A manage token must never reach a log. The tests write every token they see into TOKENS.

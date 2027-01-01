@@ -53,11 +53,20 @@ jobs:
         run: node web/tools/run-tests.mjs
 
   # Story 092, ADR 0012, docs/testing.md. Same workflow, so a red result also stops the release.
-  # Starts its own throwaway stack (own database, fake AI and push service); no secrets are used.
-  e2e:
-    name: Browser tests (real browser, throwaway stack)
+  # Story 101: one job per browser project, in parallel, each with its own throwaway stack (own database, fake AI and push
+  # service; no secrets). The stack, the fakes and the tests run on the runner; only the browsers run in Playwright's official
+  # image (pinned by digest), started by e2e/run.mjs (`launchServer`). So there is no apt and no browser download in CI.
+  e2e-project:
+    name: Browser tests ${{ matrix.project }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [phone-chrome, desktop-chrome, iphone-webkit]
+    env:
+      # The tag must equal the @playwright/test version in e2e/package.json (checked below); the digest makes the image immutable.
+      PW_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -68,20 +77,50 @@ jobs:
       - name: Install the test tool (no install scripts)
         working-directory: e2e
         run: npm ci --ignore-scripts
-      - name: Install the browsers (CI only; locally the installed Chrome is used)
-        working-directory: e2e
-        run: npx playwright install --with-deps chromium webkit
-      - name: Run the browser tests
-        run: make e2e
+      - name: The browser image and the npm package must be the same Playwright version
+        run: |
+          npm_version=$(node -p "require('./e2e/node_modules/@playwright/test/package.json').version")
+          image_tag="${PW_IMAGE%%@*}"
+          if [ "$image_tag" != "mcr.microsoft.com/playwright:v${npm_version}-noble" ]; then
+            echo "::error::Playwright version drift: e2e/package.json has ${npm_version} but PW_IMAGE in .github/workflows/ci.yml is ${image_tag}. Change both together (and the digest)."
+            exit 1
+          fi
+          echo "Playwright ${npm_version}: image and npm package match"
+      - name: A copy of playwright-core for the browser container (make e2e reinstalls e2e/node_modules)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cp -r e2e/node_modules/playwright-core/. "$RUNNER_TEMP/pw/"
+      - name: Run the browser tests (${{ matrix.project }}); the browser starts in the official image (no apt, no download, no Docker socket inside)
+        env:
+          E2E_BROWSER_IMAGE: ${{ env.PW_IMAGE }}
+          E2E_PW_DIR: ${{ runner.temp }}/pw
+          E2E_BROWSER: ${{ matrix.project == 'iphone-webkit' && 'webkit' || 'chromium' }}
+        run: make e2e E2E_ARGS="--project=${{ matrix.project }}"
       - name: A run must leave no container, network or volume (failing run, SIGTERM, old leftovers)
+        if: matrix.project == 'phone-chrome'
         run: make e2e-cleanup-test
       - name: Keep traces and screenshots of failed tests
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          name: e2e-failures
+          name: e2e-failures-${{ matrix.project }}
           path: |
             e2e/test-results
             e2e/playwright-report
           if-no-files-found: ignore
           retention-days: 7
+
+  # The one check that means "all browser tests passed". Its name is fixed: it is meant to be a required check.
+  e2e:
+    name: Browser tests (real browser, throwaway stack)
+    needs: e2e-project
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Green only when every browser job succeeded (red when one failed, was cancelled or was skipped)
+        env:
+          RESULT: ${{ needs.e2e-project.result }}
+        run: |
+          echo "Browser test jobs: ${RESULT}"
+          [ "$RESULT" = "success" ]

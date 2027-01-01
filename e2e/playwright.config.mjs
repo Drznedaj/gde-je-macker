@@ -1,6 +1,6 @@
 // Playwright settings (story 092, ADR 0012). Started by `make e2e` (run.mjs), which sets the E2E_* variables.
-// On a Mac the installed Google Chrome is used (channel 'chrome'); nothing is downloaded. In CI (CI=true) the
-// Playwright chromium and webkit are installed by the workflow step, and the iPhone project runs there too.
+// On a Mac the installed Google Chrome is used (channel 'chrome'); nothing is downloaded. In CI (CI=true) the browsers run in
+// Playwright's official image, reached through PW_TEST_CONNECT_WS_ENDPOINT (story 101), and the iPhone project runs there too.
 import { defineConfig, devices } from '@playwright/test';
 
 const CI = process.env.CI === 'true';
