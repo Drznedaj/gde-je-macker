@@ -73,7 +73,7 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   await waitForPushes(request, sub, 4);
   expect(JSON.parse((await received(request, sub))[3].text).post_id).toBe(marker.id);
   await stays(4);
-  await dlg.getByRole('button', { name: 'Change: Work' }).click();
+  await dlg.getByRole('button', { name: 'Change: Place 2' }).click();
   await dlg.getByLabel('10 km', { exact: true }).check({ force: true });
   await dlg.getByRole('button', { name: 'Confirm this spot' }).click();
   await expect(dlg.getByRole('button', { name: 'Add a place' })).toBeVisible();
@@ -91,10 +91,10 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   expect(seven.slice(5).map((p) => JSON.parse(p.text).post_id).sort()).toEqual([both.id, next.id].sort());
 
   // 6. Remove the second place: its area gives nothing any more. The first place is still on.
-  await dlg.getByRole('button', { name: 'Remove: Work' }).click();
+  await dlg.getByRole('button', { name: 'Remove: Place 2' }).click();
   await dlg.getByRole('button', { name: 'Yes, remove' }).click();
   await expect.poll(async () => (await alertsState(page)).places.length).toBe(1);
-  await expect(dlg.getByRole('button', { name: 'Remove: Work' })).toHaveCount(0);
+  await expect(dlg.getByRole('button', { name: 'Remove: Place 2' })).toHaveCount(0);
   await post(pin2); // outside place 1 (2 km): no alert
   const last = await post(pin1);
   await waitForPushes(request, sub, 8);
@@ -102,7 +102,7 @@ test('alerts: places and radius: one push for a post nearby, none far away; seco
   await stays(8);
 
   // 7. Remove the last place: it asks first, then alerts are off. A control device registered for the same cell still gets the next post, ours does not.
-  await dlg.getByRole('button', { name: 'Remove: Home' }).click();
+  await dlg.getByRole('button', { name: 'Remove: Place 1' }).click();
   await expect(dlg.getByText('This is your last place')).toBeVisible();
   await dlg.getByRole('button', { name: 'Yes, turn alerts off' }).click();
   await expect(dlg.getByText('Alerts are off.')).toBeVisible();
