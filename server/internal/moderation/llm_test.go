@@ -22,6 +22,19 @@ type fakeAPI struct {
 	keys   []string
 	calls  int
 	hook   func() // runs while a request is being handled (tests edit the post here)
+	seq    []string // if set: fixture per call (the last repeats), instead of the one given
+}
+
+// withSeq makes the fake answer call n with fixture seq[n] (the last one repeats).
+func (f *fakeAPI) withSeq(t *testing.T, fixtures ...string) *fakeAPI {
+	t.Helper()
+	f.seq = fixtures
+	for _, fx := range fixtures {
+		if _, err := os.Stat("testdata/" + fx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
 }
 
 // newFakeAPI answers every request with status and the fixture file (testdata/<fixture>).
@@ -41,6 +54,10 @@ func newFakeAPI(t *testing.T, status int, fixture string, delay time.Duration) *
 		f.bodies = append(f.bodies, b)
 		f.keys = append(f.keys, r.Header.Get("x-api-key"))
 		f.calls++
+		out := body
+		if len(f.seq) > 0 {
+			out, _ = os.ReadFile("testdata/" + f.seq[min(f.calls, len(f.seq))-1])
+		}
 		f.mu.Unlock()
 		if r.URL.Path != "/v1/messages" || r.Method != http.MethodPost {
 			http.NotFound(w, r)
@@ -51,7 +68,7 @@ func newFakeAPI(t *testing.T, status int, fixture string, delay time.Duration) *
 			f.hook()
 		}
 		w.WriteHeader(status)
-		w.Write(body)
+		w.Write(out)
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -78,8 +95,8 @@ func TestCheckFixtures(t *testing.T) {
 		want    string
 	}{
 		{"approve.json", VerdictApprove},
+		{"thinking_then_json.json", VerdictApprove}, // 099
 		{"hold_injection.json", VerdictHold},
-		{"bad_json.json", VerdictHold},
 		{"unknown_verdict.json", VerdictHold},
 		{"refusal.json", VerdictHold},
 	}

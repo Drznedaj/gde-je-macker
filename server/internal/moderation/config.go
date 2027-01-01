@@ -95,7 +95,7 @@ func (c Config) validate() error {
 	case strings.TrimSpace(c.Model) == "":
 		return errors.New("moderation config: model is required")
 	case c.LLM.Timeout <= 0 || c.LLM.DailyCap < 1 || c.LLM.MaxPhotos < 0 || c.LLM.MaxPhotos > 10 ||
-		c.LLM.PhotoMaxSide < 64 || c.LLM.MaxTokens < 50:
+		c.LLM.PhotoMaxSide < 64 || c.LLM.MaxTokens < 1000:
 		return errors.New("moderation config: invalid llm settings")
 	case len(c.Retry.Backoff) == 0 || c.Retry.StaleAfter <= 0:
 		return errors.New("moderation config: invalid retry settings")

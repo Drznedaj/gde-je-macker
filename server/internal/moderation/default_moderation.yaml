@@ -9,11 +9,11 @@
 model: claude-haiku-5-5
 
 llm:
-  timeout: 10s          # slow AI = outage: the post stays pending and is retried
+  timeout: 20s        # slow AI = outage: the post stays pending and is retried
   daily_cap: 2000       # LLM calls per day (midnight Europe/Belgrade); over it posts wait
   max_photos: 10        # same as the post limit
   photo_max_side: 1024  # longest edge sent, in pixels (saves tokens)
-  max_tokens: 300       # the answer is one short JSON object
+  max_tokens: 2000      # thinking counts too (effort low); must be at least 1000 or the answer can be cut off
 
 retry:
   backoff: [1m, 2m, 5m, 15m]  # delay after the 1st, 2nd, ... failure; the last value repeats
