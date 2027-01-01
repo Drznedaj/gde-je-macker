@@ -37,7 +37,7 @@ type Worker struct {
 	loc    *time.Location
 	only   []string // tests: restrict the worker to these post ids (nil = all)
 
-	mu       sync.Mutex
+	mu        sync.Mutex
 	capDay    string
 	capCalls  int
 	staleWarn time.Time
@@ -133,6 +133,10 @@ func (w *Worker) Tick(ctx context.Context) (int, error) {
 	return len(ps), nil
 }
 
+// maxAnswerRetries is how many more tries an unusable AI answer gets (cut off,
+// empty, not the schema) before the post is held for a human.
+const maxAnswerRetries = 2
+
 var errCapped = errors.New("daily cap reached")
 
 // logRow is one moderation_log row.
@@ -171,11 +175,24 @@ func (w *Worker) process(ctx context.Context, p claimed) error {
 		if ctx.Err() != nil {
 			return nil // shutting down: the lease expires and the post is checked again
 		}
+		var inc *IncompleteError
+		if errors.As(err, &inc) {
+			// A failed check, not a verdict: retry, then hold. Numbers and the enum only.
+			w.log.Warn("moderation AI answer unusable", "attempt", p.attempts+1, "why", inc.Why,
+				"stop_reason", inc.StopReason, "output_tokens", inc.OutputTokens)
+			if p.attempts >= maxAnswerRetries {
+				reason := fmt.Sprintf("AI gave no usable answer after %d tries (%s, stop_reason %s)", p.attempts+1, inc.Why, inc.StopReason)
+				return w.finish(ctx, p, "held", pass, logRow{"llm", "held", reason, w.cfg.Model})
+			}
+			w.deferPost(ctx, p, w.backoff(p.attempts), true)
+			return nil
+		}
 		// Outage: nothing is approved. Only the error category is logged, never post content.
 		w.log.Warn("moderation AI unavailable, post stays pending", "attempt", p.attempts+1, "reason", transientReason(err))
 		w.deferPost(ctx, p, w.backoff(p.attempts), true)
 		return nil
 	}
+	w.log.Info("moderation AI answered", "stop_reason", v.StopReason, "output_tokens", v.OutputTokens)
 	state := map[string]string{VerdictApprove: "approved", VerdictHold: "held", VerdictReject: "rejected"}[v.Verdict]
 	return w.finish(ctx, p, state, pass, logRow{"llm", state, v.Reason, v.Model})
 }

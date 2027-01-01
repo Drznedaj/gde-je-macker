@@ -291,7 +291,7 @@ func TestMissingPhotoFileIsHeldNotApproved(t *testing.T) {
 }
 
 func TestBadJSONAndUnknownVerdictAreHeld(t *testing.T) {
-	for _, fx := range []string{"bad_json.json", "unknown_verdict.json", "refusal.json"} {
+	for _, fx := range []string{"unknown_verdict.json", "refusal.json"} { // bad_json now retries first (099)
 		e := newWEnv(t, 200, fx)
 		id := e.post("Siva macka", 0)
 		e.tick()
