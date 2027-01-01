@@ -67,7 +67,6 @@ jobs:
     env:
       # The tag must equal the @playwright/test version in e2e/package.json (checked below); the digest makes the image immutable.
       PW_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
-      PW_PORT: "9323"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -87,29 +86,19 @@ jobs:
             exit 1
           fi
           echo "Playwright ${npm_version}: image and npm package match"
-      - name: Start the browsers in the official image (no apt, no download; no Docker socket inside)
+      - name: A copy of playwright-core for the browser container (make e2e reinstalls e2e/node_modules)
         run: |
-          # A copy of playwright-core: `make e2e` reinstalls e2e/node_modules, the browser server must not lose its files.
           mkdir -p "$RUNNER_TEMP/pw"
           cp -r e2e/node_modules/playwright-core/. "$RUNNER_TEMP/pw/"
-          docker run -d --name pw-browsers -e DEBUG=pw:browser --init --ipc=host --network host --user pwuser \
-            -v "$RUNNER_TEMP/pw:/pw:ro" "$PW_IMAGE" \
-            node /pw/cli.js run-server --port "$PW_PORT" --host 127.0.0.1
-          for i in $(seq 1 30); do
-            (exec 3<>/dev/tcp/127.0.0.1/"$PW_PORT") 2>/dev/null && break
-            sleep 1
-          done
-          docker logs pw-browsers
-      - name: Run the browser tests (${{ matrix.project }})
+      - name: Run the browser tests (${{ matrix.project }}); the browser starts in the official image (no apt, no download, no Docker socket inside)
         env:
-          PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:9323/
+          E2E_BROWSER_IMAGE: ${{ env.PW_IMAGE }}
+          E2E_PW_DIR: ${{ runner.temp }}/pw
+          E2E_BROWSER: ${{ matrix.project == 'iphone-webkit' && 'webkit' || 'chromium' }}
         run: make e2e E2E_ARGS="--project=${{ matrix.project }}"
       - name: A run must leave no container, network or volume (failing run, SIGTERM, old leftovers)
         if: matrix.project == 'phone-chrome'
         run: make e2e-cleanup-test
-      - name: Browser server log
-        if: failure()
-        run: docker logs pw-browsers
       - name: Keep traces and screenshots of failed tests
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

@@ -34,8 +34,8 @@ error. `make e2e-cleanup-test` proves this (a failing run, a SIGTERM, old leftov
 ## CI
 In `.github/workflows/ci.yml` three jobs run in parallel, one per project (`phone-chrome`, `desktop-chrome`, `iphone-webkit`), each with its
 own throwaway stack; one failing job does not cancel the others. The stack, the fakes and the tests run on the runner. Only the browsers
-run in Playwright's official image (`mcr.microsoft.com/playwright`, pinned by digest, `--network host`, started with `playwright run-server`;
-the tests connect through `PW_TEST_CONNECT_WS_ENDPOINT`). So CI has no apt and no browser download; on a Mac nothing changes (installed Chrome).
+run in Playwright's official image (`mcr.microsoft.com/playwright`, pinned by digest, `--network host`; `e2e/run.mjs` starts it when `E2E_BROWSER_IMAGE` is set, with Chromium told to trust the stack's certificate key, and
+labels it with the stack's project so the normal cleanup removes it; the tests connect through `PW_TEST_CONNECT_WS_ENDPOINT`). So CI has no apt and no browser download; on a Mac nothing changes (installed Chrome).
 The image tag must equal the `@playwright/test` version in `e2e/package.json`: a step fails with a clear message when they differ.
 When you update Playwright, change the version, the image tag and the digest together.
 The job "Browser tests (real browser, throwaway stack)" is green only when all three passed (also red when one was cancelled or skipped).
