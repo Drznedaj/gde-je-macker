@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { circleFeature, circlesBounds, RADII, geohash, cellCenter } from '../js/location.js';
 import {
-  normalizeState, needsPinCheck, placeCenter, toAreas, toMirror, nextLabel, withPlace, withoutPlace, circlesCollection, MAX_PLACES,
+  normalizeState, needsPinCheck, placeCenter, toAreas, toMirror, withPlace, withoutPlace, circlesCollection, MAX_PLACES,
 } from '../js/alertplaces.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -68,10 +68,11 @@ test('only cell and radius are sent or mirrored: no pin, no label', () => {
   assert.doesNotMatch(JSON.stringify([toAreas(s.places), m]), /lat|lon|label|home|44\.8/);
 });
 
-test('add, change and remove places; the sixth is refused; labels start home, work, other', () => {
+test('add, change and remove places; the sixth is refused; a chosen label is kept', () => {
   const cell = geohash(44.8, 20.46);
   let ps = [];
-  for (let i = 0; i < MAX_PLACES; i++) ps = withPlace(ps, { cell, radius_m: 2000, label: nextLabel(ps) });
+  const names = ['home', 'work', 'other'];
+  for (let i = 0; i < MAX_PLACES; i++) ps = withPlace(ps, { cell, radius_m: 2000, label: names[i] });
   assert.deepEqual(ps.slice(0, 3).map((p) => p.label), ['home', 'work', 'other']);
   assert.equal(withPlace(ps, { cell, radius_m: 2000 }), null);
   const changed = withPlace(ps, { cell, radius_m: 10000 }, ps[1].id);
@@ -79,6 +80,11 @@ test('add, change and remove places; the sixth is refused; labels start home, wo
   assert.equal(changed[1].id, ps[1].id);
   assert.equal(withoutPlace(ps, ps[0].id).length, MAX_PLACES - 1);
   assert.equal(circlesCollection(ps).features.length, MAX_PLACES);
+});
+
+test('097 a new place starts without a name; changing a place keeps its name', () => {
+  assert.doesNotMatch(alertsSrc, /nextLabel/);
+  assert.match(alertsSrc, /spotLabel = place \? place\.label \?\? null : null;/);
 });
 
 test('the pin is stored only inside the places on this device: the request body is built from toAreas', () => {

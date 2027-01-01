@@ -54,7 +54,6 @@ export const toAreas = (places) => places.map((p) => ({ cell: p.cell, radius_m: 
 export const toMirror = (s, key) => ({ areas: toAreas(s.places), species: s.species, lang: s.lang, key });
 
 /** First label not used yet, so a new place starts as home, then work, then other. */
-export const nextLabel = (places) => LABELS.find((l) => !places.some((p) => p.label === l)) ?? 'other';
 
 /** Returns a new list with `place` added (no id) or replacing the place with `id`. Null when the list is full. */
 export function withPlace(places, place, id = null) {

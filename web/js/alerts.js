@@ -12,7 +12,7 @@ import { t, getLang, legalLink } from './i18n.js';
 import { postHref } from './router.js';
 import { detectInApp, externalPageUrl, androidIntentUrl } from './inapp.js';
 import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, drawAreaData, isCityCentreCell, circleFeature, circlesBounds, RADII } from './location.js';
-import { MAX_PLACES, DEFAULT_RADIUS, LABELS, normalizeState, needsPinCheck, circlesCollection, circlesOf, toAreas, toMirror, nextLabel, withPlace, withoutPlace } from './alertplaces.js';
+import { MAX_PLACES, DEFAULT_RADIUS, LABELS, normalizeState, needsPinCheck, circlesCollection, circlesOf, toAreas, toMirror, withPlace, withoutPlace } from './alertplaces.js';
 
 const KEY = 'gjm.alerts';
 const ASKED_KEY = 'gjm.alerts.spot'; // "we already asked you to mark your own spot" (legacy city-centre registrations)
@@ -231,7 +231,7 @@ function startSpot(id = null) {
   removeId = null;
   spotId = place ? place.id : null;
   spotRadius = place?.radius_m ?? DEFAULT_RADIUS;
-  spotLabel = place ? place.label ?? null : nextLabel(s?.places ?? []);
+  spotLabel = place ? place.label ?? null : null;
   const dev = devicePoint();
   if (place) spotPt = needsPinCheck(place) ? cellCenter(place.cell) : { lat: place.lat, lon: place.lon }; // changing: start at its pin
   else if (dev && inSerbia(dev)) spotPt = { lat: +dev.lat.toFixed(5), lon: +dev.lon.toFixed(5) };
