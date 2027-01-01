@@ -38,6 +38,25 @@ valid_sha() {
   return 0
 }
 
+# Story 065: REDIRECT_DOMAINS must be empty or space-separated entries of the form [http://|https://]hostname
+# (letters, digits, hyphens, dots; no port, path, wildcard or bare scheme), and then SITE_DOMAIN must be a
+# plain host name too. Used by step 5; deploy-selftest.sh sources this file to test it.
+redirect_check() { # redirect_check <site domain> <list>
+  local host_re='([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*'
+  local site=$1 h
+  local -a items
+  [ -n "$2" ] || return 0
+  [[ $site =~ ^$host_re$ ]] || return 1
+  read -r -a items <<< "$2"
+  [ "${#items[@]}" -gt 0 ] || return 1
+  for h in "${items[@]}"; do
+    [[ $h =~ ^(https?://)?$host_re$ ]] || return 1
+  done
+  return 0
+}
+# Sourced (by the self-test): stop after the definitions above. Never true when the script is run.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
+
 # ---- 1. read the request (before anything else runs) ----
 MODE=manual
 ALLOW_OLDER=0
@@ -228,14 +247,12 @@ CADDY_IMG=$(git show "$SHA:deploy/compose.yml" | sed -n 's/^ *image: *\(caddy:[^
 # switch), empty or unset as compose.yml renders it. Only host-name characters are allowed in it.
 RD=
 [ ! -f "$ENV_FILE" ] || RD=$(envval REDIRECT_DOMAINS)
-case "$RD" in
-  *[!a-zA-Z0-9.:/\ -]*) die "REDIRECT_DOMAINS in $ENV_FILE may hold only host names separated by spaces; nothing was changed" ;;
-esac
-[ -n "$RD" ] || RD=http://redirect-unused.invalid
-# The real site name too, so a redirect host that repeats it is caught here.
-SD=example.test
+SD=
 [ ! -f "$ENV_FILE" ] || SD=$(envval SITE_DOMAIN)
-case "$SD" in *[!a-zA-Z0-9.-]*|"") SD=example.test ;; esac
+# The real site name is used too, so a redirect host that repeats it is caught here.
+redirect_check "$SD" "$RD" || die "REDIRECT_DOMAINS in $ENV_FILE must be space-separated host names (optionally with http:// or https://), and SITE_DOMAIN a plain host name; nothing was changed"
+[ -n "$RD" ] || RD=http://redirect-unused.invalid
+[[ $SD =~ ^[a-zA-Z0-9.-]+$ ]] || SD=example.test   # only reached with an empty list: as before, a dummy name
 # Syntax check only: a dummy value stands in for the admin password hash.
 docker run --rm -v "$TMP/Caddyfile:/etc/caddy/Caddyfile:ro" \
   -e "SITE_DOMAIN=$SD" -e ADMIN_BASIC_AUTH_USER=admin -e "REDIRECT_DOMAINS=$RD" \

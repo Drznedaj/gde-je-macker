@@ -65,6 +65,8 @@
 				request>client_ip delete
 				request>headers delete
 				request>tls delete
+				# The 308 Location header holds the full URI including the query string.
+				resp_headers>Location delete
 			}
 		}
 	}
@@ -90,6 +92,8 @@
 				request>client_ip delete
 				request>headers delete
 				request>tls delete
+				# Redirect answers (for example /admin to /admin/) carry the query string in Location.
+				resp_headers>Location delete
 			}
 		}
 	}

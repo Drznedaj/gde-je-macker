@@ -5,7 +5,7 @@
 # Usage: bash deploy/verify.sh https://example.org
 # Env:   CACERT=/path/root.crt  trust an extra CA (Caddy's internal CA in the local dry run)
 #        REDIRECT_HOSTS="a b"   optional: also check these redirect-only hosts (story 065)
-#        SKIP_PORT_CHECKS=1    skip the closed-port checks (local runs, where a dev
+#        SKIP_PORT_CHECKS=1     skip the closed-port checks (local runs, where a dev
 #                               Postgres may legitimately listen on 5432)
 set -u
 
