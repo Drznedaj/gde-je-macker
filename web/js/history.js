@@ -176,7 +176,9 @@ appHistory.init();
  */
 export function trackDialog(dlg, { reopen, entry = true, h = appHistory } = {}) {
   let layer = null;
-  const onClose = () => { if (!dlg.open) h.close(layer); };
+  // A close event is delivered late. When Forward has already re-opened the dialog, a late event from the earlier close must not use
+  // up the listener that is waiting for the next real close, so it is put back.
+  const onClose = () => { if (!dlg.open) h.close(layer); else watch(); };
   const watch = () => dlg.addEventListener('close', onClose, { once: true });
   watch();
   layer = h.open({
