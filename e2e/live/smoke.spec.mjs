@@ -51,7 +51,10 @@ test('an existing post opens through its share address (skipped when the list is
     status = (await page.goto(`/p/${id}`))?.status() ?? 0; // the error of a failed navigation would name the address: keep it out of the log
   } catch { throw new Error('the post page could not be opened (details left out on purpose: it is a real post)'); }
   expect(status, 'the post page answers 200').toBe(200);
-  await expect(page.locator('h1'), 'the post page has a heading').toBeVisible();
+  // Count and evaluate only: a failing visibility assertion could print the element (the post name) into the public log.
+  let hasHeading = false;
+  try { hasHeading = await page.locator('h1').first().evaluate((el) => el.getBoundingClientRect().height > 0 && (el.textContent ?? '').trim().length > 0); } catch { /* no heading */ }
+  if (!hasHeading) throw new Error('the post page has no visible heading (content left out on purpose)');
   console.log('SMOKE: post page checked');
 });
 

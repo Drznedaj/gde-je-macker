@@ -11,7 +11,9 @@ export { expect };
 const STATS_PATH = '/api/v1/stats'; // web/js/stats.js: sendBeacon(URL_PATH) with fetch(POST, keepalive) as the fallback
 
 /** Any address piece of 12 or more characters (post ids, tokens, file names) becomes <id>. */
-export const redact = (s) => String(s ?? '').replace(/(?<=[^/]\/)[^/\s?#"')]{12,}/g, '<id>');
+export const redact = (s) => String(s ?? '')
+  .replace(/(\/p\/)[^/\s?#"')]*/g, '$1<id>') // every id after /p/, whatever its length
+  .replace(/(?<=[^/]\/)[^/\s?#"')]{12,}/g, '<id>');
 
 const guards = new WeakMap();
 export const guardOf = (context) => guards.get(context);
@@ -46,9 +48,12 @@ export const test = base.extend({
       if (/Failed to load resource/.test(m.text()) && url.endsWith(STATS_PATH)) return;
       // The throwaway stack has no map tiles file (the map checks for it with a HEAD request); the live site must have it.
       if (!IS_LIVE && /Failed to load resource/.test(m.text()) && /\/tiles\//.test(url)) return;
-      problems.push(`console error: ${redact(m.text())} (${redact(url)})`);
+      // Only a category and the cut-down path: the text of the error could carry page content.
+      let where = '';
+      try { where = redact(new URL(url).pathname); } catch { /* no address */ }
+      problems.push(`console error (${/Failed to load resource/.test(m.text()) ? 'a resource failed to load' : 'script or CSP error'}) at ${where || 'unknown address'}`);
     });
-    page.on('pageerror', (e) => problems.push(`page error: ${redact(e?.message ?? e)}`));
+    page.on('pageerror', () => problems.push('page error (script exception, text left out on purpose)'));
     await use(page);
     const g = guards.get(context);
     expect(g.writes, 'the page tried to send a write request (the guard stopped it)').toEqual([]);
