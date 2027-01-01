@@ -1,6 +1,6 @@
 import { BRAND, MAP, SERBIA_BOX, DEBOUNCE_MS, DEFAULT_RADIUS_KM } from './config.js';
 import { listPosts, getPost, listReunited, MOCK } from './api.js';
-import { initPostForm, isPicking, presetKind } from './postform.js';
+import { initPostForm, isPicking, presetKind, openPostForm } from './postform.js';
 import { attachLabels, buildBasemapStyle, loadStyleSpec, loadKosovoNames } from './basemap.js';
 import { initPostPage } from './post.js';
 import { initRouter, openPostRoute, closeRoute, closePosterRoute, parseRoute } from './router.js';
@@ -379,10 +379,7 @@ function init() {
   }
   // Bottom actions open the post form preset to lost or found.
   for (const [id, kind] of [['act-lost', 'lost'], ['act-found', 'found']]) {
-    $(id).addEventListener('click', () => {
-      presetKind($('post-form'), kind);
-      $('new-post').click();
-    });
+    $(id).addEventListener('click', () => openReport(kind, true));
   }
   // The pin picker "clicks" the old map tab: show the map by collapsing the sheet.
   $('tab-map').addEventListener('click', () => sheet?.set('peek'));
@@ -417,7 +414,13 @@ function openFromAddress() {
   q.delete('new');
   const rest = q.toString();
   history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
-  $(kind === 'lost' ? 'act-lost' : 'act-found').click();
+  openReport(kind, false); // from a link: no history entry
+}
+
+// Story 098: `tap` is passed explicitly (a script click is never trusted), true from the two buttons, false from a link.
+function openReport(kind, tap) {
+  presetKind($('post-form'), kind);
+  openPostForm({ tap });
 }
 
 startEarlyFetch();

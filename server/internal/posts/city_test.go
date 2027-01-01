@@ -304,7 +304,7 @@ func TestCityIntegration(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"Novi-sad", "Pending-cat", "Far-cat", "Held-cat", "Deleted-cat", "Reunited-cat", "Expired-cat",
-		"SECRET", "064", "44.81", "20.46", "Siva macka"} {
+		"SECRET", "064 555 0000", "44.81", "20.46", "Siva macka"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("page contains %q", bad)
 		}

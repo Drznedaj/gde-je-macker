@@ -123,7 +123,7 @@ export function initPostForm(context) {
   chip = chipFields('pf');
   form.description.closest('label').before(chip.root);
   restoreDraft();
-  $('new-post').addEventListener('click', (e) => openForm({ tap: e.isTrusted })); // a script's click (?new=lost) adds no entry
+  $('new-post').addEventListener('click', () => openForm({ tap: true })); // a real button: a tap adds an entry
   $('pf-cancel').addEventListener('click', closeForm);
   $('tk-done').addEventListener('click', closeForm);
   $('wz-back').addEventListener('click', () => moveTo(step - 1));
@@ -159,6 +159,9 @@ export function initPostForm(context) {
 // and Forward goes up again, checking the fields of the step it leaves. Typed text lives in the form fields and stays.
 let formLayer = null;
 const stepLayers = {}; // step number -> layer
+
+/** Opens the form. `tap` says the person tapped (one history entry); a link (?new=lost) passes false and adds none. */
+export function openPostForm({ tap = false } = {}) { openForm({ tap }); }
 
 function openForm({ tap = false, again = false } = {}) {
   const f = $('post-form');
@@ -206,7 +209,14 @@ function guardDone() {
   let warned = false;
   top.onPop = ({ direct }) => {
     if (direct) return undefined;
-    if (!warned) { warned = true; $('tk-msg').textContent = t('token.warn'); return false; }
+    if (!warned) {
+      warned = true;
+      const msg = $('tk-msg');
+      msg.textContent = t('token.warn');
+      msg.setAttribute('role', 'alert');
+      $('tk-link').scrollIntoView({ block: 'center' }); // on a phone the message sits below the visible part
+      return false;
+    }
     setTimeout(() => closeDialog($('post-dlg')), 0); // closes the dialog itself, and the entries below the screen go with it
     return undefined;
   };
