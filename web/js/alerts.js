@@ -10,6 +10,7 @@ import { track } from './stats.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
 import { t, getLang, legalLink } from './i18n.js';
 import { postHref } from './router.js';
+import { appHistory, trackDialog } from './history.js';
 import { detectInApp, externalPageUrl, androidIntentUrl } from './inapp.js';
 import { devicePoint, currentCity, askDevice, loadCities, cityList, inSerbia, spotCell, cellCenter, drawAreaData, isCityCentreCell, circleFeature, circlesBounds, RADII } from './location.js';
 import { MAX_PLACES, DEFAULT_RADIUS, LABELS, normalizeState, needsPinCheck, circlesCollection, circlesOf, toAreas, toMirror, withPlace, withoutPlace } from './alertplaces.js';
@@ -222,7 +223,28 @@ function bellIcon() {
 }
 
 /** Opens the "mark your neighbourhood" step. Nothing is registered until the user confirms the pin. */
-function startSpot(id = null) {
+// Story 098: the pin step is one history layer above the dialog. Back (or Forward) only changes which view is shown:
+// it never saves, removes or toggles anything and never asks for a permission (that happens only in confirmSpot, from a tap).
+let spotLayer = null;
+function closeSpotLayer() {
+  if (!spotLayer) return;
+  const l = spotLayer;
+  spotLayer = null;
+  appHistory.close(l);
+}
+
+function startSpot(id = null, { again = false } = {}) {
+  if (!again && !spotLayer) {
+    const l = appHistory.open({
+      onPop: ({ direct }) => {
+        if (spotLayer === l) spotLayer = null;
+        if (direct) return;
+        view = 'main'; spotPt = null; paint(true);
+      },
+      onForward: () => { spotLayer = l; startSpot(id, { again: true }); return true; },
+    });
+    spotLayer = l;
+  }
   const s = loadState();
   const place = id ? s?.places.find((p) => p.id === id) : null;
   spotMsg = '';
@@ -256,6 +278,7 @@ async function confirmSpot() {
     view = 'main';
     spotPt = null;
     focusHead = true;
+    closeSpotLayer();
   } catch (err) {
     if (err?.message === 'denied') track('alert_blocked');
     if (!prev) { saveState(null); await releaseBrowserSub().catch(() => {}); }
@@ -378,7 +401,7 @@ function spotKids() {
   const confirm = el('button', { type: 'button', className: 'primary' }, t('alerts.spot_confirm'));
   confirm.addEventListener('click', confirmSpot);
   const back = el('button', { type: 'button' }, t('alerts.spot_back'));
-  back.addEventListener('click', () => { view = 'main'; spotPt = null; paint(true); });
+  back.addEventListener('click', () => { view = 'main'; spotPt = null; closeSpotLayer(); paint(true); });
   // Radius: three large radio buttons (native radios: arrows move between them, screen readers say "1 of 3").
   const seg = el('div', { className: 'seg' });
   for (const r of RADII) {
@@ -547,11 +570,13 @@ function paint(focusHeading = false) {
   if (focusHeading) focusTitle();
 }
 
-async function openDialog() {
+async function openDialog({ tap = false, again = false } = {}) {
   status = '';
   view = 'main';
   spotPt = null;
   removeId = null;
+  const wasOpen = dlg.open;
+  if (!wasOpen && !again) trackDialog(dlg, { entry: tap, reopen: () => { openDialog({ again: true }); } }); // story 098
   if (!dlg.open) {
     track('alert_dialog_opened');
     if (inAppBrowser() || needsHomeScreen() || !pushSupported()) track('alert_unsupported');
@@ -606,8 +631,8 @@ export async function initAlerts({ before, getMap = () => null }) {
   body = el('div', { className: 'alerts-body' });
   dlg.append(body);
   document.body.append(dlg);
-  bell.addEventListener('click', openDialog);
-  dlg.addEventListener('close', () => { view = 'main'; spotPt = null; areaData = null; removeId = null; spotUi = null; dropMap(); });
+  bell.addEventListener('click', () => openDialog({ tap: true }));
+  dlg.addEventListener('close', () => { spotLayer = null; view = 'main'; spotPt = null; areaData = null; removeId = null; spotUi = null; dropMap(); });
   if (mockPush && loadState()) mockGranted = params.get('perm') !== 'denied';
   document.addEventListener('langchange', langChanged);
   if (mockPush) {

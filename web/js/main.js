@@ -13,6 +13,7 @@ import { chipsFromParams, toggleChip, apiKind as apiKindOf, chipSpecies as chipS
 import { initStats, track } from './stats.js';
 import { stripTracking, postFromSearch } from './inapp.js';
 import { createRouteFlow } from './routeflow.js';
+import { trackDialog } from './history.js';
 import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
 const $ = (id) => document.getElementById(id);
@@ -283,16 +284,18 @@ function initReunited() {
     } catch { msg.textContent = t('reunited.err'); }
   };
   more.addEventListener('click', loadPage);
-  const show = () => {
+  const show = (again = false) => {
     offset = 0; grid.replaceChildren();
     const close = el('button', { type: 'button' }, t('close'));
     close.addEventListener('click', () => dlg.close());
     more.textContent = t('reunited.more');
     dlg.replaceChildren(el('h2', { id: 'ru-title' }, t('reunited.title')), grid, msg, el('div', { className: 'row' }, more, close));
-    if (!dlg.open) dlg.showModal();
+    const was = dlg.open;
+    if (!was) dlg.showModal();
+    if (!was && !again) trackDialog(dlg, { reopen: () => show(true) }); // story 098: one history entry per tap
     loadPage();
   };
-  open.addEventListener('click', show);
+  open.addEventListener('click', () => show());
   document.addEventListener('langchange', () => { if (dlg.open) show(); });
 }
 
@@ -357,7 +360,7 @@ function init() {
   delete area.dataset.i18n;
   area.replaceChildren(el('button', { type: 'button', id: 'area-btn', className: 'area-btn' }));
   $('area-btn').setAttribute('aria-haspopup', 'dialog');
-  $('area-btn').addEventListener('click', openPicker);
+  $('area-btn').addEventListener('click', () => openPicker({ tap: true }));
   paintArea();
   $('lang-btn').addEventListener('click', () => setLang(LANG_ORDER[(LANG_ORDER.indexOf(getLang()) + 1) % LANG_ORDER.length]));
   document.addEventListener('langchange', () => {

@@ -2,6 +2,7 @@
 // Only a picked city id goes to localStorage. No external geocoding: the city comes from data/cities.json.
 import { t, getLang } from './i18n.js';
 import { track } from './stats.js';
+import { trackDialog } from './history.js';
 import { distanceKm } from './markers.js';
 import { SERBIA_BOX } from './config.js';
 
@@ -287,13 +288,20 @@ function buildDialog() {
   document.addEventListener('langchange', () => { text(); paintList(); });
 }
 
-export function openPicker() {
-  if (!dlg) buildDialog();
+function showPicker() {
   geoMsg.textContent = '';
   input.value = '';
   paintList();
   if (!dlg.open) dlg.showModal();
   input.focus();
+}
+
+// Story 098: a tap on the area line adds one history entry; the picker that opens by itself (first visit) adds none.
+export function openPicker({ tap = false } = {}) {
+  if (!dlg) buildDialog();
+  const was = dlg.open;
+  showPicker();
+  if (!was) trackDialog(dlg, { entry: tap === true, reopen: showPicker });
 }
 
 // Starts the flow: saved city > denied permission goes to the picker > ask the device once > picker on failure.

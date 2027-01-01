@@ -1,13 +1,15 @@
 // Non-modal bottom sheet with three snap states (peek, half, full) for phones.
 // Moved by the grab button (click/Enter/arrows) or by dragging it. Phone Back collapses it.
 // On wide screens the sheet is a plain column: no heights are set and the controls are hidden by CSS.
+import { appHistory } from './history.js';
 const STATES = ['peek', 'half', 'full'];
 const FRACTION = { peek: 0.3, half: 0.55 };
 const DRAG_PX = 5;
 
 export function initSheet({ sheet, grab, closeBtn, actions, chrome, wide, onChange }) {
   let state = 'peek';
-  let pushed = false;
+  let layer = null; // the history layer while the list is pulled up (phone only)
+  let lastUp = 'half';
 
   const avail = () => window.innerHeight - actions.offsetHeight;
   const heightOf = (s) => (s === 'full' ? avail() - chrome.offsetHeight - 8 : avail() * FRACTION[s]);
@@ -21,11 +23,18 @@ export function initSheet({ sheet, grab, closeBtn, actions, chrome, wide, onChan
     sheet.style.height = `${Math.round(heightOf(state))}px`;
   }
 
+  // Story 098: the pulled-up list is a layer of the one history owner (history.js): Back collapses it, Forward pulls it up again.
   function set(next, { fromPop = false } = {}) {
     if (!STATES.includes(next)) return;
-    if (next !== 'peek' && !pushed && !wide.matches) { history.pushState({ sheet: 1 }, ''); pushed = true; }
-    if (next === 'peek' && pushed && !fromPop) { pushed = false; history.back(); }
-    if (fromPop) pushed = false;
+    if (next !== 'peek' && !layer && !fromPop && !wide.matches) {
+      const l = appHistory.open({
+        onPop: () => { if (layer === l) layer = null; set('peek', { fromPop: true }); },
+        onForward: () => { layer = l; set(lastUp, { fromPop: true }); return true; },
+      });
+      layer = l;
+    }
+    if (next !== 'peek') lastUp = next;
+    if (next === 'peek' && layer && !fromPop) { const l = layer; layer = null; appHistory.close(l); }
     const changed = next !== state;
     state = next;
     paint();
@@ -75,9 +84,8 @@ export function initSheet({ sheet, grab, closeBtn, actions, chrome, wide, onChan
   });
   closeBtn.addEventListener('click', () => { set('peek'); grab.focus(); });
 
-  window.addEventListener('popstate', () => { if (pushed) set('peek', { fromPop: true }); });
   window.addEventListener('resize', () => paint(false));
-  wide.addEventListener('change', () => { if (wide.matches && pushed) { pushed = false; history.back(); } paint(false); });
+  wide.addEventListener('change', () => { if (wide.matches && layer) { const l = layer; layer = null; appHistory.close(l); } paint(false); });
   paint(false);
 
   return { set, get state() { return state; } };
