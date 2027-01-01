@@ -40,6 +40,41 @@
 	}
 }
 
+# Redirect-only hosts (story 065): REDIRECT_DOMAINS in deploy/.env, addresses separated by spaces
+# (punycode for non-Latin names; commas without a space do not work). Each answers with a permanent
+# redirect to the main site, path and query kept, and serves nothing else (no files, no API, no
+# /admin). Unset: the default below is a harmless http:// name on the reserved .invalid TLD, so
+# there is no address-less block, no catch-all and no certificate request. Empty: Caddy would take
+# the empty value as is and refuse the block, so compose.yml supplies the same default for an empty
+# value. An https host gets its own certificate; one that
+# cannot be issued (DNS not pointing here) only fails its own certificate, the other sites keep
+# working. An http:// host in the list redirects straight to https://{SITE_DOMAIN}; a plain host
+# name first gets Caddy's own http->https redirect on the same host, then this one (two steps).
+# 308, not 301: permanent like 301, but a browser keeps the method and body (a POST stays a POST).
+# HSTS has the main site's value and never includeSubDomains or preload.
+{$REDIRECT_DOMAINS:http://redirect-unused.invalid} {
+	# Same log rule as the main site: no client address, port, headers or query string.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ""
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>headers delete
+				request>tls delete
+				# The 308 Location header holds the full URI including the query string.
+				resp_headers>Location delete
+			}
+		}
+	}
+
+	header Strict-Transport-Security "max-age=31536000"
+	redir https://{$SITE_DOMAIN}{uri} 308
+}
+
 {$SITE_DOMAIN} {
 	# Access logs: JSON on stdout, never the client address. Source IP, port and all request
 	# headers (cookies, User-Agent, X-Forwarded-For) are deleted before the line is written,
@@ -57,6 +92,8 @@
 				request>client_ip delete
 				request>headers delete
 				request>tls delete
+				# Redirect answers (for example /admin to /admin/) carry the query string in Location.
+				resp_headers>Location delete
 			}
 		}
 	}

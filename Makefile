@@ -328,6 +328,53 @@ deploy-selftest: ## self-test the log IP detector, caddy config, DB-wipe protect
 	  -e SITE_DOMAIN=example.test -e ADMIN_BASIC_AUTH_USER=admin \
 	  -e 'ADMIN_BASIC_AUTH_HASH=$$2a$$14$$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' \
 	  $(CADDY_IMAGE) caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+	@# Story 065: REDIRECT_DOMAINS unset, empty, with several hosts (space or comma separated, punycode, http://) and bad values.
+	@# Compares the exact set of host names the adapted config answers for; the fixed name under .invalid needs no certificate.
+	@set -u; fails=0; \
+	hosts() { docker run --rm -v "$(CURDIR)/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+	  -e SITE_DOMAIN=example.test -e ADMIN_BASIC_AUTH_USER=admin \
+	  -e 'ADMIN_BASIC_AUTH_HASH=$$2a$$14$$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' "$$@" \
+	  $(CADDY_IMAGE) caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
+	  | grep -o '"host":\[[^]]*\]' | grep -o '"[a-z0-9.-]*"' | grep -v '^"host"$$' | tr -d '"' | LC_ALL=C sort -u | tr '\n' ' '; }; \
+	expect() { name=$$1; want=$$2; shift 2; got=$$(hosts "$$@"); \
+	  if [ "$$got" = "$$want " ]; then echo "ok:   REDIRECT_DOMAINS $$name"; else echo "FAIL: REDIRECT_DOMAINS $$name: got '$$got', wanted '$$want'" >&2; fails=1; fi; }; \
+	reject() { name=$$1; shift; if docker run --rm -v "$(CURDIR)/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+	  -e SITE_DOMAIN=example.test -e ADMIN_BASIC_AUTH_USER=admin \
+	  -e 'ADMIN_BASIC_AUTH_HASH=$$2a$$14$$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' "$$@" \
+	  $(CADDY_IMAGE) caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; \
+	  then echo "FAIL: REDIRECT_DOMAINS $$name was accepted" >&2; fails=1; else echo "ok:   REDIRECT_DOMAINS $$name is refused"; fi; }; \
+	five='gdejemacker.com www.example.test www.gdejemacker.com www.xn--80afdeab8ao3b5d4j.xn--90a3ac xn--80afdeab8ao3b5d4j.xn--90a3ac'; \
+	expect "unset" "example.test redirect-unused.invalid"; \
+	rendered=$$(env $(DEPLOY_DUMMY_ENV) REDIRECT_DOMAINS= docker compose -f deploy/compose.yml config \
+	  | sed -n 's/^ *REDIRECT_DOMAINS: *//p' | tr -d "'\""); \
+	expect "empty, as rendered by compose" "example.test redirect-unused.invalid" -e "REDIRECT_DOMAINS=$$rendered"; \
+	rendered=$$(env $(DEPLOY_DUMMY_ENV) REDIRECT_DOMAINS='a.example.org b.example.org' docker compose -f deploy/compose.yml config \
+	  | sed -n 's/^ *REDIRECT_DOMAINS: *//p' | tr -d "'\""); \
+	expect "set, as rendered by compose" "a.example.org b.example.org example.test" -e "REDIRECT_DOMAINS=$$rendered"; \
+	reject "empty straight into Caddy (why compose has a default)" -e REDIRECT_DOMAINS=; \
+	expect "spaces, punycode" "example.test $$five" -e "REDIRECT_DOMAINS=www.example.test gdejemacker.com www.gdejemacker.com xn--80afdeab8ao3b5d4j.xn--90a3ac www.xn--80afdeab8ao3b5d4j.xn--90a3ac"; \
+	expect "one host" "example.test www.example.test" -e REDIRECT_DOMAINS=www.example.test; \
+	expect "http:// host" "example.test old.example.org" -e REDIRECT_DOMAINS=http://old.example.org; \
+	reject "duplicate of SITE_DOMAIN" -e REDIRECT_DOMAINS=example.test; \
+	reject "stray brace" -e 'REDIRECT_DOMAINS=a.example.org {'; \
+	test $$fails -eq 0
+	@# Story 065: the redirect block must drop the Location header from its access log (it holds the query string).
+	@sed -n '/^{\$$REDIRECT_DOMAINS/,/^{\$$SITE_DOMAIN}/p' deploy/Caddyfile | grep -q 'resp_headers>Location delete' \
+	  || { echo "FAIL: the redirect block's log filter must delete resp_headers>Location" >&2; exit 1; }
+	@echo "ok:   redirect block log filter drops the Location header"
+	@# Live run: Caddy with a redirect host on http://localhost:8081, one request with a query string. The access
+	@# log line must hold no '?', no query value and no client address (deploy/count-log-ips.sh must print 0).
+	@out=$$(docker run --rm -v "$(CURDIR)/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+	  -e SITE_DOMAIN=example.test -e ADMIN_BASIC_AUTH_USER=admin -e REDIRECT_DOMAINS=http://localhost:8081 \
+	  -e 'ADMIN_BASIC_AUTH_HASH=$$2a$$14$$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' \
+	  $(CADDY_IMAGE) sh -c 'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/tmp/caddy.log 2>&1 & pid=$$!; sleep 4; wget -q -O /dev/null "http://localhost:8081/x?secret=1" || true; sleep 1; kill $$pid; wait $$pid; cat /tmp/caddy.log'); \
+	line=$$(printf '%s\n' "$$out" | grep 'http.log.access'); \
+	[ -n "$$line" ] || { echo "FAIL: the live redirect host wrote no access log line" >&2; printf '%s\n' "$$out" >&2; exit 1; }; \
+	printf '%s\n' "$$line" | grep -q '"status":308' || { echo "FAIL: the live redirect host did not answer 308" >&2; printf '%s\n' "$$line" >&2; exit 1; }; \
+	if printf '%s\n' "$$line" | grep -qF -e '?' -e secret; then echo "FAIL: a redirect-host log line holds the query string" >&2; printf '%s\n' "$$line" >&2; exit 1; fi; \
+	test "$$(printf '%s\n' "$$line" | bash deploy/count-log-ips.sh)" = 0 \
+	  || { echo "FAIL: a redirect-host log line holds a client address" >&2; printf '%s\n' "$$line" >&2; exit 1; }; \
+	echo "ok:   live redirect host answers 308; its access log line has no query and no client address"
 	@# The production DB volume is external (down -v cannot delete it); the dry run overrides it with a throwaway one.
 	@env $(DEPLOY_DUMMY_ENV) docker compose -f deploy/compose.yml config 2>&1 | grep -q 'external: true' \
 	  || { echo "FAIL: deploy/compose.yml must declare the db volume external: true" >&2; exit 1; }
