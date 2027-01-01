@@ -37,7 +37,7 @@ type Worker struct {
 	loc    *time.Location
 	only   []string // tests: restrict the worker to these post ids (nil = all)
 
-	mu       sync.Mutex
+	mu        sync.Mutex
 	capDay    string
 	capCalls  int
 	staleWarn time.Time
@@ -137,7 +137,7 @@ func (w *Worker) Tick(ctx context.Context) (int, error) {
 // empty, not the schema) before the post is held for a human.
 const maxAnswerRetries = 2
 
-var errCapped =errors.New("daily cap reached")
+var errCapped = errors.New("daily cap reached")
 
 // logRow is one moderation_log row.
 type logRow struct {

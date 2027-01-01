@@ -295,10 +295,10 @@ func parseText(text, model string) (Verdict, bool) {
 	default:
 		return hold(model, "unknown verdict"), true
 	}
-	reason := ""
-	if v.Reason != nil {
-		reason = *v.Reason
+	if v.Reason == nil || v.Categories == nil { // missing or null: not the schema
+		return Verdict{}, false
 	}
+	reason := *v.Reason
 	cats := make([]string, 0, len(v.Categories))
 	for _, c := range v.Categories {
 		if len(cats) < 8 {
