@@ -92,7 +92,7 @@ jobs:
           # A copy of playwright-core: `make e2e` reinstalls e2e/node_modules, the browser server must not lose its files.
           mkdir -p "$RUNNER_TEMP/pw"
           cp -r e2e/node_modules/playwright-core/. "$RUNNER_TEMP/pw/"
-          docker run -d --name pw-browsers --init --ipc=host --network host --user pwuser \
+          docker run -d --name pw-browsers -e DEBUG=pw:browser --init --ipc=host --network host --user pwuser \
             -v "$RUNNER_TEMP/pw:/pw:ro" "$PW_IMAGE" \
             node /pw/cli.js run-server --port "$PW_PORT" --host 127.0.0.1
           for i in $(seq 1 30); do
