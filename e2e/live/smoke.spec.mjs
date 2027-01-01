@@ -53,7 +53,10 @@ test('an existing post opens through its share address (skipped when the list is
   expect(status, 'the post page answers 200').toBe(200);
   // Count and evaluate only: a failing visibility assertion could print the element (the post name) into the public log.
   let hasHeading = false;
-  try { hasHeading = await page.locator('h1').first().evaluate((el) => el.getBoundingClientRect().height > 0 && (el.textContent ?? '').trim().length > 0); } catch { /* no heading */ }
+  for (let i = 0; i < 20 && !hasHeading; i++) { // the page fills the heading after it loads: poll up to 10 s
+    try { hasHeading = await page.locator('h1').first().evaluate((el) => el.getBoundingClientRect().height > 0 && (el.textContent ?? '').trim().length > 0, null, { timeout: 500 }); } catch { /* not yet */ }
+    if (!hasHeading) await page.waitForTimeout(500);
+  }
   if (!hasHeading) throw new Error('the post page has no visible heading (content left out on purpose)');
   console.log('SMOKE: post page checked');
 });
