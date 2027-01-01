@@ -44,6 +44,9 @@ type Verdict struct {
 	Reason     string
 	Categories []string
 	Model      string
+	// StopReason and OutputTokens are numbers and the enum only, for logs.
+	StopReason   string
+	OutputTokens int
 }
 
 // Client is the stage-2 checker.
@@ -67,6 +70,40 @@ The form collects and validates the place, the date and a contact path separatel
 
 Answer with one JSON object and nothing else:
 {"verdict":"approve"|"hold"|"reject","reason":"<at most 200 characters, English>","categories":["spam"|"scam"|"hate"|"sexual"|"violence"|"personal_data"|"off_topic"|"animal_abuse"|"other"|"none"]}`
+
+// answerSchema is sent as output_config.format. Local parsing stays strict anyway.
+var answerSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"verdict": map[string]any{"type": "string", "enum": []string{VerdictApprove, VerdictHold, VerdictReject}},
+		"reason":  map[string]any{"type": "string"},
+		"categories": map[string]any{"type": "array", "items": map[string]any{"type": "string",
+			"enum": []string{"spam", "scam", "hate", "sexual", "violence", "personal_data", "off_topic", "animal_abuse", "other", "none"}}},
+	},
+	"required":             []string{"verdict", "reason", "categories"},
+	"additionalProperties": false,
+}
+
+// ErrIncomplete means the model answered, but not with a usable verdict (cut off
+// at max_tokens, empty, or not the schema). It matches ErrTransient too: the
+// worker retries a few times, then holds. It is never a verdict or an approval.
+var ErrIncomplete = errors.New("moderation: ai answer incomplete")
+
+// IncompleteError carries what the log and the hold reason may say: a fixed
+// text, the stop reason (an enum) and the output token count. Never post text
+// or the model's answer.
+type IncompleteError struct {
+	Why          string
+	StopReason   string
+	OutputTokens int
+}
+
+func (e *IncompleteError) Error() string {
+	return fmt.Sprintf("%v: %s (stop_reason=%s, output_tokens=%d)", ErrTransient, e.Why, e.StopReason, e.OutputTokens)
+}
+
+// Is makes the error match both ErrTransient and ErrIncomplete.
+func (e *IncompleteError) Is(t error) bool { return t == ErrTransient || t == ErrIncomplete }
 
 // Anthropic calls the Messages API.
 type Anthropic struct {
@@ -102,6 +139,17 @@ type apiRequest struct {
 	MaxTokens int          `json:"max_tokens"`
 	System    string       `json:"system"`
 	Messages  []apiMessage `json:"messages"`
+	Output    apiOutput    `json:"output_config"`
+}
+
+type apiOutput struct {
+	Effort string    `json:"effort"`
+	Format apiFormat `json:"format"`
+}
+
+type apiFormat struct {
+	Type   string         `json:"type"`
+	Schema map[string]any `json:"schema"`
 }
 
 type apiMessage struct {
@@ -123,7 +171,8 @@ func (a *Anthropic) buildRequest(c Content) ([]byte, error) {
 		blocks = append(blocks, apiBlock{Type: "image", Source: &apiSource{Type: "base64", MediaType: "image/jpeg", Data: base64.StdEncoding.EncodeToString(p)}})
 	}
 	return json.Marshal(apiRequest{Model: a.model, MaxTokens: a.maxTokens, System: systemPrompt,
-		Messages: []apiMessage{{Role: "user", Content: blocks}}})
+		Messages: []apiMessage{{Role: "user", Content: blocks}},
+		Output:   apiOutput{Effort: "low", Format: apiFormat{Type: "json_schema", Schema: answerSchema}}})
 }
 
 // Check asks the model. Errors wrap ErrTransient; they never contain the
@@ -162,7 +211,7 @@ func (a *Anthropic) Check(ctx context.Context, c Content) (Verdict, error) {
 		// The API refused this request (for example a photo it cannot read): a human decides.
 		return hold(a.model, fmt.Sprintf("model API rejected the request (status %d)", s)), nil
 	}
-	return parseAnswer(raw, a.model), nil
+	return parseAnswer(raw, a.model)
 }
 
 func isTimeout(err error) bool {
@@ -176,55 +225,87 @@ func hold(model, reason string) Verdict {
 
 // parseAnswer turns the API response into a verdict. Anything that is not the
 // fixed schema (refusal, bad JSON, unknown verdict, wrong types) is a hold.
-func parseAnswer(raw []byte, model string) Verdict {
+func parseAnswer(raw []byte, model string) (Verdict, error) {
 	var resp struct {
 		StopReason string `json:"stop_reason"`
 		Content    []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		Usage struct {
+			OutputTokens int `json:"output_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return hold(model, "unreadable API response")
+		return hold(model, "unreadable API response"), nil
 	}
+	stop, tokens := truncate(resp.StopReason, 40), resp.Usage.OutputTokens
 	if resp.StopReason == "refusal" {
-		return hold(model, "model refused to judge the post")
+		v := hold(model, "model refused to judge the post")
+		v.StopReason, v.OutputTokens = stop, tokens
+		return v, nil
+	}
+	if resp.StopReason == "max_tokens" {
+		return Verdict{}, &IncompleteError{Why: "answer cut off at max_tokens", StopReason: stop, OutputTokens: tokens}
 	}
 	var text string
-	for _, b := range resp.Content {
+	for _, b := range resp.Content { // thinking blocks are skipped
 		if b.Type == "text" {
 			text += b.Text
 		}
 	}
-	return ParseVerdict(text, model)
+	v, ok := parseText(text, model)
+	if !ok {
+		why := "answer was not the schema"
+		if strings.TrimSpace(text) == "" {
+			why = "answer was empty"
+		}
+		return Verdict{}, &IncompleteError{Why: why, StopReason: stop, OutputTokens: tokens}
+	}
+	v.StopReason, v.OutputTokens = stop, tokens
+	return v, nil
 }
 
 // ParseVerdict parses the model's JSON text; anything else is a hold.
 func ParseVerdict(text, model string) Verdict {
+	v, ok := parseText(text, model)
+	if !ok {
+		return hold(model, "answer was not the schema")
+	}
+	return v
+}
+
+// parseText is strict. ok=false means the text is not the schema at all (the
+// caller retries); an unknown verdict is ok=true with a hold.
+func parseText(text, model string) (Verdict, bool) {
 	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
 	if i < 0 || j < i {
-		return hold(model, "answer was not JSON")
+		return Verdict{}, false
 	}
 	var v struct {
-		Verdict    string   `json:"verdict"`
-		Reason     string   `json:"reason"`
+		Verdict    *string  `json:"verdict"`
+		Reason     *string  `json:"reason"`
 		Categories []string `json:"categories"`
 	}
-	if err := json.Unmarshal([]byte(text[i:j+1]), &v); err != nil {
-		return hold(model, "answer did not match the schema")
+	if err := json.Unmarshal([]byte(text[i:j+1]), &v); err != nil || v.Verdict == nil {
+		return Verdict{}, false
 	}
-	switch v.Verdict {
+	switch *v.Verdict {
 	case VerdictApprove, VerdictHold, VerdictReject:
 	default:
-		return hold(model, "unknown verdict")
+		return hold(model, "unknown verdict"), true
 	}
+	if v.Reason == nil || v.Categories == nil { // missing or null: not the schema
+		return Verdict{}, false
+	}
+	reason := *v.Reason
 	cats := make([]string, 0, len(v.Categories))
 	for _, c := range v.Categories {
 		if len(cats) < 8 {
 			cats = append(cats, truncate(strings.TrimSpace(c), 40))
 		}
 	}
-	return Verdict{Verdict: v.Verdict, Reason: truncate(strings.TrimSpace(v.Reason), maxReason), Categories: cats, Model: model}
+	return Verdict{Verdict: *v.Verdict, Reason: truncate(strings.TrimSpace(reason), maxReason), Categories: cats, Model: model}, true
 }
 
 func truncate(s string, n int) string {

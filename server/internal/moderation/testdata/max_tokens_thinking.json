@@ -1,0 +1,1 @@
+{"id":"msg_01fixturecut","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"Let me consider the rules one by one","signature":"sig"}],"usage":{"input_tokens":1210,"output_tokens":300}}
