@@ -1,0 +1,45 @@
+# Throwaway stack for the browser tests (story 092, ADR 0012). Started and removed by e2e/run.mjs, always with
+# a project name that starts with gdm-t-e2e (the dev database guard in the Makefile accepts gdm-t*).
+# Everything listens on 127.0.0.1. The Go server runs on the host (go build -tags e2e) and Caddy reaches it
+# through host.docker.internal; the Caddyfile is deploy/Caddyfile with that one address replaced.
+services:
+  db:
+    build:
+      context: ../deploy/db
+    image: gdm-db:e2e
+    pull_policy: build
+    environment:
+      POSTGRES_USER: macker
+      POSTGRES_PASSWORD: macker
+      POSTGRES_DB: macker
+    ports:
+      - "127.0.0.1:${E2E_DB_PORT:?}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U macker -d macker"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  caddy:
+    # Same image as deploy/compose.yml (a test keeps the two lines equal).
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports:
+      - "127.0.0.1:${E2E_HTTPS_PORT:?}:${E2E_HTTPS_PORT:?}"
+    environment:
+      SITE_DOMAIN: localhost:${E2E_HTTPS_PORT:?}
+      ADMIN_BASIC_AUTH_USER: ${E2E_ADMIN_USER:?}
+      ADMIN_BASIC_AUTH_HASH: ${E2E_ADMIN_HASH:?}
+    volumes:
+      - ./.stack/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${E2E_WEB_DIR:?}:/srv/web:ro
+      - ${E2E_TILES_DIR:?}:/srv/web/tiles:ro
+    extra_hosts:
+      # Linux (CI): the host is the Docker gateway. Rancher Desktop and Docker Desktop (Mac) already know the name
+      # host.docker.internal, and the gateway would be the wrong machine there, so run.mjs passes a harmless entry.
+      - "${E2E_EXTRA_HOST:?}"
+    tmpfs:
+      - /tmp
+      - /data
+      - /config
