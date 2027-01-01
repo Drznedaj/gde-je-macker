@@ -33,7 +33,7 @@ override GUARD_ENV_FILE := deploy/.env
 
 # The guard must finish before a destructive recipe starts, also under make -j.
 .NOTPARALLEL:
-.PHONY: run build test e2e smoke-live e2e-cleanup-test db-updb-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+.PHONY: run build test e2e smoke-live e2e-cleanup-test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
 
 # Project rule (allow-list, case-insensitive; compose lower-cases names too): only "gde-je-macker" or a throwaway
 # project matching gdm-t* / gdm-qa*. Everything else is refused, so "gdm" (production), "gdm-dry" and any other
