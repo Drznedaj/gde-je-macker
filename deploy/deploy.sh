@@ -224,9 +224,21 @@ rm -f deploy/.compose.new.yml
 git show "$SHA:deploy/Caddyfile" > "$TMP/Caddyfile"
 CADDY_IMG=$(git show "$SHA:deploy/compose.yml" | sed -n 's/^ *image: *\(caddy:[^ ]*\).*/\1/p' | head -n 1)
 [ -n "$CADDY_IMG" ] || die "caddy image not found in the new deploy/compose.yml"
-# Syntax check only: dummy values stand in for the site name and the admin password hash.
+# Story 065: the redirect hosts are checked with their real value (a bad one must fail here, before the
+# switch), empty or unset as compose.yml renders it. Only host-name characters are allowed in it.
+RD=
+[ ! -f "$ENV_FILE" ] || RD=$(envval REDIRECT_DOMAINS)
+case "$RD" in
+  *[!a-zA-Z0-9.:/\ -]*) die "REDIRECT_DOMAINS in $ENV_FILE may hold only host names separated by spaces; nothing was changed" ;;
+esac
+[ -n "$RD" ] || RD=http://redirect-unused.invalid
+# The real site name too, so a redirect host that repeats it is caught here.
+SD=example.test
+[ ! -f "$ENV_FILE" ] || SD=$(envval SITE_DOMAIN)
+case "$SD" in *[!a-zA-Z0-9.-]*|"") SD=example.test ;; esac
+# Syntax check only: a dummy value stands in for the admin password hash.
 docker run --rm -v "$TMP/Caddyfile:/etc/caddy/Caddyfile:ro" \
-  -e SITE_DOMAIN=example.test -e ADMIN_BASIC_AUTH_USER=admin \
+  -e "SITE_DOMAIN=$SD" -e ADMIN_BASIC_AUTH_USER=admin -e "REDIRECT_DOMAINS=$RD" \
   -e 'ADMIN_BASIC_AUTH_HASH=$2a$14$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' \
   "$CADDY_IMG" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
   || die "the new Caddyfile is invalid; nothing was changed"

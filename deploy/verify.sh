@@ -4,7 +4,8 @@
 #
 # Usage: bash deploy/verify.sh https://example.org
 # Env:   CACERT=/path/root.crt  trust an extra CA (Caddy's internal CA in the local dry run)
-#        SKIP_PORT_CHECKS=1     skip the closed-port checks (local runs, where a dev
+#        REDIRECT_HOSTS="a b"   optional: also check these redirect-only hosts (story 065)
+#        SKIP_PORT_CHECKS=1    skip the closed-port checks (local runs, where a dev
 #                               Postgres may legitimately listen on 5432)
 set -u
 
@@ -126,6 +127,27 @@ else
     if nc -z -w 3 "$host" "$p" >/dev/null 2>&1; then fail "port $p closed from outside"; else pass "port $p closed from outside"; fi
   done
 fi
+
+# 8. Optional (story 065): redirect-only hosts. Set REDIRECT_HOSTS to the space-separated list (the same
+# value as REDIRECT_DOMAINS in deploy/.env). Without it nothing here runs.
+for rh in ${REDIRECT_HOSTS:-}; do
+  rh=${rh#http://}; rh=${rh#https://}
+  # https: valid certificate (curl verifies it), permanent redirect that keeps method, path and query.
+  rr=$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' "https://$rh/admin/x?a=1&b=2" 2>&1 || true)
+  case "$rr" in
+    "308 $URL/admin/x?a=1&b=2"|"301 $URL/admin/x?a=1&b=2") pass "redirect host $rh: ${rr%% *} to the main site, path and query kept (valid TLS)" ;;
+    *) fail "redirect host $rh: permanent redirect over valid TLS" "got: ${rr:-no answer}" ;;
+  esac
+  # http:// ends on the main site (one or two steps).
+  rf=$(curl "${curl_opts[@]}" -L --max-redirs 3 -o /dev/null -w '%{url_effective}' "http://$rh/x?a=1" 2>/dev/null || true)
+  case "$rf" in
+    "$URL/x?a=1") pass "redirect host $rh: http:// ends on the main site" ;;
+    *) fail "redirect host $rh: http:// ends on the main site" "got: ${rf:-no answer}" ;;
+  esac
+  # It serves nothing itself: the answer to the home page has no body of the app (a redirect has a tiny body at most).
+  rb=$(curl "${curl_opts[@]}" -w '%{size_download}' -o /dev/null "https://$rh/" 2>/dev/null || true)
+  if [ -n "$rb" ] && [ "$rb" -lt 200 ] 2>/dev/null; then pass "redirect host $rh: serves no content"; else fail "redirect host $rh: serves no content" "body size: ${rb:-none}"; fi
+done
 
 echo
 if [ "$fails" -gt 0 ]; then echo "$fails check(s) FAILED"; exit 1; fi
