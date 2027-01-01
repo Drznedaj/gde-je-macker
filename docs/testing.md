@@ -32,5 +32,12 @@ error. `make e2e-cleanup-test` proves this (a failing run, a SIGTERM, old leftov
 - The page speaks English in tests (saved language); a test for another language starts with `lang: null` or sets it.
 
 ## CI
-The job `e2e` in `.github/workflows/ci.yml` runs the same command with Chromium and WebKit installed by Playwright (CI only),
-1 retry (a test that passes only on the retry is reported as flaky), and uploads traces and screenshots only after a failure.
+In `.github/workflows/ci.yml` three jobs run in parallel, one per project (`phone-chrome`, `desktop-chrome`, `iphone-webkit`), each with its
+own throwaway stack; one failing job does not cancel the others. The stack, the fakes and the tests run on the runner. Only the browsers
+run in Playwright's official image (`mcr.microsoft.com/playwright`, pinned by digest, `--network host`, started with `playwright run-server`;
+the tests connect through `PW_TEST_CONNECT_WS_ENDPOINT`). So CI has no apt and no browser download; on a Mac nothing changes (installed Chrome).
+The image tag must equal the `@playwright/test` version in `e2e/package.json`: a step fails with a clear message when they differ.
+When you update Playwright, change the version, the image tag and the digest together.
+The job "Browser tests (real browser, throwaway stack)" is green only when all three passed (also red when one was cancelled or skipped).
+1 retry (a test that passes only on the retry is reported as flaky); traces and screenshots are uploaded after a failure, one artifact per project.
+`make e2e-cleanup-test` runs once, in the phone-chrome job.
