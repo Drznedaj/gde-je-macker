@@ -78,7 +78,12 @@ func (w *Worker) Attention(ctx context.Context) bool {
 	if !w.healthAt.IsZero() && time.Since(w.healthAt) < w.cacheFor {
 		return w.healthAttn
 	}
-	w.healthAttn, w.healthAt = w.needsAttention(ctx), time.Now()
+	attn := w.needsAttention(ctx)
+	if ctx.Err() != nil {
+		// The caller went away; the answer may come from a failed query. Do not keep it.
+		return attn
+	}
+	w.healthAttn, w.healthAt = attn, time.Now()
 	return w.healthAttn
 }
 

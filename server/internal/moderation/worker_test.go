@@ -466,6 +466,20 @@ func TestHealthAnswerIsKept(t *testing.T) {
 	}
 }
 
+func TestHealthCancelledRequestIsNotKept(t *testing.T) {
+	e := newWEnv(t, 200, "approve.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.w.healthAt = time.Time{}
+	e.w.Attention(ctx) // the query fails because the caller went away
+	if !e.w.healthAt.IsZero() {
+		t.Fatal("answer from a cancelled request was kept")
+	}
+	if e.w.Attention(context.Background()) {
+		t.Error("false attention after a cancelled request")
+	}
+}
+
 func TestClaimSkipsLockedRows(t *testing.T) {
 	e := newWEnv(t, 200, "approve.json")
 	id := e.post("Siva macka", 0)
