@@ -135,7 +135,8 @@ function scheduleLoad() {
 }
 
 async function load() {
-  if (flow.isOpen()) return; // the list stays as it was while a post page is open (back restores it)
+  // The list stays as it was while a post page is open (back restores it); a cold open of a post link has no list yet, so it loads behind the page.
+  if (flow.isOpen() && listState === 'answered') return;
   controller?.abort();
   controller = new AbortController();
   const q = {

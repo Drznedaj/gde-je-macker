@@ -318,6 +318,9 @@ noMapCase('109 no WebGL: one line says so, the list works, "My location" sets th
 test('109 a post page with no connection or a server error says so and has "Try again"; only a 404 says "not available"', async ({ request, page }) => {
   const post = await visible(request, undefined);
   allow(page, new RegExp(`/api/v1/posts/${post.id}`)); // the browser logs the failed requests
+  // The list behind the page must not hold the post (a retry would then find it there instead of asking the server).
+  allow(page, /\/api\/v1\/posts\?/);
+  await page.route(/\/api\/v1\/posts\?/, (r) => r.abort());
   let calls = 0;
   await page.route(new RegExp(`/api/v1/posts/${post.id}$`), async (r) => {
     calls++;
