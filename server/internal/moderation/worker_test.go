@@ -44,13 +44,17 @@ func jpegSize(t *testing.T, b []byte) [2]int {
 	return [2]int{c.Width, c.Height}
 }
 
-func testDSN() string {
-	for _, k := range []string{"TEST_DATABASE_URL", "DATABASE_URL"} {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
+// testDSN returns TEST_DATABASE_URL only; there is no default address. Unset: skip, or fail when CI is set.
+func testDSN(t *testing.T) string {
+	t.Helper()
+	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
+		return v
 	}
-	return "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
+	if os.Getenv("CI") != "" {
+		t.Fatal("TEST_DATABASE_URL not set in CI")
+	}
+	t.Skip("TEST_DATABASE_URL not set (use make test)")
+	return ""
 }
 
 const (
@@ -74,7 +78,7 @@ func newWEnv(t *testing.T, status int, fixture string) *wenv {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, testDSN())
+	pool, err := pgxpool.New(ctx, testDSN(t))
 	if err == nil {
 		err = pool.Ping(ctx)
 	}
