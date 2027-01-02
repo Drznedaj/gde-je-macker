@@ -173,14 +173,18 @@ func TestPhotoRouteGetsLongerDeadlines(t *testing.T) {
 
 // ---- integration tests (need the dev Postgres from `make db-up`) ----
 
-func testDSN() string {
+// testDSN returns TEST_DATABASE_URL only; there is no default address, so a plain `go test`
+// never touches a shared database. Unset: skip, or fail when CI is set.
+func testDSN(t *testing.T) string {
+	t.Helper()
 	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
 		return v
 	}
-	if v := os.Getenv("DATABASE_URL"); v != "" {
-		return v
+	if os.Getenv("CI") != "" {
+		t.Fatal("TEST_DATABASE_URL not set in CI")
 	}
-	return "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
+	t.Skip("TEST_DATABASE_URL not set (use make test)")
+	return ""
 }
 
 type env struct {
@@ -195,7 +199,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, testDSN())
+	pool, err := pgxpool.New(ctx, testDSN(t))
 	if err == nil {
 		err = pool.Ping(ctx)
 	}

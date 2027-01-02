@@ -48,7 +48,8 @@ services:
       - no-new-privileges:true
     depends_on:
       - server
-    networks: [edge]
+    # "front" carries the visitors' traffic and has IPv6 (story 103), "edge" reaches the server (see networks below).
+    networks: [edge, front]
     logging: *logging
 
   server:
@@ -146,6 +147,20 @@ networks:
     ipam:
       config:
         - subnet: 172.30.10.0/24
+  # Story 103: a network of its own for caddy, with IPv6. Published ports are relayed by Docker through the network
+  # of the container; on an IPv4-only network an IPv6 visitor reaches caddy under the gateway address, so the server
+  # would see all of them as one visitor. On "front" caddy sees the real visitor address on IPv4 and IPv6, and it
+  # passes that on in X-Forwarded-For. The server is not on this network.
+  # Why "edge" itself stays as it is (no IPv6 on it): changing a network's settings makes Compose recreate it, the
+  # containers come back without the name "server", caddy answers 502 and the automatic rollback (which runs the
+  # same commands) does not repair that. A second network only adds something, so only caddy is recreated.
+  # deploy/ipv6-check.sh (make deploy-ipv6-check) proves this with this file; docs/deploy.md, "IPv6 visitors".
+  front:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.30.11.0/24
+        - subnet: fd00:30:11::/64
   # Internal: no route to the outside at all. Only server and db live here.
   backend:
     internal: true

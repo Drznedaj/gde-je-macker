@@ -16,7 +16,10 @@ import (
 func TestAppRoleCannotEscapeTheApp(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
-		dsn = "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
+		if os.Getenv("CI") != "" {
+			t.Fatal("TEST_DATABASE_URL not set in CI")
+		}
+		t.Skip("TEST_DATABASE_URL not set (use make test)")
 	}
 	u, err := url.Parse(dsn)
 	if err != nil {

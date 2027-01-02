@@ -124,10 +124,10 @@ func TestV1HandlerMountedAndLoggedByPattern(t *testing.T) {
 func TestHealthzIntegration(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
-		url = os.Getenv("DATABASE_URL")
-	}
-	if url == "" {
-		url = "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
+		if os.Getenv("CI") != "" {
+			t.Fatal("TEST_DATABASE_URL not set in CI")
+		}
+		t.Skip("TEST_DATABASE_URL not set (use make test)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
