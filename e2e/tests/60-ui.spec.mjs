@@ -324,3 +324,229 @@ test('110 a whole post is published with the keyboard only',async ({ page }) => 
   await press('#pf-submit');
   await expect(page.locator('#wz-done')).toBeVisible({ timeout: 30_000 });
 });
+
+// ---- Story 114: an empty list shows an example card and a line about the other kind nearby ----
+// /api/v1/posts is answered in the test itself, so no other test's posts can get in.
+const mockPost = (i, kind) => ({
+  id: `11400000-0000-4000-8000-${String(i).padStart(12, '0')}`, kind, species: 'cat', name: `Mock${i}`, description: 'A short description',
+  photos: [], last_seen_point: { lat: 44.8, lon: 20.46 }, last_seen_at: new Date().toISOString(), created_at: new Date().toISOString(), chipped: 'unknown', status: 'active',
+});
+const many = (n, kind, from = 1) => Array.from({ length: n }, (_, i) => mockPost(from + i, kind));
+
+/** Answers the list by kind (no kind = both). `hold` delays the first answer; `fail` answers 500. Returns the kinds asked for. */
+async function answerPosts(page, { lost = [], found = [], hold = null, fail = false } = {}) {
+  const asked = [];
+  await page.route((u) => u.pathname === '/api/v1/posts', async (route) => {
+    const kind = new URL(route.request().url()).searchParams.get('kind');
+    asked.push(kind ?? 'both');
+    if (hold) await hold;
+    if (fail) { await route.fulfill({ status: 500, json: { error: 'x' } }); return; }
+    await route.fulfill({ json: kind === 'lost' ? lost : kind === 'found' ? found : [...lost, ...found] });
+  });
+  return asked;
+}
+
+test.describe('114 empty list example', () => {
+  test('empty here and found pets nearby: the line, the example card, and "Show" turns the found chip on', async ({ page }) => {
+    const asked = await answerPosts(page, { found: many(3, 'found') });
+    await openHome(page);
+    await expect(page.locator('#status')).toHaveText('No posts in this area.');
+    const extra = page.locator('#empty-extra');
+    await expect(extra).toBeVisible();
+    await expect(extra).toHaveAttribute('data-nosnippet', '');
+    await expect(extra.locator('.ex-found')).toContainText('There are 3 found pets in this area.');
+    await expect(extra.locator('.ex-title')).toHaveText('This is what a post looks like');
+    const card = extra.locator('.ex-card');
+    await expect(card).toContainText('Mica');
+    await expect(card.locator('.tag')).toHaveText('Example');
+    await expect(card).toContainText('Cat · tabby, red collar');
+    await expect(card).toContainText('Where it was last seen · 2 hours ago');
+    await expect(card.getByRole('img', { name: 'Example: a tabby cat with a red collar' })).toHaveAttribute('src', /^img\/example-cat\.jpg$|\/img\/example-cat\.jpg$/);
+    await expect(card.locator('button, a, [data-id], [id]')).toHaveCount(0);
+    await expect(page.locator('#list button.item')).toHaveCount(0);
+    await expect.poll(() => card.evaluate((n) => n.querySelector('img').naturalWidth)).toBe(228);
+    await expect(card).toHaveAttribute('role', 'group');
+    await expect(card).toHaveAttribute('aria-label', 'Example: This is what a post looks like');
+    // At most one question per list load (an aborted one is asked again, a finished one for the same area is not).
+    expect(asked.filter((k) => k === 'found').length).toBeLessThanOrEqual(asked.filter((k) => k === 'lost').length);
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page.locator('button[data-chip=found]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('button[data-chip=lost]')).toHaveAttribute('aria-pressed', 'true'); // the first one stays on
+    await expect(page.locator('#list button.item')).toHaveCount(3);
+    await expect(page.locator('#list button.item').first()).toBeFocused();
+    await expect(extra).toBeHidden();
+  });
+
+  test('114 fix 1: on a phone the whole example card is in the closed panel at first open, and the order is example, then button', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    const inside = () => page.evaluate(() => {
+      const c = document.querySelector('#empty-extra .ex-card').getBoundingClientRect();
+      const s = document.querySelector('#sheet').getBoundingClientRect();
+      return c.top >= s.top && c.bottom <= s.bottom;
+    });
+    await answerPosts(page); // nothing nearby: no line
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
+    await expect(page.locator('#sheet')).toHaveAttribute('data-state', 'peek');
+    await expect.poll(inside).toBe(true);
+    const order = await page.evaluate(() => [...document.querySelector('#list-panel').children].map((n) => n.id).filter(Boolean));
+    expect(order.indexOf('empty-extra')).toBeLessThan(order.indexOf('open-reunited'));
+    // The copyright line is not covered by the panel.
+    await expect.poll(async () => {
+      const c = await page.locator('#map .maplibregl-ctrl-attrib').boundingBox();
+      const s = await page.locator('#sheet').boundingBox();
+      return c.y + c.height <= s.y + 1;
+    }).toBe(true);
+  });
+
+  test('114 fix 2: the closed panel leaves the location button free at 375x553 and shows the whole card at 390x664', async ({ page }) => {
+    await answerPosts(page);
+    await page.setViewportSize({ width: 375, height: 553 });
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
+    await expect(page.locator('#sheet')).toHaveAttribute('data-state', 'peek');
+    await expect(page.locator('.maplibregl-ctrl-geolocate')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const b = document.querySelector('.maplibregl-ctrl-geolocate').getBoundingClientRect();
+      const s = document.querySelector('#sheet').getBoundingClientRect();
+      const free = window.innerHeight - document.querySelector('.actions').offsetHeight;
+      return s.top >= b.bottom + 7.5 && s.height / free > 0.31;
+    })).toBe(true);
+    await page.setViewportSize({ width: 390, height: 664 });
+    await expect.poll(() => page.evaluate(() => {
+      const c = document.querySelector('#empty-extra .ex-card').getBoundingClientRect();
+      const s = document.querySelector('#sheet').getBoundingClientRect();
+      return c.top >= s.top && c.bottom <= s.bottom;
+    })).toBe(true);
+  });
+
+  test('114 fix 1: with the line about found pets the card is still whole; after "Show" the closed panel is 30% again', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await answerPosts(page, { found: many(2, 'found') });
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-found')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const c = document.querySelector('#empty-extra .ex-card').getBoundingClientRect();
+      return c.bottom <= document.querySelector('#sheet').getBoundingClientRect().bottom;
+    })).toBe(true);
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page.locator('#list button.item')).toHaveCount(2);
+    await expect(page.locator('#sheet')).toHaveAttribute('data-state', 'peek');
+    await expect.poll(() => page.evaluate(() => {
+      const h = document.querySelector('#sheet').getBoundingClientRect().height;
+      const free = window.innerHeight - document.querySelector('.actions').offsetHeight;
+      return Math.abs(h / free - 0.3) < 0.01;
+    })).toBe(true);
+  });
+
+  test('only "Found" on: the line is about lost pets', async ({ page }) => {
+    await answerPosts(page, { lost: many(2, 'lost') });
+    await openHome(page, '?kind=found');
+    await expect(page.locator('#empty-extra .ex-found')).toContainText('There are 2 lost pets in this area.');
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page.locator('button[data-chip=lost]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('button[data-chip=found]')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('empty here and nothing nearby: the example only, no line', async ({ page }) => {
+    await answerPosts(page);
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
+    await expect(page.locator('#empty-extra .ex-found')).toHaveCount(0);
+  });
+
+  test('one lost post: no example and no second question', async ({ page }) => {
+    const asked = await answerPosts(page, { lost: many(1, 'lost'), found: many(2, 'found', 10) });
+    await openHome(page);
+    await expect(page.locator('#list button.item')).toHaveCount(1);
+    await expect(page.locator('#empty-extra')).toBeHidden();
+    await expect(page.locator('#empty-extra .ex-card')).toHaveCount(0);
+    expect(asked).not.toContain('found');
+  });
+
+  test('an error shows no example', async ({ page }) => {
+    allow(page, /status of 500/);
+    await answerPosts(page, { fail: true });
+    await openHome(page);
+    await expect(page.locator('#status')).toHaveText('Could not load posts.');
+    await expect(page.locator('#empty-extra')).toBeHidden();
+    await expect(page.locator('#empty-extra .ex-card')).toHaveCount(0);
+  });
+
+  test('a slow first answer shows no example until the server has answered', async ({ page }) => {
+    let release;
+    const hold = new Promise((ok) => { release = ok; });
+    await answerPosts(page, { hold });
+    await page.goto('/');
+    await expect(page.locator('#map .maplibregl-canvas')).toBeVisible();
+    await expect(page.locator('#status')).toHaveText('Loading...');
+    await page.waitForTimeout(500);
+    await expect(page.locator('#empty-extra')).toBeHidden();
+    release();
+    await expect(page.locator('#status')).toHaveText('No posts in this area.');
+    await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
+  });
+
+  test('both kind chips on: the example stays, no question about the other kind', async ({ page }) => {
+    const asked = await answerPosts(page, { found: many(2, 'found') });
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-found')).toBeVisible();
+    // The newest route wins: from here the server answers empty for both kinds.
+    const asked2 = await answerPosts(page);
+    await page.locator('button[data-chip=found]').click();
+    await expect(page.locator('button[data-chip=found]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#status')).toHaveText('No posts in this area.');
+    await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
+    await expect(page.locator('#empty-extra .ex-found')).toHaveCount(0);
+    // A late map settle can reload the list once before the tap; from the first "both" on, nothing asks for one kind.
+    const fromBoth = asked2.slice(asked2.indexOf('both'));
+    expect(asked2).toContain('both');
+    expect(fromBoth.every((k) => k === 'both')).toBe(true);
+    expect(asked.filter((k) => k === 'found').length).toBeLessThanOrEqual(asked.filter((k) => k === 'lost').length);
+  });
+
+  test.describe('languages', () => {
+    test.use({ lang: 'sr-Latn' });
+    test('three languages: the example and the line follow the language button', async ({ page }) => {
+      await answerPosts(page, { found: many(2, 'found') });
+      await openHome(page);
+      const extra = page.locator('#empty-extra');
+      await expect(extra.locator('.ex-title')).toHaveText('Ovako izgleda oglas');
+      await expect(extra.locator('.tag')).toHaveText('Primer');
+      await expect(extra.locator('.ex-found')).toContainText('U ovom području ima 2 pronađena ljubimca.');
+      await expect(extra.getByRole('button', { name: 'Prikaži' })).toBeVisible();
+      await expect(page.locator('#status')).toHaveText('Nema oglasa u ovom području.');
+      await page.locator('#lang-btn').click();
+      await expect(extra.locator('.ex-title')).toHaveText('Овако изгледа оглас');
+      await expect(extra.locator('.tag')).toHaveText('Пример');
+      await expect(extra.locator('.ex-found')).toContainText('У овом подручју има 2 пронађена љубимца.');
+      await expect(extra.getByRole('button', { name: 'Прикажи' })).toBeVisible();
+      await page.locator('#lang-btn').click();
+      await expect(extra.locator('.ex-title')).toHaveText('This is what a post looks like');
+      await expect(extra.locator('.ex-found')).toContainText('There are 2 found pets in this area.');
+      await expect(extra.getByRole('button', { name: 'Show' })).toBeVisible();
+    });
+
+    test('number forms 1, 2, 5 and 21 in the found line', async ({ page }) => {
+      const forms = { 1: 'pronađen ljubimac.', 2: 'pronađena ljubimca.', 5: 'pronađenih ljubimaca.', 21: 'pronađen ljubimac.' };
+      for (const [n, text] of Object.entries(forms)) {
+        await answerPosts(page, { found: many(Number(n), 'found') }); // the newest route wins
+        await openHome(page);
+        await expect(page.locator('#empty-extra .ex-found span')).toHaveText(`U ovom području ima ${n} ${text}`);
+      }
+    });
+  });
+
+  test('320 px wide: the example is not cut off and nothing sticks out sideways', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await answerPosts(page, { found: many(5, 'found') });
+    await openHome(page);
+    const card = page.locator('#empty-extra .ex-card');
+    await expect(card).toBeAttached();
+    const over = await page.evaluate(() => {
+      const panel = document.getElementById('list-panel');
+      return [...document.querySelectorAll('#empty-extra *')].filter((n) => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== 'inline').length + (panel.scrollWidth > panel.clientWidth + 1 ? 1 : 0);
+    });
+    expect(over).toBe(0);
+  });
+});

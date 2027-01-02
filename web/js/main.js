@@ -13,6 +13,7 @@ import { chipsFromParams, toggleChip, apiKind as apiKindOf, chipSpecies as chipS
 import { initStats, track } from './stats.js';
 import { stripTracking, postFromSearch } from './inapp.js';
 import { createRouteFlow } from './routeflow.js';
+import { createEmptyList, otherKind } from './emptylist.js';
 import { trackDialog } from './history.js';
 import { initLocation, setDevice, openPicker, origin, currentCity, cityLabel, areaName, cityList, loadCities } from './location.js';
 
@@ -161,17 +162,20 @@ async function load() {
   };
   listState = 'loading';
   $('status').textContent = t('loading');
+  emptyList().cancel(); // what is on screen stays; an open question about nearby pets is dropped (story 114)
   try {
     posts = await listPosts(q, controller.signal);
   } catch (err) {
     if (err.name === 'AbortError') return;
     posts = [];
+    focusFirst = false;
     listState = 'error';
     render();
     return;
   }
   listState = 'answered';
   render();
+  if (focusFirst) { focusFirst = false; $('list').querySelector('button.item')?.focus(); }
   if (pendingScroll != null) { $('list-panel').scrollTop = pendingScroll; pendingScroll = null; }
 }
 
@@ -213,6 +217,28 @@ function render() {
   }
   paintSelected();
   paintWhere();
+  paintEmptyExtras(shown.length);
+}
+
+// Story 114: under "No posts in this area" only: a line about the other kind nearby, and an example card. Not while the answer is coming (it stays as it is).
+let emptyExtras = null;
+const emptyList = () => emptyExtras ??= createEmptyList({
+  host: $('empty-extra'), t, tn, el,
+  count: async (kind, signal) => (await listPosts({ bbox: searchBox(), kind, species: chipSpecies(), sinceDays: chips.days7 ? 7 : undefined }, signal)).length,
+  onShow: (kind) => { focusFirst = true; document.querySelector(`.chip[data-chip="${kind}"]`)?.click(); },
+});
+let focusFirst = false;
+function paintEmptyExtras(shownCount) {
+  if (listState === 'loading') return;
+  const host = $('empty-extra');
+  if (listState === 'answered' && !shownCount) {
+    if (host.parentNode.firstElementChild !== host) $('list-panel').prepend(host); // above "Pomogli smo...": the screen order is the document order
+    emptyList().show({ other: otherKind(chips), q: { bbox: searchBox(), species: chipSpecies(), days7: chips.days7 }, l: getLang() });
+  } else {
+    emptyList().hide();
+    if (host.previousElementSibling !== $('list')) $('list').after(host);
+  }
+  sheet?.refresh();
 }
 
 // "Beograd · pre 2 sata · 1,2 km": area is the nearest city from cities.json,
@@ -436,7 +462,15 @@ function init() {
     sheet: $('sheet'), grab: $('sheet-grab'), closeBtn: $('sheet-close'),
     actions: document.querySelector('.actions'), chrome: document.querySelector('.chrome'),
     wide: matchMedia('(min-width:768px)'),
+    // Story 114: while the example card is shown, the closed list is as high as it takes to show the whole card.
+    peekNeed: () => {
+      const card = document.querySelector('#empty-extra:not([hidden]) .ex-card');
+      if (!card) return 0;
+      const panel = $('list-panel');
+      return $('sheet').querySelector('.sheet-head').offsetHeight + card.getBoundingClientRect().bottom - panel.getBoundingClientRect().top + panel.scrollTop + 12;
+    },
   });
+  if (globalThis.ResizeObserver) new ResizeObserver(() => sheet?.refresh()).observe($('empty-extra')); // the line about found pets comes later
   // Story 110: on phones the map credit rides above the list (CSS reads --sheet-h), whatever position the list is in.
   if (globalThis.ResizeObserver) {
     new ResizeObserver(() => document.documentElement.style.setProperty('--sheet-h', `${$('sheet').offsetHeight}px`)).observe($('sheet'));
