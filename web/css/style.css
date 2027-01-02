@@ -36,7 +36,7 @@ input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(-
 .thumbs li{display:flex;flex-direction:column;gap:4px;width:110px}
 .thumbs img{width:110px;height:84px;object-fit:cover;border-radius:var(--radius-tag)}
 .thumbs .row{margin:0;gap:2px}.thumbs button{min-width:var(--tap);padding:2px}
-.map-msg{position:absolute;inset:7.75rem 1rem auto 1rem;z-index:2;margin:0;padding:.6rem .8rem;background:var(--surface-2);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-control);font-size:var(--fs-secondary);text-align:center}
+.map-msg{position:absolute;inset:7.75rem 3.5rem auto 1rem;z-index:2;margin:0;padding:.6rem .8rem;background:var(--surface-2);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-control);font-size:var(--fs-secondary);text-align:center}
 .msg-form,.inbox{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
 .msg-form h3,.inbox h3{margin:0 0 4px;font-size:var(--fs-card)}
 .msg-form label{display:block;font-size:var(--fs-secondary)}
@@ -90,7 +90,12 @@ button.danger{color:var(--danger);border-color:var(--danger)}
 .chip[aria-pressed=true]:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
 main{position:fixed;inset:0}
 #map{position:relative;width:100%;height:100%}
-.maplibregl-ctrl-top-right{margin-top:112px}
+#map .maplibregl-ctrl-top-right{margin-top:112px}
+/* Story 110: the map credit stays readable and tappable. On phones it rides at the left edge above the list and the two buttons; the small maps use 10px text. */
+#map .maplibregl-ctrl-bottom-right{bottom:calc(var(--actions-h) + var(--sheet-h,0px));left:0;right:auto}
+.maplibregl-ctrl-attrib{max-width:100%}
+.wz-map .maplibregl-ctrl-attrib,.alerts-map .maplibregl-ctrl-attrib,.maplibregl-ctrl-attrib.maplibregl-compact{font-size:10px}
+.wz-map .maplibregl-ctrl-attrib a,.alerts-map .maplibregl-ctrl-attrib a{color:#1e293b}
 #sheet{position:fixed;left:0;right:0;bottom:var(--actions-h);z-index:5;display:flex;flex-direction:column;min-height:0;background:var(--surface);border-radius:var(--radius-sheet) var(--radius-sheet) 0 0;box-shadow:var(--shadow-sheet);transition:height .2s ease}
 .sheet-head{flex:none}
 .grab{display:flex;justify-content:center;align-items:center;width:100%;min-height:var(--tap);border:0;border-radius:var(--radius-sheet) var(--radius-sheet) 0 0;background:transparent;padding:0;touch-action:none;cursor:grab}
@@ -146,8 +151,9 @@ main{position:fixed;inset:0}
   .sheet-title{padding-top:8px}
   .sheet-close{display:none}
   .actions{right:auto;width:400px;border-right:1px solid var(--border)}
-  .maplibregl-ctrl-top-right{margin-top:0}
-  .map-msg{inset:1rem 1rem auto 1rem}
+  #map .maplibregl-ctrl-top-right{margin-top:0}
+  .map-msg{inset:1rem 3.5rem auto 1rem}
+  #map .maplibregl-ctrl-bottom-right{bottom:0;left:auto;right:0}
 }
 @media (max-width:400px){.searchbar{padding-left:12px}.actions{padding:10px 8px}.actions button{font-size:var(--fs-secondary)}}
 

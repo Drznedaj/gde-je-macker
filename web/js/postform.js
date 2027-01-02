@@ -1,7 +1,9 @@
 // Create-post wizard (3 steps), photo downscale, and manage-token flows (edit, renew, reunite).
 // Privacy: the manage token lives only in localStorage on this device and in the link shown once.
 // It is never logged, never sent anywhere except the X-Manage-Token header of the API call.
-import { SERBIA_BOX } from './config.js';
+import { SERBIA_BOX, MAP } from './config.js';
+
+const PIN_STEP = { lat: 0.0009, lon: 0.0013 }; // about 100 m per arrow key press (as in the alerts window)
 import { attachSmallLabels } from './basemap.js';
 import { track } from './stats.js';
 import { createPost, uploadPhoto, updatePost, renewPost, reunitePost, deletePost, getPost, checkManage, ApiError, MOCK } from './api.js';
@@ -330,6 +332,7 @@ function ensureMap() {
       container: 'wz-map', style,
       center: point ? [point.lon, point.lat] : main.getCenter().toArray(),
       zoom: point ? 15 : main.getZoom(),
+      attributionControl: { compact: false, customAttribution: MAP.attributionShort }, // story 110: the credit is seen without touching the map
     });
   } catch { // e.g. no WebGL for a second map
     mapNote('wiz.map_none');
@@ -340,7 +343,27 @@ function ensureMap() {
   attachSmallLabels(wmap, getLang);
   wmap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   wmap.on('click', (e) => setPoint({ lat: +e.lngLat.lat.toFixed(5), lon: +e.lngLat.lng.toFixed(5) }));
+  // Story 110, keyboard: the focused map pans with the arrows (MapLibre); Enter drops the pin in the middle of the view.
+  const box = $('wz-map');
+  if (!box.dataset.keys) {
+    box.dataset.keys = '1';
+    box.addEventListener('keydown', (e) => {
+      const onMap = e.target === box || e.target === box.querySelector('canvas');
+      if (e.key !== 'Enter' || !onMap || !wmap) return;
+      e.preventDefault();
+      const c = wmap.getCenter();
+      setPoint({ lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5) });
+    });
+  }
   if (point) placeMarker(point);
+}
+
+/** Story 110: when the pin is (nearly) out of the visible map, the map follows it. */
+function keepInView(map, p) {
+  if (!map || !p) return;
+  const c = map.getCanvas();
+  const s = map.project([p.lon, p.lat]);
+  if (s.x < 30 || s.y < 60 || s.x > c.clientWidth - 30 || s.y > c.clientHeight - 30) map.jumpTo({ center: [p.lon, p.lat] });
 }
 
 function placeMarker(p) {
@@ -351,8 +374,22 @@ function placeMarker(p) {
       const ll = wmarker.getLngLat();
       setPoint({ lat: +ll.lat.toFixed(5), lon: +ll.lng.toFixed(5) });
     });
+    const n = wmarker.getElement();
+    n.tabIndex = 0;
+    n.addEventListener('keydown', (e) => {
+      const d = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+      if (!d || !point) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPoint({ lat: +(point.lat + d[0] * PIN_STEP.lat).toFixed(5), lon: +(point.lon + d[1] * PIN_STEP.lon).toFixed(5) });
+      keepInView(wmap, point);
+      wmarker.getElement().focus();
+    });
   }
   wmarker.setLngLat([p.lon, p.lat]).addTo(wmap);
+  const n = wmarker.getElement(); // MapLibre writes its own label when the marker is added, so ours goes on after
+  n.setAttribute('role', 'button');
+  n.setAttribute('aria-label', t('wiz.pin_label'));
 }
 
 function setPoint(p) {
