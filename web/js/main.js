@@ -71,7 +71,7 @@ async function initMap() {
     style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec, bordersUrl: abs(MAP.bordersUrl) }),
     ...firstView,
     maxBounds: MAP.maxBounds,
-    attributionControl: { customAttribution: MAP.attribution },
+    attributionControl: { compact: false, customAttribution: MAP.attribution }, // story 110: a line of text, not the "i" button
     locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate.unavailable') },
   });
   if (tilesUrl && styleSpec) {
@@ -437,6 +437,10 @@ function init() {
     actions: document.querySelector('.actions'), chrome: document.querySelector('.chrome'),
     wide: matchMedia('(min-width:768px)'),
   });
+  // Story 110: on phones the map credit rides above the list (CSS reads --sheet-h), whatever position the list is in.
+  if (globalThis.ResizeObserver) {
+    new ResizeObserver(() => document.documentElement.style.setProperty('--sheet-h', `${$('sheet').offsetHeight}px`)).observe($('sheet'));
+  }
   postPage = initPostPage({
     getMap: () => (mapLoadedOnce ? map : undefined), // the small map copies the style, so it waits for the big one
     find: async (id) => findPost(id),

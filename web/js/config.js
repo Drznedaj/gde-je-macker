@@ -35,7 +35,10 @@ export const MAP = {
   kosovoNamesUrl: 'data/kosovo-names.json',
   bordersUrl: 'data/disputed-borders.geojson',
   glyphsUrl: 'assets/fonts/{fontstack}/{range}.pbf',
-  attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://protomaps.com">Protomaps</a>',
+  // Story 110: links open in a new tab, so a tap on the credit never leaves a half-filled form.
+  attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>',
+  // The two small maps (form, alerts window) show only this, so a tap to place the pin rarely hits it.
+  attributionShort: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>',
 };
 
 // Rough Serbia box for the client-side pin check (the server does the exact check).

@@ -1,5 +1,5 @@
 // Flows: share, poster, reports, filters, city picker, location, languages, privacy and terms pages.
-import { test, expect, unique, freshPage } from '../lib/test.mjs';
+import { test, expect, unique, freshPage, allow } from '../lib/test.mjs';
 import { createPost, waitPublic } from '../lib/api.mjs';
 import { openHome } from '../lib/ui.mjs';
 
@@ -141,4 +141,186 @@ test('the map works with and without the tiles file', async ({ page }) => {
   else await expect(msg).toContainText('Map tiles are not built');
   await expect(page.locator('#map .maplibregl-canvas')).toBeVisible();
   await expect(page.locator('#list-panel')).toBeVisible();
+});
+
+// ---- Story 110: the map credit is visible on every map, the pin can be set by keyboard, the map line leaves the buttons free ----
+const SIZES = [['phone', { width: 320, height: 640 }], ['desktop', { width: 1280, height: 800 }]];
+
+/** The element at the centre of the credit is the credit itself (nothing lies over it) and the text is readable. */
+async function creditIsOnTop(loc) {
+  await loc.scrollIntoViewIfNeeded();
+  await expect(loc).toContainText('OpenStreetMap');
+  const r = await loc.evaluate((n) => {
+    const b = n.getBoundingClientRect();
+    const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    return { ok: n === hit || n.contains(hit), hit: `${hit?.tagName}#${hit?.id}.${hit?.className} at ${Math.round(b.y)} h ${Math.round(b.height)}`, font: parseFloat(getComputedStyle(n).fontSize), right: b.right, vw: innerWidth };
+  });
+  expect(r.ok, `something lies over the map credit: ${r.hit}`).toBe(true);
+  expect(r.font).toBeGreaterThanOrEqual(10);
+  expect(r.right).toBeLessThanOrEqual(r.vw);
+}
+
+for (const [label, size] of SIZES) {
+  test(`110 the map credit is on the main map, above the buttons and the list (${label})`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openHome(page);
+    const credit = page.locator('#map .maplibregl-ctrl-attrib');
+    await creditIsOnTop(credit);
+    if (size.width < 768) {
+      for (const state of ['peek', 'half']) { // full: the list covers the map, nothing of it is left to credit
+        while ((await page.locator('#sheet').getAttribute('data-state')) !== state) await page.locator('#sheet-grab').click();
+        await expect.poll(async () => {
+          const c = await credit.boundingBox();
+          const s = await page.locator('#sheet').boundingBox();
+          return c.y + c.height <= s.y + 1;
+        }, { message: `credit above the list (${state})` }).toBe(true);
+        await creditIsOnTop(credit);
+      }
+    }
+  });
+
+  test(`110 the map credit is on the form map (${label})`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openHome(page);
+    await page.locator('#act-lost').click();
+    await page.locator('#post-dlg input[name=species][value=cat]').check({ force: true });
+    await page.locator('#wz-next').click();
+    await expect(page.locator('#wz-map canvas')).toBeVisible({ timeout: 15_000 });
+    await creditIsOnTop(page.locator('#wz-map .maplibregl-ctrl-attrib'));
+  });
+
+  test(`110 the map credit is on the map of the alerts window (${label})`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === 'iphone-webkit', 'on an iPhone the bell asks to add the site to the Home Screen first (covered by 077)');
+    await page.setViewportSize(size);
+    await openHome(page);
+    await page.locator('#alerts-btn').click();
+    const dlg = page.locator('#alerts-dlg');
+    await dlg.getByRole('button', { name: 'Tell me about lost pets nearby' }).click();
+    await expect(dlg.locator('.alerts-map canvas')).toBeVisible();
+    await creditIsOnTop(dlg.locator('.alerts-map .maplibregl-ctrl-attrib'));
+  });
+
+  test(`110 the line on the map leaves the zoom and location buttons free (${label})`, async ({ page }) => {
+    allow(page, /maplibre-gl|ERR_FAILED/);
+    await page.setViewportSize(size);
+    await page.route(/\/vendor\/maplibre-gl\.js/, (r) => r.abort());
+    await page.goto('/');
+    const line = page.locator('#map .map-off');
+    await expect(line).toContainText('The map cannot be shown');
+    // The buttons are not there without the library, so check the space they would use: the right-hand 50 px of the map.
+    const box = await line.boundingBox();
+    const map = await page.locator('#map').boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(map.x + map.width - 50);
+  });
+}
+
+test('110 with the map running, the map line does not lie over the zoom and location buttons', async ({ page }) => {
+  await openHome(page);
+  const msg = page.locator('#map .map-msg');
+  test.skip(await msg.count() === 0, 'this stack has tiles: no line');
+  const m = await msg.boundingBox();
+  for (const b of await page.locator('#map .maplibregl-ctrl-top-right button').all()) {
+    const r = await b.boundingBox();
+    const apart = m.x + m.width <= r.x || r.x + r.width <= m.x || m.y + m.height <= r.y || r.y + r.height <= m.y;
+    expect(apart, 'the map line overlaps a map button').toBe(true);
+  }
+});
+
+// Fix round 1 (PM check of PR 112): the credit covers no map button, its links open in a new tab, and the pin stays on the map.
+const SIZES3 = [['320x568', { width: 320, height: 568 }], ['375x812', { width: 375, height: 812 }], ['desktop', { width: 1280, height: 800 }]];
+
+const openMain = async (page) => { await openHome(page); return page.locator('#map'); };
+const openForm = async (page) => {
+  await openHome(page);
+  await page.locator('#act-lost').click();
+  await page.locator('#post-dlg input[name=species][value=cat]').check({ force: true });
+  await page.locator('#wz-next').click();
+  await expect(page.locator('#wz-map canvas')).toBeVisible({ timeout: 15_000 });
+  return page.locator('#wz-map');
+};
+const openAlerts = async (page) => {
+  await openHome(page);
+  await page.locator('#alerts-btn').click();
+  const dlg = page.locator('#alerts-dlg');
+  await dlg.getByRole('button', { name: 'Tell me about lost pets nearby' }).click();
+  await expect(dlg.locator('.alerts-map canvas')).toBeVisible();
+  return dlg.locator('.alerts-map');
+};
+const MAPS = [['main map', openMain], ['form map', openForm], ['alerts map', openAlerts]];
+
+for (const [label, size] of SIZES3) {
+  for (const [name, open] of MAPS) {
+    test(`110 fix 1: the credit covers no button and opens in a new tab, ${name} (${label})`, async ({ page }, testInfo) => {
+      test.skip(name === 'alerts map' && testInfo.project.name === 'iphone-webkit', 'on an iPhone the bell asks to add the site to the Home Screen first (covered by 077)');
+      await page.setViewportSize(size);
+      const map = await open(page);
+      const credit = map.locator('.maplibregl-ctrl-attrib');
+      await expect(credit).toContainText('OpenStreetMap');
+      const links = credit.locator('a');
+      expect(await links.count()).toBeGreaterThan(0);
+      for (const a of await links.all()) {
+        await expect(a).toHaveAttribute('target', '_blank');
+        await expect(a).toHaveAttribute('rel', /noopener/);
+      }
+      if (name !== 'main map') await expect(links).toHaveCount(1); // the small maps show only "© OpenStreetMap"
+      const c = await credit.boundingBox();
+      for (const b of await map.locator('.maplibregl-ctrl button').all()) {
+        if (!(await b.isVisible())) continue;
+        const r = await b.boundingBox();
+        const apart = c.x + c.width <= r.x || r.x + r.width <= c.x || c.y + c.height <= r.y || r.y + r.height <= c.y;
+        expect(apart, `the credit overlaps a map button (${await b.getAttribute('aria-label')})`).toBe(true);
+      }
+    });
+  }
+
+  for (const [name, open] of MAPS.slice(1)) {
+    test(`110 fix 1: a pin moved 25 times by arrow key is still inside the map, ${name} (${label})`, async ({ page }, testInfo) => {
+      test.skip(name === 'alerts map' && testInfo.project.name === 'iphone-webkit', 'on an iPhone the bell asks to add the site to the Home Screen first (covered by 077)');
+      await page.setViewportSize(size);
+      const map = await open(page);
+      await map.locator('canvas').focus();
+      await page.keyboard.press('Enter'); // the pin goes to the middle
+      const pin = map.locator('.maplibregl-marker');
+      await expect(pin).toBeVisible();
+      await pin.focus();
+      for (let i = 0; i < 25; i++) await page.keyboard.press(i % 2 ? 'ArrowRight' : 'ArrowUp');
+      await expect(pin).toBeFocused();
+      const m = await map.boundingBox();
+      const p = await pin.boundingBox();
+      expect(p.x).toBeGreaterThanOrEqual(m.x);
+      expect(p.y).toBeGreaterThanOrEqual(m.y);
+      expect(p.x + p.width).toBeLessThanOrEqual(m.x + m.width);
+      expect(p.y + p.height).toBeLessThanOrEqual(m.y + m.height);
+    });
+  }
+}
+
+test('110 a whole post is published with the keyboard only',async ({ page }) => {
+  await openHome(page);
+  const press = async (sel, key = 'Enter') => { await page.locator(sel).focus(); await page.keyboard.press(key); };
+  await press('#act-lost');
+  await expect(page.locator('#post-dlg')).toBeVisible();
+  await press('#post-dlg input[name=species][value=cat]', 'Space');
+  await expect(page.locator('#post-dlg input[name=species][value=cat]')).toBeChecked();
+  await press('#wz-next');
+  await expect(page.locator('#wz-2')).toBeVisible();
+  const canvas = page.locator('#wz-map canvas');
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await canvas.focus();
+  await page.keyboard.press('ArrowRight'); // the map pans
+  await page.keyboard.press('Enter'); // the pin goes to the middle
+  await expect(page.locator('#pin-text')).toContainText(/\d/);
+  const first = await page.locator('#pin-text').innerText();
+  const pin = page.locator('#wz-map .maplibregl-marker');
+  await expect(pin).toHaveAttribute('aria-label', /Arrow keys/);
+  await pin.focus();
+  await page.keyboard.press('ArrowUp'); // the pin moves about 100 m
+  await expect(pin).toBeFocused();
+  await expect(page.locator('#pin-text')).not.toHaveText(first); // the status line reads the new place out
+  await press('#wz-next');
+  await expect(page.locator('#wz-3')).toBeVisible();
+  await page.locator('#post-dlg input[name=contact]').focus();
+  await page.keyboard.type('Call after six in the evening');
+  await press('#pf-submit');
+  await expect(page.locator('#wz-done')).toBeVisible({ timeout: 30_000 });
 });
