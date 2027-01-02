@@ -61,11 +61,15 @@ async function initMap() {
     try { styleSpec = await loadStyleSpec(abs(MAP.styleUrl)); } catch { /* falls back to a blank background */ }
   }
   const glyphs = abs(MAP.glyphsUrl.slice(0, MAP.glyphsUrl.indexOf('{'))) + MAP.glyphsUrl.slice(MAP.glyphsUrl.indexOf('{'));
+  // The first view is the chosen place when it is known, else all of Serbia (story 036). Nothing moves the map at 'load' (story 109).
+  const o0 = origin();
+  const firstView = o0
+    ? { center: [o0.lon, o0.lat], zoom: 12 }
+    : { bounds: [[SERBIA_BOX.west, SERBIA_BOX.south], [SERBIA_BOX.east, SERBIA_BOX.north]], fitBoundsOptions: { padding: 8 } };
   map = new maplibregl.Map({
     container: 'map',
     style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec, bordersUrl: abs(MAP.bordersUrl) }),
-    // All of Serbia until a location is known (story 036).
-    bounds: [[SERBIA_BOX.west, SERBIA_BOX.south], [SERBIA_BOX.east, SERBIA_BOX.north]], fitBoundsOptions: { padding: 8 },
+    ...firstView,
     maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
     locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate.unavailable') },
@@ -85,8 +89,12 @@ async function initMap() {
   const geo = new maplibregl.GeolocateControl({ fitBoundsOptions: { maxZoom: 14 } });
   geo.on('geolocate', (e) => setDevice({ lat: e.coords.latitude, lon: e.coords.longitude }, true));
   map.addControl(geo, 'top-right');
+  // The style is there (tiles may still be coming): the form's map can copy it now.
+  map.once('style.load', () => { styleReady = true; document.dispatchEvent(new CustomEvent('mapstate')); });
   map.on('load', () => {
     mapLoadedOnce = true;
+    setMapState('ready');
+    mapLine(null);
     flow.mapLoaded(); // a post opened before the map was ready: move the map to it (only if its page is still open)
     postPage?.mapReady(); // the small map on the post page fills in now, in the box it already has
     markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
@@ -96,33 +104,73 @@ async function initMap() {
   map.on('moveend', scheduleLoad);
 }
 
+// What the list asks for: the map's view, or (no map yet) the chosen place with the default radius, or all of Serbia.
+function searchBox() {
+  if (map && mapLoadedOnce) {
+    const b = map.getBounds();
+    return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((n) => +n.toFixed(5));
+  }
+  const o = origin();
+  if (!o) return [SERBIA_BOX.west, SERBIA_BOX.south, SERBIA_BOX.east, SERBIA_BOX.north];
+  const dLat = DEFAULT_RADIUS_KM / 111;
+  const dLon = DEFAULT_RADIUS_KM / (111 * Math.cos((o.lat * Math.PI) / 180));
+  return [o.lon - dLon, o.lat - dLat, o.lon + dLon, o.lat + dLat].map((n) => +n.toFixed(5));
+}
+
+// Story 109: 'loading' until the library and the style are there, then 'ready', or 'failed' (blocked, no WebGL).
+let mapState = 'loading';
+let listState = 'loading'; // 'loading' | 'error' | 'answered'
+function setMapState(s) {
+  mapState = s;
+  document.dispatchEvent(new CustomEvent('mapstate'));
+}
+let styleReady = false;
+// One line in the free part of the map: "loading" when the map is late for more than a moment, "unavailable" when it is not coming.
+function mapLine(key) {
+  let msg = $('map').querySelector('.map-msg.map-off');
+  if (!key) { msg?.remove(); return; }
+  if (!msg) {
+    msg = el('p', { className: 'map-msg map-off', role: 'status' });
+    $('map').append(msg);
+  }
+  msg.dataset.i18n = key;
+  msg.textContent = t(key);
+}
+function mapFailed() {
+  if (mapState === 'ready') return;
+  setMapState('failed');
+  mapLine('map.unavailable');
+}
+setTimeout(() => { if (mapState === 'loading') mapLine('wiz.map_loading'); }, 1200);
+
 function scheduleLoad() {
   clearTimeout(timer);
   timer = setTimeout(load, DEBOUNCE_MS);
 }
 
 async function load() {
-  if (flow.isOpen()) return; // the list stays as it was while a post page is open (back restores it)
+  // The list stays as it was while a post page is open (back restores it); a cold open of a post link has no list yet, so it loads behind the page.
+  if (flow.isOpen() && listState === 'answered') return;
   controller?.abort();
   controller = new AbortController();
-  if (!map) return;
-  const b = map.getBounds();
   const q = {
-    bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((n) => +n.toFixed(5)),
+    bbox: searchBox(),
     kind: apiKind(),
     species: chipSpecies(),
     sinceDays: chips.days7 ? 7 : undefined,
   };
+  listState = 'loading';
   $('status').textContent = t('loading');
   try {
     posts = await listPosts(q, controller.signal);
   } catch (err) {
     if (err.name === 'AbortError') return;
     posts = [];
-    $('status').textContent = t('error');
+    listState = 'error';
     render();
     return;
   }
+  listState = 'answered';
   render();
   if (pendingScroll != null) { $('list-panel').scrollTop = pendingScroll; pendingScroll = null; }
 }
@@ -135,8 +183,10 @@ function render() {
   markers?.setPosts(shown);
   const list = $('list');
   list.replaceChildren();
-  if (shown.length) $('status').textContent = t('count', { n: shown.length });
-  else if ($('status').textContent !== t('error')) $('status').textContent = t('empty');
+  // "No posts" only once the server has answered with an empty list (story 109).
+  if (listState === 'error') $('status').textContent = t('error');
+  else if (listState === 'loading') $('status').textContent = t('loading');
+  else $('status').textContent = shown.length ? t('count', { n: shown.length }) : t('empty');
   for (const p of shown) {
     const photo = p.photos?.[0];
     const thumb = photoNode(p, 'thumb');
@@ -157,7 +207,7 @@ function render() {
     btn.addEventListener('click', () => {
       sheet?.set('peek');
       openPost(p.id); // saves list scroll and map view first
-      map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
+      if (mapLoadedOnce) map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
     });
     list.append(el('li', {}, btn));
   }
@@ -248,10 +298,8 @@ const flow = createRouteFlow({
     paintSelected();
     $('list-panel').scrollTop = listScroll;
     pendingScroll = listScroll;
-    if (map && mapLoadedOnce) {
-      if (prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
-      scheduleLoad(); // the posts were not loaded while the post page was open (also when the map never moved)
-    } // else the map's own 'load' loads them
+    if (map && mapLoadedOnce && prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
+    scheduleLoad(); // the posts were not loaded while the post page was open (also when the map never moved, or is not there)
     prevView = null;
     document.querySelector(`button.item[data-id="${CSS.escape(opener ?? '')}"]`)?.focus({ preventScroll: true });
   },
@@ -337,6 +385,7 @@ function onLocation({ quiet }) {
   if (o && !quiet && map) map.jumpTo({ center: [o.lon, o.lat], zoom: 12 });
   paintArea();
   render();
+  if (!mapLoadedOnce) load(); // no map yet (late, or none at all): the list follows the chosen place
 }
 
 function applyBrand() {
@@ -399,10 +448,12 @@ function init() {
     onClose: (id) => closePosterRoute(id),
   });
   initRouter(onRoute); // does not wait for the map (story 091)
-  initMap().catch(() => { /* no map: the post page and the list of the home still work without it */ }).then(() => initLocation(onLocation));
+  // Story 109: the map and the location start side by side; the list does not wait for a late map library.
+  initMap().catch(mapFailed);
+  initLocation(onLocation).then(() => { if (!mapLoadedOnce && !origin()) load(); });
   initReunited();
   initAlerts({ before: $('lang-btn'), getMap: () => map });
-  initPostForm({ getMap: () => map, onChanged: () => load() });
+  initPostForm({ getMap: () => (styleReady ? map : undefined), mapState: () => mapState, onChanged: () => load() });
   openFromAddress();
 }
 

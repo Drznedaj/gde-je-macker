@@ -139,6 +139,8 @@ export function initPostForm(context) {
   });
   form.addEventListener('input', () => { saveDraft(); liveReview(); });
   syncKind();
+  // Story 109: the map library came (or failed) while step 2 is open: the box fills in by itself, what was entered stays.
+  document.addEventListener('mapstate', () => { if (step === 2 && !done && $('post-dlg').open) ensureMap(); });
   // Esc on the "published" screen must not close the dialog: the manage link is shown only once (use the Done button).
   const keepDone = (e) => { if (done) e.preventDefault(); };
   $('post-dlg').addEventListener('cancel', keepDone);
@@ -296,16 +298,45 @@ function next() {
 }
 
 // ---- inline map (step 2) ----
+// Story 109: a line inside the map box while the map is coming, or when it cannot be shown (then "My location" is the way).
+function mapNote(key) {
+  const box = $('wz-map');
+  const hint = $('wz-2').querySelector('[data-i18n="wiz.map_hint"]'); // "tap the map" makes no sense without a map
+  if (hint) hint.hidden = key === 'wiz.map_none';
+  let n = box.querySelector('.wz-map-msg');
+  if (!key) { n?.remove(); return; }
+  if (!n) {
+    n = document.createElement('p');
+    n.className = 'wz-map-msg';
+    n.setAttribute('role', 'status');
+    box.append(n);
+  }
+  n.dataset.i18n = key;
+  n.textContent = t(key);
+}
+
 function ensureMap() {
   if (wmap) { wmap.resize(); return; }
   const main = ctx.getMap();
+  if (!main || !globalThis.maplibregl) { // the big map (or its library) is late, or is not coming at all
+    mapNote(ctx.mapState?.() === 'failed' ? 'wiz.map_none' : 'wiz.map_loading');
+    return;
+  }
   let style;
   try { style = main.getStyle(); } catch { style = { version: 8, sources: {}, layers: [] }; }
-  wmap = new maplibregl.Map({
-    container: 'wz-map', style,
-    center: point ? [point.lon, point.lat] : main.getCenter().toArray(),
-    zoom: point ? 15 : main.getZoom(),
-  });
+  let m;
+  try {
+    m = new maplibregl.Map({
+      container: 'wz-map', style,
+      center: point ? [point.lon, point.lat] : main.getCenter().toArray(),
+      zoom: point ? 15 : main.getZoom(),
+    });
+  } catch { // e.g. no WebGL for a second map
+    mapNote('wiz.map_none');
+    return;
+  }
+  wmap = m;
+  mapNote(null);
   attachSmallLabels(wmap, getLang);
   wmap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   wmap.on('click', (e) => setPoint({ lat: +e.lngLat.lat.toFixed(5), lon: +e.lngLat.lng.toFixed(5) }));
@@ -340,7 +371,7 @@ function setPoint(p) {
 // "My location": read once in the browser and used only as the starting pin. Nothing is sent or stored by this button.
 function locate() {
   const btn = $('wz-locate');
-  const fail = () => { $('e-pin').textContent = t('wiz.locate_failed'); btn.disabled = false; };
+  const fail = () => { $('e-pin').textContent = t(wmap ? 'wiz.locate_failed' : 'wiz.locate_failed_nomap'); btn.disabled = false; };
   if (!navigator.geolocation) { fail(); return; }
   btn.disabled = true;
   $('e-pin').textContent = '';

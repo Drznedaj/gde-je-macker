@@ -233,14 +233,26 @@ export function initPostPage(ctx) {
     page.setAttribute('aria-busy', 'true');
     page.hidden = false;
     // The post and the city list are fetched together; neither waits for the map.
-    const [p] = await Promise.all([Promise.resolve().then(() => ctx.find(id)).catch(() => null), loadCities().catch(() => [])]);
+    let failure = null;
+    const [p] = await Promise.all([Promise.resolve().then(() => ctx.find(id)).catch((e) => { failure = e ?? new Error('failed'); return null; }), loadCities().catch(() => [])]);
     page.removeAttribute('aria-busy');
     if (mine !== ticket) return null;
     if (!p) {
       clear();
+      // Story 109: "not available" only when the server said so (404, or an empty answer). No connection or a server error is
+      // its own text with a retry button.
+      const gone = !failure || failure.status === 404;
+      const [title, body] = gone ? ['post.gone', 'post.gone.body']
+        : failure.status ? ['post.error', 'post.error.body'] : ['post.offline', 'post.offline.body'];
       const back = el('button', { type: 'button' }, t('post.back'));
       back.addEventListener('click', () => ctx.onClose());
-      page.append(el('div', { className: 'pp-gone' }, el('div', { role: 'alert' }, el('h2', {}, t('post.gone')), el('p', {}, t('post.gone.body'))), back));
+      const actions = [];
+      if (!gone) {
+        const retry = el('button', { type: 'button', className: 'primary pp-retry' }, t('post.retry'));
+        retry.addEventListener('click', () => open(id));
+        actions.push(retry);
+      }
+      page.append(el('div', { className: 'pp-gone' }, el('div', { role: 'alert' }, el('h2', {}, t(title)), el('p', {}, t(body))), ...actions, back));
       return null;
     }
     current = p;

@@ -42,6 +42,9 @@ test('072 the own alert spot is kept when the city or the location changes @chro
   await page.locator('#city-q').fill('Subotica');
   await page.locator('#city-dlg').getByRole('button', { name: 'Subotica' }).click();
   await expect(page.locator('#area-btn')).toContainText('Subotica');
+  // Story 109: closing a window takes its history entry with history.back(), which finishes a moment later. A reload started
+  // before that is cancelled by the browser (net::ERR_ABORTED), so wait until the app's own history is back at its start.
+  await page.waitForFunction(() => (history.state?.d ?? 0) === 0);
   await page.reload();
   expect((await alertsState(page)).places.map((p) => p.cell)).toEqual([cell]);
   await page.locator('#alerts-btn').click();
@@ -251,4 +254,215 @@ test('091 the location question comes only once the visitor goes to the map', as
   await expect(page.locator('#city-dlg')).toBeVisible({ timeout: 20_000 }); // now it asks (location is denied here, so the picker)
   expect(w.problems).toEqual([]);
   await context.close();
+});
+
+// ---- Story 109: the app stays honest when the map or the network is late ----
+const LISTED = /^(\d+ posts in view|No posts in this area\.)$/;
+const isPostsList = (r) => /\/api\/v1\/posts\?/.test(r.url());
+const localStamp = () => {
+  const d = new Date(Date.now() - 3600_000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const toStep2 = async (page) => {
+  await page.locator('#act-lost').click();
+  await expect(page.locator('#post-dlg')).toBeVisible();
+  await page.locator('#post-dlg input[name=species][value=cat]').check({ force: true });
+  await page.locator('#wz-next').click();
+  await expect(page.locator('#wz-2')).toBeVisible();
+};
+
+test('109 the map library is 6 seconds late while the form is open: the list comes first, the map by itself', async ({ page }) => {
+  await page.route(/\/vendor\/maplibre-gl\.js/, async (r) => { await new Promise((ok) => setTimeout(ok, 6000)); await r.continue(); });
+  const listed = page.waitForResponse(isPostsList, { timeout: 5000 }); // before the library is there
+  await page.goto('/', { waitUntil: 'commit' });
+  await listed;
+  await expect(page.locator('#status')).toHaveText(LISTED);
+  await toStep2(page);
+  await expect(page.locator('#wz-map')).toContainText('The map is loading');
+  const when = localStamp();
+  await page.locator('#post-form input[name=last_seen_at]').fill(when);
+  await expect(page.locator('#wz-map canvas')).toBeVisible({ timeout: 25_000 }); // appears by itself
+  await expect(page.locator('#wz-map .wz-map-msg')).toHaveCount(0);
+  await expect(page.locator('#post-form input[name=last_seen_at]')).toHaveValue(when); // what was entered stays
+  await page.locator('#wz-map').click();
+  await expect(page.locator('#pin-text')).toContainText(/\d/);
+});
+
+const noMapCase = (title, setup) => test(title, async ({ page, context }) => {
+  allow(page, /maplibre-gl|ERR_FAILED/);
+  await setup(page);
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 44.81, longitude: 20.46 });
+  const listed = page.waitForResponse(isPostsList, { timeout: 15_000 });
+  await page.goto('/');
+  await listed; // the list asks the server without a map
+  await expect(page.locator('#status')).toHaveText(LISTED);
+  await expect(page.locator('#map .map-msg')).toContainText('The map cannot be shown');
+  await toStep2(page);
+  await expect(page.locator('#wz-map')).toContainText('My location');
+  await expect(page.locator('#wz-2 [data-i18n="wiz.map_hint"]')).toBeHidden(); // no "tap the map" without a map
+  await page.locator('#wz-locate').click();
+  await expect(page.locator('#pin-text')).toContainText(/\d/); // the place is set without a map
+});
+
+noMapCase('109 the map library is blocked: one line says so, the list works, "My location" sets the place', async (page) => {
+  await page.route(/\/vendor\/maplibre-gl\.js/, (r) => r.abort());
+});
+noMapCase('109 no WebGL: one line says so, the list works, "My location" sets the place', async (page) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...a) { return /webgl/i.test(type) ? null : get.call(this, type, ...a); };
+  });
+});
+
+test('109 a post page with no connection or a server error says so and has "Try again"; only a 404 says "not available"', async ({ request, page }) => {
+  const post = await visible(request, undefined);
+  allow(page, new RegExp(`/api/v1/posts/${post.id}`)); // the browser logs the failed requests
+  // The list behind the page must not hold the post (a retry would then find it there instead of asking the server).
+  allow(page, /\/api\/v1\/posts\?/);
+  await page.route(/\/api\/v1\/posts\?/, (r) => r.abort());
+  let calls = 0;
+  await page.route(new RegExp(`/api/v1/posts/${post.id}$`), async (r) => {
+    calls++;
+    if (calls === 1) await r.abort('internetdisconnected');
+    else if (calls === 2) await r.fulfill({ status: 500, body: 'oops' });
+    else await r.continue();
+  });
+  await page.goto(`/#/p/${post.id}`);
+  await expect(page.getByRole('heading', { name: 'No internet connection' })).toBeVisible();
+  await expect(page.getByText('This post is not available right now')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('heading', { name: 'Server problem' })).toBeVisible();
+  await expect(page.getByText('This post is not available right now')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('.pp-name')).toHaveText(post.name);
+  // A post the server does not know: that is the "not available" text, without a retry button.
+  const missing = crypto.randomUUID();
+  allow(page, new RegExp(`/api/v1/posts/${missing}`));
+  await page.goto(`/#/p/${missing}`);
+  await expect(page.getByRole('heading', { name: 'This post is not available right now' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+});
+
+test('109 with browser storage blocked the app starts, shows the map and the list, and switches language', async ({ browser }, testInfo) => {
+  const { page, context, w } = await freshPage(browser, testInfo, { city: null, lang: null });
+  await page.addInitScript(() => {
+    for (const k of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(window, k, { configurable: true, get() { throw new DOMException('blocked', 'SecurityError'); } });
+    }
+  });
+  await page.goto('/?lang=en&city=beograd');
+  await expect(page.locator('#map .maplibregl-canvas')).toBeVisible();
+  await expect(page.locator('#status')).toHaveText(LISTED, { timeout: 20_000 });
+  await page.locator('#lang-btn').click(); // the language choice is not saved, and does not throw
+  await expect(page.locator('#lang-btn')).not.toHaveText('EN');
+  expect(w.problems).toEqual([]);
+  await context.close();
+});
+
+// ---- Story 109, fix round 2 ----
+// The two tests that use it are @chromium-only: in WebKit the CSP watcher reported the browser's own inspector script (cause not found).
+// Remember how the map was made and keep the instances: the test can then see the first view and move the map.
+const trackMaps = (page, { moveAtStyle } = {}) => page.addInitScript((move) => {
+  let lib;
+  Object.defineProperty(window, 'maplibregl', {
+    configurable: true,
+    get: () => lib,
+    set(v) {
+      const Base = v.Map;
+      v.Map = class extends Base {
+        constructor(o) {
+          super(o);
+          (window.__maps ??= []).push(this);
+          (window.__first ??= []).push({ hasBounds: !!o.bounds, center: o.center, zoom: o.zoom });
+          this.once('load', () => { window.__loadedAt = performance.now(); });
+          if (move) this.once('style.load', () => this.jumpTo({ center: move, zoom: 9 }));
+        }
+      };
+      lib = v;
+    },
+  });
+}, moveAtStyle ?? null);
+
+test('109 the first map view is the saved city, never all of Serbia @chromium-only', async ({ browser }, testInfo) => {
+  const { page, context, w } = await freshPage(browser, testInfo, { city: 'beograd' });
+  await trackMaps(page);
+  await page.goto('/');
+  await page.waitForFunction(() => window.__first?.length > 0);
+  const first = await page.evaluate(() => window.__first[0]);
+  expect(first.hasBounds).toBe(false);
+  expect(Math.abs(first.center[0] - 20.46)).toBeLessThan(0.3);
+  expect(Math.abs(first.center[1] - 44.8)).toBeLessThan(0.3);
+  await context.close();
+  expect(w.problems).toEqual([]);
+});
+
+test('109 a map moved by the person before it finished loading stays where it was put @chromium-only', async ({ browser }, testInfo) => {
+  const { page, context, w } = await freshPage(browser, testInfo, { city: 'beograd' });
+  await trackMaps(page, { moveAtStyle: [21.9, 43.32] }); // Nis, while Belgrade is the saved city
+  await page.goto('/');
+  await page.waitForFunction(() => window.__loadedAt > 0, null, { timeout: 30_000 });
+  const c = await page.evaluate(() => window.__maps[0].getCenter());
+  expect(Math.abs(c.lng - 21.9)).toBeLessThan(0.05);
+  expect(Math.abs(c.lat - 43.32)).toBeLessThan(0.05);
+  await context.close();
+  expect(w.problems).toEqual([]);
+});
+
+test('109 the form map appears while the big map still waits for its tiles; the big map says it is loading', async ({ page }) => {
+  // The tiles file "exists" (the check passes) but never answers: the big map never finishes loading.
+  await page.route(/\/tiles\/serbia\.pmtiles/, (r) => (r.request().method() === 'HEAD' ? r.fulfill({ status: 200, body: '' }) : new Promise(() => {})));
+  await page.goto('/');
+  await expect(page.locator('#status')).toHaveText(LISTED, { timeout: 20_000 });
+  await expect(page.locator('#map .map-off')).toContainText('The map is loading', { timeout: 10_000 });
+  await toStep2(page);
+  await expect(page.locator('#wz-map canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#wz-map .wz-map-msg')).toHaveCount(0);
+});
+
+for (const [label, size] of [['phone', { width: 375, height: 812 }], ['desktop', { width: 1280, height: 800 }]]) {
+  test(`109 the "map cannot be shown" line is on top and in the free part of the map (${label})`, async ({ page }) => {
+    allow(page, /maplibre-gl|ERR_FAILED/);
+    await page.setViewportSize(size);
+    await page.route(/\/vendor\/maplibre-gl\.js/, (r) => r.abort());
+    await page.goto('/');
+    const line = page.locator('#map .map-off');
+    await expect(line).toContainText('The map cannot be shown');
+    const box = await line.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(size.width >= 768 ? 400 : 0); // not under the side panel
+    const onTop = await line.evaluate((n) => {
+      const r = n.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return n === hit || n.contains(hit);
+    });
+    expect(onTop).toBe(true);
+    if (size.width < 768) {
+      const chips = await page.locator('.chips').boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(chips.y + chips.height - 1); // under the filter buttons
+    }
+  });
+}
+
+test('109 without a map and with the location refused, the text says to allow it in the browser settings', async ({ page }) => {
+  allow(page, /maplibre-gl|ERR_FAILED/);
+  await page.route(/\/vendor\/maplibre-gl\.js/, (r) => r.abort());
+  await page.goto('/');
+  await expect(page.locator('#map .map-off')).toContainText('The map cannot be shown');
+  await toStep2(page);
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = (ok, fail) => fail({ code: 1, message: 'denied' });
+  });
+  await page.locator('#wz-locate').click();
+  await expect(page.locator('#e-pin')).toContainText('Allow it in your browser settings');
+  await expect(page.locator('#e-pin')).not.toContainText('Tap the map');
+});
+
+test('109 a post link opened cold loads the list behind the post page', async ({ request, page }) => {
+  const post = await visible(request, undefined);
+  const listed = page.waitForResponse(isPostsList, { timeout: 15_000 });
+  await page.goto(`/#/p/${post.id}`);
+  await listed;
+  await expect(page.locator('.pp-name')).toHaveText(post.name);
+  await expect(page.locator('#status')).toHaveText(LISTED, { timeout: 15_000 });
 });
