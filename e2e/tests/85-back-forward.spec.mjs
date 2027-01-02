@@ -295,6 +295,10 @@ test('098 reload with the form open on step 2: the page opens in a sane state an
   await page.locator('#act-lost').click();
   await page.locator('#wz-next').click();
   await expect(page.locator('#wz-2')).toBeVisible();
+  // Story 113: let the small map finish loading (canvas up, tile requests done) so the reload does not cut them off
+  // (the map library logs an empty "Error" for a cut-off request).
+  await expect(page.locator('#wz-map .maplibregl-canvas')).toBeVisible();
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await expect(page.locator('#map .maplibregl-canvas')).toBeVisible();
   await expect.poll(() => page.evaluate(() => history.state)).toBeNull(); // stepped below the window entries
