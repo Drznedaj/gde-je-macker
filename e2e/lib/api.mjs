@@ -87,9 +87,14 @@ export const admin = {
   },
   /** Hide (reject) or restore (approve); a post decision sends the version it just read. Returns the post as it is now. */
   async decide(request, kind, id, verdict) {
-    const data = { verdict };
-    if (kind === 'posts') data.version = (await admin.post(request, id)).version;
-    const res = await adminCall(request, 'POST', `/api/v1/admin/${kind}/${id}/decision`, { headers: { 'content-type': 'application/json' }, data });
+    // The AI may answer between reading the version and deciding (409 version_changed): read again, at most a few times.
+    let res;
+    for (let i = 0; i < 4; i++) {
+      const data = { verdict };
+      if (kind === 'posts') data.version = (await admin.post(request, id)).version;
+      res = await adminCall(request, 'POST', `/api/v1/admin/${kind}/${id}/decision`, { headers: { 'content-type': 'application/json' }, data });
+      if (kind !== 'posts' || res.status() !== 409 || (await res.json()).error !== 'version_changed') break;
+    }
     expect(res.status(), `admin decision ${verdict}`).toBeLessThan(300);
     return res.json();
   },

@@ -50,7 +50,7 @@ test('105: AI holds: hidden everywhere with the "not available" page; admin rest
   adminPage.on('dialog', (d) => d.accept(env.adminToken));
   allow(adminPage, /status of (429|409)/); // the admin API is rate limited and shared by all tests; the test presses again below (a second press may meet "already decided")
   await adminPage.goto('/admin/');
-  const card = adminPage.locator('#posts .card', { hasText: 'Please [[hold]]' });
+  const card = adminPage.locator(`#posts .card[data-id="${post.id}"]`); // both projects run this test at once: pick this post
   await expect.poll(async () => { // the first load may have been refused (429): press "Osveži" again
     if (await card.isVisible()) return true;
     await adminPage.locator('#refresh').click();
@@ -229,7 +229,11 @@ test('the admin pages and API need both locks', async ({ request, playwright }) 
   expect((await anon.get('/admin/')).status()).toBe(401); // no password
   expect((await anon.get('/api/v1/admin/queue')).status()).toBe(401);
   // (A wrong admin token is not tried here: the server locks the admin out after a few of them, and tests share one server.)
-  const ok = await anon.get('/api/v1/admin/queue', { headers: admin.headers() });
+  let ok = await anon.get('/api/v1/admin/queue', { headers: admin.headers() });
+  for (let i = 0; i < 8 && ok.status() === 429; i++) { // the admin API is rate limited and shared by all tests
+    await new Promise((r) => setTimeout(r, Math.min(Number(ok.headers()['retry-after']) || 2, 10) * 1000));
+    ok = await anon.get('/api/v1/admin/queue', { headers: admin.headers() });
+  }
   expect(ok.status()).toBe(200);
   expect(ok.headers()['x-robots-tag']).toContain('noindex');
   await anon.dispose();
