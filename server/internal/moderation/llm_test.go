@@ -231,11 +231,103 @@ func TestCheckOutageIsTransient(t *testing.T) {
 	}
 }
 
-func TestOtherClientErrorHolds(t *testing.T) {
-	f := newFakeAPI(t, 400, "", 0)
-	v, err := client(t, f).Check(context.Background(), Content{Description: "x"})
+// statusAPI answers the real check with status and the tiny probe (no "post_data" in the body) with probeStatus.
+func statusAPI(t *testing.T, status, probeStatus int) (url string, probes *int) {
+	t.Helper()
+	var mu sync.Mutex
+	n := new(int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(b), "post_data") {
+			mu.Lock()
+			*n++
+			mu.Unlock()
+			w.WriteHeader(probeStatus)
+			w.Write([]byte(`{"type":"error"}`))
+			return
+		}
+		w.WriteHeader(status)
+		w.Write([]byte(`{"type":"error","error":{"message":"secret text"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, n
+}
+
+func TestCheckPaymentAndModelGoneAreOutages(t *testing.T) {
+	for _, status := range []int{402, 404} {
+		url, probes := statusAPI(t, status, 200)
+		_, err := NewAnthropic("k", testCfg(t), url).Check(context.Background(), Content{Description: "x"})
+		if !errors.Is(err, ErrTransient) {
+			t.Errorf("status %d: err = %v, want transient", status, err)
+		}
+		if *probes != 0 {
+			t.Errorf("status %d: probe sent %d times, want 0", status, *probes)
+		}
+		if err != nil && strings.Contains(err.Error(), "secret text") {
+			t.Errorf("status %d: error carries the answer text", status)
+		}
+	}
+}
+
+func TestCheck400AccountProblemIsOutage(t *testing.T) {
+	url, probes := statusAPI(t, 400, 400)
+	_, err := NewAnthropic("k", testCfg(t), url).Check(context.Background(), Content{Description: "x"})
+	if !errors.Is(err, ErrTransient) {
+		t.Errorf("err = %v, want transient", err)
+	}
+	if *probes != 1 {
+		t.Errorf("probes = %d, want 1", *probes)
+	}
+}
+
+func TestCheck400ThisPostHolds(t *testing.T) {
+	url, probes := statusAPI(t, 400, 200)
+	v, err := NewAnthropic("k", testCfg(t), url).Check(context.Background(), Content{Description: "x"})
 	if err != nil || v.Verdict != VerdictHold {
 		t.Errorf("400: %+v, %v", v, err)
+	}
+	if *probes != 1 {
+		t.Errorf("probes = %d, want 1", *probes)
+	}
+}
+
+func TestProbeAtMostOncePerMinute(t *testing.T) {
+	url, probes := statusAPI(t, 400, 400)
+	a := NewAnthropic("k", testCfg(t), url)
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	for i := 0; i < 3; i++ {
+		if _, err := a.Check(context.Background(), Content{Description: "x"}); !errors.Is(err, ErrTransient) {
+			t.Fatalf("call %d: err = %v, want transient", i, err)
+		}
+	}
+	if *probes != 1 {
+		t.Errorf("probes = %d within a minute, want 1", *probes)
+	}
+	now = now.Add(61 * time.Second)
+	a.Check(context.Background(), Content{Description: "x"})
+	if *probes != 2 {
+		t.Errorf("probes = %d after a minute, want 2", *probes)
+	}
+}
+
+func TestCheck413AndOther4xxHold(t *testing.T) {
+	for _, status := range []int{413, 422} {
+		url, probes := statusAPI(t, status, 200)
+		v, err := NewAnthropic("k", testCfg(t), url).Check(context.Background(), Content{Description: "x"})
+		if err != nil || v.Verdict != VerdictHold {
+			t.Errorf("%d: %+v, %v", status, v, err)
+		}
+		if *probes != 0 {
+			t.Errorf("%d: probe sent", status)
+		}
+	}
+}
+
+func TestCheck500IsOutage(t *testing.T) {
+	url, _ := statusAPI(t, 500, 200)
+	if _, err := NewAnthropic("k", testCfg(t), url).Check(context.Background(), Content{Description: "x"}); !errors.Is(err, ErrTransient) {
+		t.Errorf("err = %v, want transient", err)
 	}
 }
 

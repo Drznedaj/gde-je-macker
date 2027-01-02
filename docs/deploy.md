@@ -248,6 +248,23 @@ It downloads the latest daily backup, decrypts it straight into `pg_restore` (no
 
 Real disaster restore: stop `server`, create an empty database, `pg_restore --no-owner -d macker` into it from the decrypted dump, start `server`, run `make deploy-verify`.
 
+## Uptime monitor (story 104)
+
+Point an uptime monitor (any service that alerts on a non-200 answer or on a missing word) at two addresses, both without a login:
+
+- `https://<domain>/healthz` says whether the server and the database are up. It never reacts to the AI: an AI outage must not fail or roll back a release.
+- `https://<domain>/api/v1/health/moderation` answers `200 ok` or `503 attention`, one word and nothing else (no numbers, ids or reasons). The answer is kept in memory for 30 seconds, so the monitor cannot load the database; check it every 5 minutes.
+
+`attention` means at least one of: AI checks have been failing for 15 minutes; the daily AI cap is reached; a visible post has waited over 2 hours for its check; a held post or message has waited over 30 minutes for a decision.
+
+What to do when it says `attention`:
+
+1. Read the server log for `moderation AI unavailable`. The line names the kind: `billing problem (status 402)`, `model not found (status 404)`, `account problem (status 400)` (for example a spend limit), or a plain 401, 403, 429 or 5xx. It never holds the answer text, a post id or the key.
+2. 402 or 400: top up the credit or raise the spend limit in the Anthropic console. 404: the model in `config/moderation.yaml` is retired; change it in a PR. 401 or 403: the key is wrong or revoked; replace `ANTHROPIC_API_KEY` in `deploy/.env` and restart `server`.
+3. Posts stay visible and pending meanwhile; nothing is approved without the AI. The checks are retried on their own (after 1, 2, 5, then every 15 minutes), so no action on the posts is needed once the cause is fixed.
+4. Daily cap reached: posts wait until midnight (Europe/Belgrade); raise `llm.daily_cap` only if the traffic is real.
+5. Held posts or messages waiting: open the admin page and decide them.
+
 ## Logs
 
 - Caddy logs go to stdout as JSON with the client IP, port and all request headers deleted, for both the access log and the global default logger (which carries the `http.log.error` entries). No line Caddy writes has a client IP, so there is nothing to expire. Check after deploy: `docker compose -f deploy/compose.yml logs --no-log-prefix caddy | bash deploy/count-log-ips.sh` must print 0 (it catches raw IPv4 and IPv6 addresses, including short forms like `::1`, not only the `remote_ip` field; the pattern lives only in that script). The query string is dropped too (the path only is logged): after "near me" the map bbox is centred on the device, so a logged bbox would be a device location.

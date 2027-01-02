@@ -9,6 +9,8 @@ import (
 	"image/color"
 	"image/jpeg"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -411,6 +413,56 @@ func TestStaleWarningHasCountOnly(t *testing.T) {
 		if strings.Contains(out, leak) {
 			t.Errorf("logs contain %q", leak)
 		}
+	}
+}
+
+func healthBody(t *testing.T, w *Worker) (int, string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	w.MountHealth(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/health/moderation", nil))
+	return rec.Code, rec.Body.String()
+}
+
+func TestHealthAttentionWhenAIFailsForAWhile(t *testing.T) {
+	e := newWEnv(t, 402, "")
+	e.post("Siva macka", 0)
+	now := time.Now()
+	e.w.now = func() time.Time { return now }
+	e.tick() // 402: an outage, the post stays pending
+	now = now.Add(16 * time.Minute)
+	e.w.healthAt = time.Time{}
+	code, body := healthBody(t, e.w)
+	if code != 503 || body != "attention\n" {
+		t.Errorf("got %d %q, want 503 attention", code, body)
+	}
+}
+
+func TestHealthAttentionForOldPendingAndHeldPosts(t *testing.T) {
+	for _, tc := range []struct{ name, state, age string }{
+		{"pending over 2 hours", "pending", "3 hours"},
+		{"held over 30 minutes", "held", "45 minutes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newWEnv(t, 200, "approve.json")
+			id := e.post("Siva macka", 0)
+			e.pool.Exec(context.Background(), `UPDATE posts SET moderation = $2::moderation_state, updated_at = now() - $3::interval WHERE id = $1`, id, tc.state, tc.age)
+			if code, body := healthBody(t, e.w); code != 503 || body != "attention\n" {
+				t.Errorf("got %d %q, want 503 attention", code, body)
+			}
+		})
+	}
+}
+
+func TestHealthAnswerIsKept(t *testing.T) {
+	w := &Worker{now: time.Now, failingFor: time.Minute, cacheFor: time.Hour, aiFailSince: time.Now().Add(-time.Hour), cfg: Config{}}
+	if !w.Attention(context.Background()) {
+		t.Fatal("want attention while the AI fails")
+	}
+	w.markAI(true) // recovered, but the answer is kept for the cache time
+	if !w.Attention(context.Background()) {
+		t.Error("answer was recomputed inside the cache time")
 	}
 }
 

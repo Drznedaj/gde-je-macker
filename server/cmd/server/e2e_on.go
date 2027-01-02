@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Drznedaj/gde-je-macker/server/internal/moderation"
 	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
 	"github.com/Drznedaj/gde-je-macker/server/internal/push"
 	"github.com/Drznedaj/gde-je-macker/server/internal/stats"
@@ -72,6 +73,14 @@ func e2eRelax(h *posts.Handler) {
 	e2eCheckEnv()
 	if os.Getenv("E2E_RELAX_LIMITS") == "1" {
 		h.E2ERelaxLimits()
+	}
+}
+
+// e2eFastHealth shortens the moderation health window, its cache and the AI retry delay to about a second.
+func e2eFastHealth(w *moderation.Worker) {
+	e2eCheckEnv()
+	if os.Getenv("E2E_FAST_WORKERS") == "1" {
+		w.SetHealthTiming(time.Second, 200*time.Millisecond, time.Second)
 	}
 }
 

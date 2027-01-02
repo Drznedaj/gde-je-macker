@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Drznedaj/gde-je-macker/server/internal/moderation"
 	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
 	"github.com/Drznedaj/gde-je-macker/server/internal/push"
 	"github.com/Drznedaj/gde-je-macker/server/internal/stats"
@@ -22,6 +23,8 @@ func e2eNewPusher(keys push.Keys, subject string, log *slog.Logger) (*push.Sende
 }
 
 func e2eRelax(*posts.Handler) {}
+
+func e2eFastHealth(*moderation.Worker) {}
 
 func e2eRelaxAlerts(*push.Alerts) {}
 

@@ -28,7 +28,7 @@ rules:
   phones:
     max: 2
     action: held
-  # A very long run of one character ("!!!!!!!!!!!!", "aaaaaaaaaaaa") is flood spam.
+  # A very long run of one letter or digit ("aaaaaaaaaaaa") is flood spam. Punctuation and spaces do not count.
   repeat:
     min_run: 12
     action: held

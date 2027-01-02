@@ -41,11 +41,19 @@ type Worker struct {
 	capDay    string
 	capCalls  int
 	staleWarn time.Time
+	// aiFailSince is when AI checks began failing (zero = working).
+	aiFailSince time.Time
+
+	healthMu   sync.Mutex
+	healthAt   time.Time
+	healthAttn bool
+	failingFor time.Duration
+	cacheFor   time.Duration
 }
 
 // NewWorker creates the worker. client is Stub in development and test.
 func NewWorker(pool *pgxpool.Pool, files storage.Store, client Client, cfg Config, log *slog.Logger) *Worker {
-	return &Worker{pool: pool, files: files, client: client, cfg: cfg, log: log, now: time.Now, loc: Location()}
+	return &Worker{pool: pool, files: files, client: client, cfg: cfg, log: log, now: time.Now, loc: Location(), failingFor: aiFailingFor, cacheFor: healthCacheFor}
 }
 
 // Run checks pending posts every interval until ctx ends.
@@ -177,6 +185,7 @@ func (w *Worker) process(ctx context.Context, p claimed) error {
 		}
 		var inc *IncompleteError
 		if errors.As(err, &inc) {
+			w.markAI(true) // the AI answered, the answer was unusable
 			// A failed check, not a verdict: retry, then hold. Numbers and the enum only.
 			w.log.Warn("moderation AI answer unusable", "attempt", p.attempts+1, "why", inc.Why,
 				"stop_reason", inc.StopReason, "output_tokens", inc.OutputTokens)
@@ -188,10 +197,12 @@ func (w *Worker) process(ctx context.Context, p claimed) error {
 			return nil
 		}
 		// Outage: nothing is approved. Only the error category is logged, never post content.
+		w.markAI(false)
 		w.log.Warn("moderation AI unavailable, post stays pending", "attempt", p.attempts+1, "reason", transientReason(err))
 		w.deferPost(ctx, p, w.backoff(p.attempts), true)
 		return nil
 	}
+	w.markAI(true)
 	w.log.Info("moderation AI answered", "stop_reason", v.StopReason, "output_tokens", v.OutputTokens)
 	state := map[string]string{VerdictApprove: "approved", VerdictHold: "held", VerdictReject: "rejected"}[v.Verdict]
 	return w.finish(ctx, p, state, pass, logRow{"llm", state, v.Reason, v.Model})
