@@ -377,6 +377,47 @@ test.describe('114 empty list example', () => {
     await expect(extra).toBeHidden();
   });
 
+  test('114 fix 1: on a phone the whole example card is in the closed panel at first open, and the order is example, then button', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    const inside = () => page.evaluate(() => {
+      const c = document.querySelector('#empty-extra .ex-card').getBoundingClientRect();
+      const s = document.querySelector('#sheet').getBoundingClientRect();
+      return c.top >= s.top && c.bottom <= s.bottom;
+    });
+    await answerPosts(page); // nothing nearby: no line
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
+    await expect(page.locator('#sheet')).toHaveAttribute('data-state', 'peek');
+    await expect.poll(inside).toBe(true);
+    const order = await page.evaluate(() => [...document.querySelector('#list-panel').children].map((n) => n.id).filter(Boolean));
+    expect(order.indexOf('empty-extra')).toBeLessThan(order.indexOf('open-reunited'));
+    // The copyright line is not covered by the panel.
+    await expect.poll(async () => {
+      const c = await page.locator('#map .maplibregl-ctrl-attrib').boundingBox();
+      const s = await page.locator('#sheet').boundingBox();
+      return c.y + c.height <= s.y + 1;
+    }).toBe(true);
+  });
+
+  test('114 fix 1: with the line about found pets the card is still whole; after "Show" the closed panel is 30% again', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await answerPosts(page, { found: many(2, 'found') });
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-found')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const c = document.querySelector('#empty-extra .ex-card').getBoundingClientRect();
+      return c.bottom <= document.querySelector('#sheet').getBoundingClientRect().bottom;
+    })).toBe(true);
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page.locator('#list button.item')).toHaveCount(2);
+    await expect(page.locator('#sheet')).toHaveAttribute('data-state', 'peek');
+    await expect.poll(() => page.evaluate(() => {
+      const h = document.querySelector('#sheet').getBoundingClientRect().height;
+      const free = window.innerHeight - document.querySelector('.actions').offsetHeight;
+      return Math.abs(h / free - 0.3) < 0.01;
+    })).toBe(true);
+  });
+
   test('only "Found" on: the line is about lost pets', async ({ page }) => {
     await answerPosts(page, { lost: many(2, 'lost') });
     await openHome(page, '?kind=found');

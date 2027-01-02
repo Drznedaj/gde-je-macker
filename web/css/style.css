@@ -122,7 +122,7 @@ main{position:fixed;inset:0}
 .item .what{color:var(--text-2);font-size:var(--fs-secondary)}
 .item .where{color:var(--text-2);font-size:var(--fs-meta)}
 /* Story 114: the example card under "No posts in this area". Dashed frame, neutral tag, text wraps instead of being cut off. */
-#empty-extra{margin-top:8px}
+#empty-extra{margin-bottom:12px}
 .ex-found{margin:0 0 8px;font-size:var(--fs-secondary);color:var(--text);display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
 .ex-title{margin:0 0 4px;font-size:var(--fs-meta);font-weight:600;color:var(--text-2)}
 .ex-card{display:flex;gap:12px;align-items:flex-start;border:2px dashed var(--border-strong);border-radius:var(--radius-card);padding:10px;color:var(--text);background:var(--surface)}

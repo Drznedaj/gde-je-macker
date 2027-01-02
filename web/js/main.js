@@ -230,9 +230,15 @@ const emptyList = () => emptyExtras ??= createEmptyList({
 let focusFirst = false;
 function paintEmptyExtras(shownCount) {
   if (listState === 'loading') return;
+  const host = $('empty-extra');
   if (listState === 'answered' && !shownCount) {
+    if (host.parentNode.firstElementChild !== host) $('list-panel').prepend(host); // above "Pomogli smo...": the screen order is the document order
     emptyList().show({ other: otherKind(chips), q: { bbox: searchBox(), species: chipSpecies(), days7: chips.days7 }, l: getLang() });
-  } else emptyList().hide();
+  } else {
+    emptyList().hide();
+    if (host.previousElementSibling !== $('list')) $('list').after(host);
+  }
+  sheet?.refresh();
 }
 
 // "Beograd · pre 2 sata · 1,2 km": area is the nearest city from cities.json,
@@ -456,7 +462,15 @@ function init() {
     sheet: $('sheet'), grab: $('sheet-grab'), closeBtn: $('sheet-close'),
     actions: document.querySelector('.actions'), chrome: document.querySelector('.chrome'),
     wide: matchMedia('(min-width:768px)'),
+    // Story 114: while the example card is shown, the closed list is as high as it takes to show the whole card.
+    peekNeed: () => {
+      const card = document.querySelector('#empty-extra:not([hidden]) .ex-card');
+      if (!card) return 0;
+      const panel = $('list-panel');
+      return $('sheet').querySelector('.sheet-head').offsetHeight + card.getBoundingClientRect().bottom - panel.getBoundingClientRect().top + panel.scrollTop + 12;
+    },
   });
+  if (globalThis.ResizeObserver) new ResizeObserver(() => sheet?.refresh()).observe($('empty-extra')); // the line about found pets comes later
   // Story 110: on phones the map credit rides above the list (CSS reads --sheet-h), whatever position the list is in.
   if (globalThis.ResizeObserver) {
     new ResizeObserver(() => document.documentElement.style.setProperty('--sheet-h', `${$('sheet').offsetHeight}px`)).observe($('sheet'));

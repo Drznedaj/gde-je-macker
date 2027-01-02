@@ -6,13 +6,19 @@ const STATES = ['peek', 'half', 'full'];
 const FRACTION = { peek: 0.3, half: 0.55 };
 const DRAG_PX = 5;
 
-export function initSheet({ sheet, grab, closeBtn, actions, chrome, wide, onChange }) {
+export function initSheet({ sheet, grab, closeBtn, actions, chrome, wide, onChange, peekNeed }) {
   let state = 'peek';
   let layer = null; // the history layer while the list is pulled up (phone only)
   let lastUp = 'half';
 
   const avail = () => window.innerHeight - actions.offsetHeight;
-  const heightOf = (s) => (s === 'full' ? avail() - chrome.offsetHeight - 8 : avail() * FRACTION[s]);
+  // Story 114: the closed height follows the content when peekNeed() says so (at least 30%, at most 50% of the free height).
+  const heightOf = (s) => {
+    if (s === 'full') return avail() - chrome.offsetHeight - 8;
+    const base = avail() * FRACTION[s];
+    const need = s === 'peek' && peekNeed ? peekNeed() : 0;
+    return need > 0 ? Math.min(avail() * 0.5, Math.max(base, need)) : base;
+  };
 
   function paint(animate = true) {
     sheet.dataset.state = state;
@@ -88,5 +94,5 @@ export function initSheet({ sheet, grab, closeBtn, actions, chrome, wide, onChan
   wide.addEventListener('change', () => { if (wide.matches && layer) { const l = layer; layer = null; appHistory.close(l); } paint(false); });
   paint(false);
 
-  return { set, get state() { return state; } };
+  return { set, refresh() { if (state === 'peek' && !drag) paint(); }, get state() { return state; } };
 }
