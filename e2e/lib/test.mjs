@@ -53,6 +53,9 @@ function watch(page, label = 'page') {
     if (m.type() !== 'error') return;
     const text = m.text();
     const url = m.location()?.url ?? '';
+    // The report may reach us as "CSP violation: style-src-elem inline" whose source is WebKit's inspector script
+    // (web-inspector://...): that is the inspector, not the site. Counted like the logged report above.
+    if (/^CSP violation: /.test(text) && url.startsWith('web-inspector://')) { w.inspector++; return; }
     if (/^Refused to apply a stylesheet because/.test(text)) { w.refusals.push(`${label}: console error: ${text} (${url})`); return; }
     // The map checks for the tiles file with a HEAD request; a stack without tiles answers 404, which the browser logs.
     if (/Failed to load resource/.test(text) && /\/tiles\//.test(url)) return;
@@ -110,7 +113,7 @@ const INIT = ({ city, lang }) => {
   } catch { /* storage blocked */ }
   window.__csp = [];
   addEventListener('securitypolicyviolation', (e) => {
-    if (String(e.blockedURI).startsWith('web-inspector://')) { console.log('gjm-inspector-csp ' + e.violatedDirective); return; } // WebKit's own inspector script, not the site (story 110)
+    if (String(e.blockedURI).startsWith('web-inspector://') || String(e.sourceFile).startsWith('web-inspector://')) { console.log('gjm-inspector-csp ' + e.violatedDirective); return; } // WebKit's own inspector script, not the site (story 110)
     window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
     console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`);
   });
