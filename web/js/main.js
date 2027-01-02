@@ -61,11 +61,15 @@ async function initMap() {
     try { styleSpec = await loadStyleSpec(abs(MAP.styleUrl)); } catch { /* falls back to a blank background */ }
   }
   const glyphs = abs(MAP.glyphsUrl.slice(0, MAP.glyphsUrl.indexOf('{'))) + MAP.glyphsUrl.slice(MAP.glyphsUrl.indexOf('{'));
+  // The first view is the chosen place when it is known, else all of Serbia (story 036). Nothing moves the map at 'load' (story 109).
+  const o0 = origin();
+  const firstView = o0
+    ? { center: [o0.lon, o0.lat], zoom: 12 }
+    : { bounds: [[SERBIA_BOX.west, SERBIA_BOX.south], [SERBIA_BOX.east, SERBIA_BOX.north]], fitBoundsOptions: { padding: 8 } };
   map = new maplibregl.Map({
     container: 'map',
     style: buildBasemapStyle({ glyphs, tilesUrl, lang: getLang(), spec: styleSpec, bordersUrl: abs(MAP.bordersUrl) }),
-    // All of Serbia until a location is known (story 036).
-    bounds: [[SERBIA_BOX.west, SERBIA_BOX.south], [SERBIA_BOX.east, SERBIA_BOX.north]], fitBoundsOptions: { padding: 8 },
+    ...firstView,
     maxBounds: MAP.maxBounds,
     attributionControl: { customAttribution: MAP.attribution },
     locale: { 'GeolocateControl.FindMyLocation': t('locate'), 'GeolocateControl.LocationNotAvailable': t('locate.unavailable') },
@@ -85,11 +89,12 @@ async function initMap() {
   const geo = new maplibregl.GeolocateControl({ fitBoundsOptions: { maxZoom: 14 } });
   geo.on('geolocate', (e) => setDevice({ lat: e.coords.latitude, lon: e.coords.longitude }, true));
   map.addControl(geo, 'top-right');
+  // The style is there (tiles may still be coming): the form's map can copy it now.
+  map.once('style.load', () => { styleReady = true; document.dispatchEvent(new CustomEvent('mapstate')); });
   map.on('load', () => {
     mapLoadedOnce = true;
-    const o = origin();
-    if (o) map.jumpTo({ center: [o.lon, o.lat], zoom: 12 }); // the place was chosen while the map was still coming
     setMapState('ready');
+    mapLine(null);
     flow.mapLoaded(); // a post opened before the map was ready: move the map to it (only if its page is still open)
     postPage?.mapReady(); // the small map on the post page fills in now, in the box it already has
     markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
@@ -119,15 +124,24 @@ function setMapState(s) {
   mapState = s;
   document.dispatchEvent(new CustomEvent('mapstate'));
 }
+let styleReady = false;
+// One line in the free part of the map: "loading" when the map is late for more than a moment, "unavailable" when it is not coming.
+function mapLine(key) {
+  let msg = $('map').querySelector('.map-msg.map-off');
+  if (!key) { msg?.remove(); return; }
+  if (!msg) {
+    msg = el('p', { className: 'map-msg map-off', role: 'status' });
+    $('map').append(msg);
+  }
+  msg.dataset.i18n = key;
+  msg.textContent = t(key);
+}
 function mapFailed() {
   if (mapState === 'ready') return;
   setMapState('failed');
-  if ($('map').querySelector('.map-msg.map-off')) return;
-  const msg = el('p', { className: 'map-msg map-off', role: 'status' });
-  msg.dataset.i18n = 'map.unavailable';
-  msg.textContent = t('map.unavailable');
-  $('map').append(msg);
+  mapLine('map.unavailable');
 }
+setTimeout(() => { if (mapState === 'loading') mapLine('wiz.map_loading'); }, 1200);
 
 function scheduleLoad() {
   clearTimeout(timer);
@@ -439,7 +453,7 @@ function init() {
   initLocation(onLocation).then(() => { if (!mapLoadedOnce && !origin()) load(); });
   initReunited();
   initAlerts({ before: $('lang-btn'), getMap: () => map });
-  initPostForm({ getMap: () => (mapLoadedOnce ? map : undefined), mapState: () => mapState, onChanged: () => load() });
+  initPostForm({ getMap: () => (styleReady ? map : undefined), mapState: () => mapState, onChanged: () => load() });
   openFromAddress();
 }
 

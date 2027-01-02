@@ -301,6 +301,8 @@ function next() {
 // Story 109: a line inside the map box while the map is coming, or when it cannot be shown (then "My location" is the way).
 function mapNote(key) {
   const box = $('wz-map');
+  const hint = $('wz-2').querySelector('[data-i18n="wiz.map_hint"]'); // "tap the map" makes no sense without a map
+  if (hint) hint.hidden = key === 'wiz.map_none';
   let n = box.querySelector('.wz-map-msg');
   if (!key) { n?.remove(); return; }
   if (!n) {
@@ -369,7 +371,7 @@ function setPoint(p) {
 // "My location": read once in the browser and used only as the starting pin. Nothing is sent or stored by this button.
 function locate() {
   const btn = $('wz-locate');
-  const fail = () => { $('e-pin').textContent = t('wiz.locate_failed'); btn.disabled = false; };
+  const fail = () => { $('e-pin').textContent = t(wmap ? 'wiz.locate_failed' : 'wiz.locate_failed_nomap'); btn.disabled = false; };
   if (!navigator.geolocation) { fail(); return; }
   btn.disabled = true;
   $('e-pin').textContent = '';
