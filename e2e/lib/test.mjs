@@ -81,9 +81,22 @@ function watch(page, label = 'page') {
       w.pending.push(p);
       return;
     }
+    // On the iPhone browser the map library prints an error with no text when a page is left while it is still loading.
+    // That one error is kept aside for 1 second: dropped only if the same page is left in that time, else it counts.
+    if (text === 'Error' && url.endsWith('/vendor/maplibre-gl.js')) {
+      w.pending.push(new Promise((resolve) => {
+        const entry = { resolve, timer: setTimeout(() => { held.delete(entry); bad(`console error: ${text} (${url})`); resolve(); }, 1000) };
+        held.add(entry);
+      }));
+      return;
+    }
     if (okText(text) || okText(url)) return;
     bad(`console error: ${text} (${url})`);
   });
+  const held = new Set();
+  const leave = () => { for (const e of held) { clearTimeout(e.timer); e.resolve(); } held.clear(); };
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) leave(); });
+  page.on('close', leave);
   page.on('pageerror', (e) => { if (!okText(String(e?.message ?? e))) bad(`page error: ${e?.message ?? e}`); });
   page.on('request', (r) => {
     const u = r.url();

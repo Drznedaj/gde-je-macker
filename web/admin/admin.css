@@ -26,6 +26,11 @@ button.small { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 0;
 .find button { min-height: 44px; }
 .state { margin: 0 0 6px; font-weight: 600; }
 .note { margin: 0 0 6px; color: #92400e; }
+html, body { overflow-anchor: none; }
+.note:focus { outline: none; }
+.actions button:disabled { opacity: .45; }
+.card.done { opacity: .75; border-left: 4px solid #16a34a; }
+.card.small { padding: 8px 12px; }
 .actions { flex-wrap: wrap; }
 
 /* Statistika tab (story 078). Colours come from variables so the chart reads in light and dark. */

@@ -260,8 +260,10 @@ func galleryPredicate(alias string) string {
 // stays until its owner or the admin deletes it (ADR 0005), and is never
 // deleted while it is held or has an open abuse report: a person has to look
 // first. The one exception is a rejected kept post with no open report, which
-// goes 14 days after the decision (the newest "rejected" log row); without a
-// decision time it stays.
+// goes 14 days after the decision (the newest "rejected" log row). Keeping a
+// post removes its log rows; without a decision row the 14 days count from the
+// post's expires_at (for a kept post the first day of the month after the
+// reunion).
 func SweepableOrModeratable(alias string) string {
 	pid := alias + "id"
 	if alias == "" {
@@ -269,7 +271,7 @@ func SweepableOrModeratable(alias string) string {
 	}
 	return `NOT (` + alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND NOT (` +
 		alias + `moderation = 'rejected' AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.post_id = ` + pid + ` AND r.handled_at IS NULL) AND ` +
-		`(SELECT max(l.created_at) FROM moderation_log l WHERE l.post_id = ` + pid + ` AND l.verdict = 'rejected') < now() - ` +
+		`coalesce((SELECT max(l.created_at) FROM moderation_log l WHERE l.post_id = ` + pid + ` AND l.verdict = 'rejected'), ` + alias + `expires_at) < now() - ` +
 		fmt.Sprintf("interval '%d seconds'", int(RetentionPeriod.Seconds())) + `))`
 }
 

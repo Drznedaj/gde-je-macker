@@ -106,6 +106,18 @@ export function cardTitle(p) {
 export const NOT_FOUND_TEXT = 'Oglas ne postoji ili je obrisan.';
 export const CHANGED_TEXT = 'Oglas je u međuvremenu izmenjen. Učitan je ponovo, proveri pa odluči.';
 
+export const CHANGED_NOT_LOADED_TEXT = 'Oglas je u međuvremenu izmenjen, ali nije učitan. Pokušaj ponovo.';
+export const SENDING_TEXT = 'Šaljem...';
+export const SEARCHING_TEXT = 'Tražim...';
+export const DELETED_TEXT = 'Oglas je obrisan.';
+export const BUTTONS_BACK_MS = 1000;
+
+export const deleteQuestion = (title) =>
+  `Obrisati zauvek: ${title}? Oglas, slike, poruke i prijave nestaju i ne mogu se vratiti.`;
+
+// Text for a failed call on a card. Only a 404 may say that the post is gone.
+export const cardErrorText = (status, code) => (status === 404 ? NOT_FOUND_TEXT : errorMessage(status, code));
+
 // Buttons of a post card, by where it is shown. Actions: hide (reject), restore (approve), ok (approve, stays), delete.
 export function actionsFor(p, section) {
   if (section === 'reported') return ['hide', 'ok'];

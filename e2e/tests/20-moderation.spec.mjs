@@ -105,9 +105,10 @@ async function places(request, post) {
   };
 }
 
-async function adminPageFor(browser, testInfo) {
+// `onConfirm(dialog)` answers the delete question (default: yes); the token prompt is always answered.
+async function adminPageFor(browser, testInfo, onConfirm = (d) => d.accept()) {
   const f = await freshPage(browser, testInfo, { httpCredentials: { username: env.adminUser, password: env.adminPass } });
-  f.page.on('dialog', (d) => d.accept(env.adminToken));
+  f.page.on('dialog', (d) => (d.type() === 'prompt' ? d.accept(env.adminToken) : onConfirm(d)));
   allow(f.page, /status of (404|429)/); // an unknown id is a 404; the admin API is rate limited and shared by all tests
   await f.page.goto('/admin/');
   return f;
@@ -220,6 +221,112 @@ test('105: HTML in the name, text and a report reason stays text in the admin pa
   await expect(listed).toContainText('<u>underlined</u> reason');
   await expect(listed).toBeVisible();
   expect(await listed.locator('b, i, u').count()).toBe(0);
+  expect(w.problems).toEqual([]);
+  await context.close();
+});
+
+test('105: a card answers where it is: result in view, no scroll, no other button under the finger, one tap one request', async ({ browser, request }, testInfo) => {
+  test.slow();
+  const posts = [];
+  for (let i = 0; i < 3; i++) {
+    const post = await createPost(request, { photo: true, body: { name: unique('Where105'), description: 'Story 105 card in place' } });
+    await waitPublic(request, post.id);
+    const rep = await request.post(`/api/v1/posts/${post.id}/report`, { data: { reason: 'Story 105 report' } });
+    expect(rep.status()).toBe(202);
+    posts.push(post);
+  }
+  const { page, context, w } = await adminPageFor(browser, testInfo);
+  const decisions = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && /\/decision$/.test(r.url())) decisions.push(r.url()); });
+  const inReported = (id) => page.locator(`#reported > .card[data-id="${id}"]`);
+  await expect.poll(async () => { // the first load may have been refused (429): press "Osveži" again
+    let all = true;
+    for (const p of posts) if (!(await inReported(p.id).count())) all = false;
+    if (!all) await page.locator('#refresh').click();
+    return all;
+  }, { timeout: 60_000, intervals: [3000] }).toBe(true);
+
+  // The middle one of ours on the page: far down, with another card below it (the last card of a page that gets
+  // shorter would move the scroll position by itself, which the browser does for any page).
+  const order = await page.locator('#reported > .card').evaluateAll((cs) => cs.map((c) => c.dataset.id));
+  const target = posts.map((p) => p.id).sort((a, b) => order.indexOf(a) - order.indexOf(b))[1];
+  const card = inReported(target);
+  const hide = card.getByRole('button', { name: 'Sakrij' });
+  await hide.scrollIntoViewIfNeeded();
+  const box = await hide.boundingBox();
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const scrollBefore = await page.evaluate(() => scrollY);
+  expect(scrollBefore, 'the pressed card is far down the page').toBeGreaterThan(0);
+
+  const note = card.locator('p.note[role="status"]');
+  let answered = false;
+  for (let i = 0; i < 8 && !answered; i++) { // the admin API is rate limited and shared by all tests: after a refusal, press again
+    decisions.length = 0;
+    await page.mouse.click(at.x, at.y);
+    await page.mouse.click(at.x, at.y); // the second tap at once
+    await expect(note).not.toHaveText('Šaljem...', { timeout: 15_000 });
+    await page.waitForTimeout(300);
+    expect(decisions.length, 'a second tap at once sends nothing').toBeLessThanOrEqual(1);
+    answered = (await note.textContent()).includes('sakriven');
+    if (!answered) await page.waitForTimeout(3000);
+  }
+  expect(answered, 'the post was hidden').toBe(true);
+  expect(decisions.length).toBe(1);
+
+  await expect(card.locator('.actions button').first()).toBeVisible();
+  const nb = await note.boundingBox();
+  const vh = await page.evaluate(() => innerHeight);
+  expect(nb.y, 'result text is inside the screen').toBeGreaterThanOrEqual(0);
+  expect(nb.y + nb.height).toBeLessThanOrEqual(vh);
+  expect(await page.evaluate(() => scrollY), 'the page did not scroll').toBe(scrollBefore);
+  await expect(note).toBeFocused();
+  const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.closest('.card')?.dataset.id ?? null, at);
+  expect(under === null || under === target, 'no button of another post under the pressed point').toBe(true);
+  expect((await publicPost(request, target))).toBeNull();
+  for (const p of posts.filter((x) => x.id !== target)) await expect(inReported(p.id)).toBeVisible(); // the others stay
+  expect(w.problems).toEqual([]);
+  await context.close();
+});
+
+test('105: delete through the page: "no" sends nothing, "yes" removes the post', async ({ browser, request }, testInfo) => {
+  test.slow();
+  const name = unique('Delete105');
+  const post = await createPost(request, { photo: true, body: { name } });
+  await waitPublic(request, post.id);
+  let answer = 'no';
+  const questions = [];
+  const { page, context, w } = await adminPageFor(browser, testInfo, (d) => {
+    questions.push(d.message());
+    return answer === 'yes' ? d.accept() : d.dismiss();
+  });
+  const deletes = [];
+  page.on('request', (r) => { if (r.method() === 'DELETE') deletes.push(r.url()); });
+  const card = page.locator('#found > article.card');
+  await search(page, post.id, card);
+  await expect(card).toContainText(name);
+  const del = card.getByRole('button', { name: 'Obriši zauvek' });
+
+  await del.click();
+  await expect.poll(() => questions.length).toBe(1);
+  expect(questions[0]).toContain(`Obrisati zauvek: `);
+  expect(questions[0]).toContain(name);
+  await page.waitForTimeout(500);
+  expect(deletes, '"no" sends nothing').toEqual([]);
+  await expect(card.getByRole('button', { name: 'Obriši zauvek' })).toBeEnabled();
+  expect(await publicPost(request, post.id)).not.toBeNull();
+
+  answer = 'yes';
+  for (let i = 0; i < 8; i++) { // after a refusal (429) the card comes back: press again
+    if (await page.locator('#found > article.card.small').count()) break;
+    if (await del.isEnabled()) await del.click({ timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(3000);
+  }
+  const small = page.locator('#found > article.card.small');
+  await expect(small).toBeVisible();
+  await expect(small.locator('p.note[role="status"]')).toHaveText('Oglas je obrisan.');
+  await expect(small.locator('button')).toHaveCount(0);
+  expect(deletes.length).toBeGreaterThanOrEqual(1); // (more only when an earlier try was refused with 429)
+  expect(await publicPost(request, post.id)).toBeNull();
   expect(w.problems).toEqual([]);
   await context.close();
 });

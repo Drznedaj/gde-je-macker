@@ -154,3 +154,12 @@ test('105: user text is only set with textContent', () => {
   const src = readFileSync(new URL('../admin/admin.js', import.meta.url), 'utf8');
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(src));
 });
+
+import { deleteQuestion, cardErrorText, NOT_FOUND_TEXT } from '../admin/logic.js';
+
+test('story 105 fix 1: delete question names the post; only 404 says the post is gone', () => {
+  assert.equal(deleteQuestion('Pas Reks'), 'Obrisati zauvek: Pas Reks? Oglas, slike, poruke i prijave nestaju i ne mogu se vratiti.');
+  assert.equal(cardErrorText(404), NOT_FOUND_TEXT);
+  assert.notEqual(cardErrorText(429), NOT_FOUND_TEXT);
+  assert.equal(cardErrorText(429), 'Previše zahteva, sačekaj malo.');
+});

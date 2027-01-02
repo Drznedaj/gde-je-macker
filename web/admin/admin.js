@@ -1,6 +1,7 @@
 import {
   adminRequest, createTokenSource, createUndo, errorMessage, STAGE, VERDICT,
   extractPostId, stateLine, whyNotVisible, cardTitle, actionsFor, NOT_FOUND_TEXT, CHANGED_TEXT,
+  CHANGED_NOT_LOADED_TEXT, SENDING_TEXT, SEARCHING_TEXT, DELETED_TEXT, BUTTONS_BACK_MS, deleteQuestion, cardErrorText,
 } from './logic.js';
 
 import { mockEnabled, adminPhotoPath } from '../js/safe.js';
@@ -113,13 +114,27 @@ const ACTIONS = {
   hide: ['Sakrij', 'reject'], restore: ['Vrati', 'approve'], ok: ['U redu', 'approve'], delete: ['Obriši zauvek', 'reject'],
 };
 
+// The result text of a card: one status element inside the card, created when first needed.
+function setNote(card, text, focus = false) {
+  let n = card.querySelector(':scope > .note');
+  if (!n) {
+    n = el('p', 'note');
+    n.setAttribute('role', 'status');
+    n.tabIndex = -1;
+    const after = card.querySelector(':scope > .state') ?? card.querySelector(':scope > h3');
+    after.after(n);
+  }
+  n.textContent = text;
+  if (focus) n.focus({ preventScroll: true });
+}
+
 function postCard(p, section = 'held', note = '') {
   const c = el('article', 'card');
   c.dataset.id = p.id;
   c.append(el('h3', null, cardTitle(p)));
   c.append(el('p', 'meta', fmt(p.created_at)));
   c.append(el('p', 'state', stateLine(p)));
-  if (note) c.append(el('p', 'note', note));
+  if (note) setNote(c, note);
   if (p.description) c.append(el('p', null, p.description));
   c.append(photos(p.photos));
   const r = list('reasons', p.reasons, (x) => `${STAGE[x.stage] ?? x.stage} (${VERDICT[x.verdict] ?? x.verdict}): ${x.reason}`);
@@ -134,7 +149,7 @@ function postCard(p, section = 'held', note = '') {
     const [label, cls] = ACTIONS[a];
     const b = el('button', cls, label);
     b.type = 'button';
-    b.addEventListener('click', () => postAction(a, p, section));
+    b.addEventListener('click', () => postAction(a, p, c));
     row.append(b);
   }
   c.append(row);
@@ -142,6 +157,15 @@ function postCard(p, section = 'held', note = '') {
 }
 
 const postCardFor = (section) => (p) => postCard(p, section);
+
+// A finished card without buttons (deleted or gone).
+function smallCard(p, text) {
+  const c = el('article', 'card small');
+  c.dataset.id = p.id;
+  c.append(el('h3', null, cardTitle(p)));
+  setNote(c, text);
+  return c;
+}
 
 function showFound(p, note) {
   const box = $('found');
@@ -161,54 +185,92 @@ async function fetchPost(id) {
   return (await api('GET', `/posts/${encodeURIComponent(id)}`)).json();
 }
 
-// After an answer that says the post changed or is gone: show what is there now.
-async function reloadAfterConflict(id) {
+function setBusy(card, on) {
+  for (const b of card.querySelectorAll('.actions button')) b.disabled = on;
+  if (on) { card.dataset.busy = '1'; setNote(card, SENDING_TEXT); } else delete card.dataset.busy;
+}
+
+// Puts the new card where the pressed one was. Its buttons come back after a short pause.
+function replaceCard(card, next, { done = false } = {}) {
+  const inList = card.parentElement?.id !== 'found';
+  if (done && inList) next.classList.add('done');
+  // The new card keeps the height of the old one, so nothing below it moves and the page does not scroll.
+  next.style.minHeight = `${card.offsetHeight}px`;
+  release(card);
+  card.replaceWith(next);
+  recount();
+  const btns = [...next.querySelectorAll('.actions button')];
+  for (const b of btns) b.disabled = true;
+  setTimeout(() => { for (const b of btns) b.disabled = false; }, BUTTONS_BACK_MS);
+  next.querySelector(':scope > .note')?.focus({ preventScroll: true });
+}
+
+// After an answer that says the post changed: load it again into the same card.
+async function reloadInto(card, p) {
   try {
-    showFound(await fetchPost(id), CHANGED_TEXT);
+    replaceCard(card, postCard(await fetchPost(p.id), 'find', CHANGED_TEXT));
     setStatus(CHANGED_TEXT);
   } catch (e) {
-    clearFound(NOT_FOUND_TEXT);
-    setStatus(e.status === 404 ? NOT_FOUND_TEXT : errorMessage(e.status, e.code));
+    if (e.status === 404) {
+      replaceCard(card, smallCard(p, NOT_FOUND_TEXT), { done: true });
+      setStatus(NOT_FOUND_TEXT);
+      return;
+    }
+    setBusy(card, false);
+    setNote(card, CHANGED_NOT_LOADED_TEXT, true);
+    setStatus(CHANGED_NOT_LOADED_TEXT);
   }
 }
 
-async function postAction(action, p) {
+async function postAction(action, p, card) {
+  if (card.dataset.busy) return;
   setStatus('');
+  if (action === 'delete' && !confirm(deleteQuestion(cardTitle(p)))) return;
+  setBusy(card, true);
   try {
     if (action === 'delete') {
-      if (!confirm('Obrisati zauvek? Oglas, slike, poruke i prijave nestaju i ne mogu se vratiti.')) return;
       if (MOCK) await mock.mockPostDelete(p.id, p.version);
       else await api('DELETE', `/posts/${encodeURIComponent(p.id)}?version=${encodeURIComponent(p.version)}`);
-      clearFound('Oglas je obrisan.');
-      setStatus('Oglas je obrisan.');
+      replaceCard(card, smallCard(p, DELETED_TEXT), { done: true });
+      setStatus(DELETED_TEXT);
     } else {
       const verdict = action === 'hide' ? 'reject' : 'approve';
       const updated = MOCK
         ? await mock.mockPostDecide(p.id, verdict, p.version)
         : await (await api('POST', `/posts/${encodeURIComponent(p.id)}/decision`, { verdict, version: p.version })).json();
       const said = action === 'hide' ? 'Oglas je sakriven.' : action === 'ok' ? 'Prijave su obrađene, oglas ostaje.' : 'Oglas je vraćen.';
-      showFound(updated, [said, whyNotVisible(updated)].filter(Boolean).join(' '));
+      replaceCard(card, postCard(updated, 'find', [said, whyNotVisible(updated)].filter(Boolean).join(' ')), { done: true });
     }
-    await load(true);
   } catch (e) {
-    if (e.status === 409) { await reloadAfterConflict(p.id); await load(true); return; }
-    if (e.status === 404) { clearFound(NOT_FOUND_TEXT); setStatus(NOT_FOUND_TEXT); await load(true); return; }
-    setStatus(errorMessage(e.status, e.code));
-    if (e.status === 401 && !e.noToken) load();
+    if (e.status === 409) { await reloadInto(card, p); return; }
+    if (e.status === 404) {
+      replaceCard(card, smallCard(p, NOT_FOUND_TEXT), { done: true });
+      setStatus(NOT_FOUND_TEXT);
+      return;
+    }
+    const msg = cardErrorText(e.status, e.code);
+    setBusy(card, false);
+    setNote(card, msg, true);
+    setStatus(msg);
   }
 }
 
 // Find: only the id leaves the browser. The pasted text (it may hold a private link) is cleared at once and kept nowhere.
+let findSeq = 0;
 async function find() {
   const input = $('find-input');
   const id = extractPostId(input.value);
   input.value = '';
   setStatus('');
+  const seq = ++findSeq;
   if (!id) { clearFound(); setStatus('U tekstu nema oznake oglasa.'); return; }
+  clearFound(SEARCHING_TEXT);
   try {
-    showFound(await fetchPost(id));
+    const p = await fetchPost(id);
+    if (seq === findSeq) showFound(p);
   } catch (e) {
-    if (e.noToken) { setStatus('Unesi token (dugme Osveži).'); return; }
+    if (seq !== findSeq) return;
+    if (e.noToken) { clearFound(); setStatus('Unesi token (dugme Osveži).'); return; }
     clearFound(e.status === 404 ? NOT_FOUND_TEXT : '');
     if (e.status !== 404) setStatus(errorMessage(e.status, e.code));
   }
@@ -234,7 +296,7 @@ function fill(id, items, make, countId) {
 // does not count, and it counts again if the decision is undone.
 function recount() {
   for (const [id, countId] of [['posts', 'n-posts'], ['reported', 'n-reported'], ['rejected', 'n-rejected'], ['messages', 'n-messages'], ['waiting', 'n-waiting']]) {
-    $(countId).textContent = `(${$(id).querySelectorAll('.card:not([hidden])').length})`;
+    $(countId).textContent = `(${$(id).querySelectorAll('.card:not([hidden]):not(.done)').length})`;
   }
 }
 
@@ -258,8 +320,8 @@ function decide(kind, id, verdict, card) {
   undo.schedule(key, async () => {
     $('toast').hidden = true;
     try {
-      if (MOCK) await mock.mockDecide(kind === 'posts' ? 'post' : 'message', id, verdict);
-      else await api('POST', `/${kind === 'posts' ? 'posts' : 'messages'}/${encodeURIComponent(id)}/decision`, { verdict });
+      if (MOCK) await mock.mockDecide('message', id, verdict);
+      else await api('POST', `/messages/${encodeURIComponent(id)}/decision`, { verdict });
       release(card);
       const box = card.parentElement;
       card.remove();

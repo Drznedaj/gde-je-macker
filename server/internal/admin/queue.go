@@ -282,9 +282,19 @@ var (
 // lockPost locks the post row and checks the version the admin saw. It returns
 // the current moderation state, with "+reported" appended when a report is open.
 func lockPost(ctx context.Context, tx pgx.Tx, id, version string) (string, error) {
+	// Lock first, then read state, reports and version in a second statement, so
+	// the read sees everything committed up to the moment the lock was granted.
+	var locked string
+	err := tx.QueryRow(ctx, `SELECT p.id::text FROM posts p WHERE p.id = $1 FOR UPDATE OF p`, id).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errNotFound
+	}
+	if err != nil {
+		return "", err
+	}
 	var cur, ver string
 	var reported bool
-	err := tx.QueryRow(ctx, `SELECT p.moderation::text, `+versionExpr+`, `+openReport+` FROM posts p WHERE p.id = $1 FOR UPDATE OF p`, id).Scan(&cur, &ver, &reported)
+	err = tx.QueryRow(ctx, `SELECT p.moderation::text, `+versionExpr+`, `+openReport+` FROM posts p WHERE p.id = $1`, id).Scan(&cur, &ver, &reported)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errNotFound
 	}

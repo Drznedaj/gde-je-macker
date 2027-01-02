@@ -510,7 +510,8 @@ func TestSweepableGuardKeptPosts(t *testing.T) {
 		{"rejected 13 days ago", "rejected", false, 13, false},
 		{"rejected 15 days ago", "rejected", false, 15, true},
 		{"rejected 200 days ago with open report", "rejected", true, 200, false},
-		{"rejected without a decision time", "rejected", false, 0, false},
+		// Changed on purpose in story 105 round 1: without a decision row the 14 days count from expires_at.
+		{"rejected without a decision row, expires_at ahead", "rejected", false, 0, false},
 	} {
 		k, _ := e.fullPost(1, "K")
 		e.reunite(k, map[string]any{"keep": true})
@@ -546,6 +547,51 @@ func TestSweepRetentionKeptRejectedAfter14Days(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM posts WHERE id = $1`, old) != 0 {
 		t.Error("rejected kept post 15 days after the decision was not deleted")
+	}
+}
+
+// A post that was hidden and then marked found and kept has no decision row any
+// more (keeping removes the log); the 14 days count from expires_at.
+func TestSweepRetentionKeptRejectedWithoutLogRow(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	mk := func() string {
+		p, _ := e.fullPost(1, "K")
+		e.pool.Exec(ctx, `UPDATE posts SET moderation = 'rejected' WHERE id = $1`, p.ID)
+		e.pool.Exec(ctx, `INSERT INTO moderation_log (post_id, stage, verdict) VALUES ($1, 'human', 'rejected')`, p.ID)
+		if c := e.reunite(p, map[string]any{"keep": true}); c != 200 {
+			t.Fatalf("reunite: %d", c)
+		}
+		if n := e.count(`SELECT count(*) FROM moderation_log WHERE post_id = $1`, p.ID); n != 0 {
+			t.Fatalf("log rows left after keeping: %d", n)
+		}
+		return p.ID
+	}
+	id := mk()
+	sweep := func() {
+		if _, err := e.h.store.SweepRetention(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep() // expires_at is still ahead
+	if e.count(`SELECT count(*) FROM posts WHERE id = $1`, id) != 1 {
+		t.Fatal("deleted before the limit (expires_at ahead)")
+	}
+	e.pool.Exec(ctx, `UPDATE posts SET created_at = now() - interval '60 days', expires_at = now() - interval '13 days' WHERE id = $1`, id)
+	sweep()
+	if e.count(`SELECT count(*) FROM posts WHERE id = $1`, id) != 1 {
+		t.Fatal("deleted 13 days after expires_at")
+	}
+	e.pool.Exec(ctx, `INSERT INTO reports (post_id, reason, reporter_hash) VALUES ($1, 'x', decode(repeat('0c', 32), 'hex'))`, id)
+	e.pool.Exec(ctx, `UPDATE posts SET created_at = now() - interval '60 days', expires_at = now() - interval '15 days' WHERE id = $1`, id)
+	sweep()
+	if e.count(`SELECT count(*) FROM posts WHERE id = $1`, id) != 1 {
+		t.Fatal("deleted 15 days after expires_at while a report is open")
+	}
+	e.pool.Exec(ctx, `UPDATE reports SET handled_at = now() WHERE post_id = $1`, id)
+	sweep()
+	if e.count(`SELECT count(*) FROM posts WHERE id = $1`, id) != 0 {
+		t.Fatal("not deleted 15 days after expires_at")
 	}
 }
 
