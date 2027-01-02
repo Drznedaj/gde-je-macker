@@ -79,9 +79,30 @@ export const admin = {
     expect(res.status(), 'admin queue').toBe(200);
     return res.json();
   },
+  /** Any post by id (any status, any moderation state), with its `version`. */
+  async post(request, id) {
+    const res = await adminCall(request, 'GET', `/api/v1/admin/posts/${id}`);
+    expect(res.status(), 'admin post lookup').toBe(200);
+    return res.json();
+  },
+  /** Hide (reject) or restore (approve); a post decision sends the version it just read. Returns the post as it is now. */
   async decide(request, kind, id, verdict) {
-    const res = await adminCall(request, 'POST', `/api/v1/admin/${kind}/${id}/decision`, { headers: { 'content-type': 'application/json' }, data: { verdict } });
+    // The AI may answer between reading the version and deciding (409 version_changed): read again, at most a few times.
+    let res;
+    for (let i = 0; i < 4; i++) {
+      const data = { verdict };
+      if (kind === 'posts') data.version = (await admin.post(request, id)).version;
+      res = await adminCall(request, 'POST', `/api/v1/admin/${kind}/${id}/decision`, { headers: { 'content-type': 'application/json' }, data });
+      if (kind !== 'posts' || res.status() !== 409 || (await res.json()).error !== 'version_changed') break;
+    }
     expect(res.status(), `admin decision ${verdict}`).toBeLessThan(300);
+    return res.json();
+  },
+  /** Delete a post for good (reads the version first). */
+  async remove(request, id) {
+    const { version } = await admin.post(request, id);
+    const res = await adminCall(request, 'DELETE', `/api/v1/admin/posts/${id}?version=${encodeURIComponent(version)}`);
+    expect(res.status(), 'admin delete').toBe(204);
   },
   async stats(request, days = 7) {
     const res = await adminCall(request, 'GET', `/api/v1/admin/stats?days=${days}`);

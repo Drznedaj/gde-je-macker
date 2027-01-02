@@ -20,7 +20,17 @@
   </nav>
   <p id="status" role="status"></p>
   <main id="view-queue">
+    <section>
+      <h2><label for="find-input">Nađi oglas</label></h2>
+      <div class="find">
+        <input id="find-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nalepi link ili oznaku oglasa">
+        <button id="find-btn" type="button" class="small">Nađi</button>
+      </div>
+      <div id="found"></div>
+    </section>
     <section><h2>Zadržani oglasi <span id="n-posts"></span></h2><div id="posts"></div></section>
+    <section><h2>Prijavljeni <span id="n-reported"></span></h2><div id="reported"></div></section>
+    <section><h2>Odbijeni <span id="n-rejected"></span></h2><div id="rejected"></div></section>
     <section><h2>Zadržane poruke <span id="n-messages"></span></h2><div id="messages"></div></section>
     <section><h2>Čeka AI <span id="n-waiting"></span></h2><div id="waiting"></div></section>
   </main>

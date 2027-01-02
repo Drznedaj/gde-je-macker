@@ -21,6 +21,17 @@ button.small { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 0;
 .toast { position: fixed; left: 12px; right: 12px; bottom: 12px; background: #111827; color: #fff; border-radius: 10px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; z-index: 5; }
 .toast button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #fbbf24; font-weight: 600; }
 .empty { color: #4b5563; margin: 8px 12px; }
+.find { display: flex; gap: 8px; margin: 0 12px; }
+.find input { flex: 1; min-height: 44px; font: inherit; padding: 0 10px; border: 1px solid #9ca3af; border-radius: 8px; }
+.find button { min-height: 44px; }
+.state { margin: 0 0 6px; font-weight: 600; }
+.note { margin: 0 0 6px; color: #92400e; }
+html, body { overflow-anchor: none; }
+.note:focus { outline: none; }
+.actions button:disabled { opacity: .45; }
+.card.done { opacity: .75; border-left: 4px solid #16a34a; }
+.card.small { padding: 8px 12px; }
+.actions { flex-wrap: wrap; }
 
 /* Statistika tab (story 078). Colours come from variables so the chart reads in light and dark. */
 :root { --stat-bar: #2563eb; --stat-bar-restart: #d97706; --stat-ink: #111827; --stat-line: #9ca3af; --stat-row: #e5e7eb; --stat-surface: #fff; --stat-muted: #4b5563; }

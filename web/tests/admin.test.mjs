@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { adminRequest, createTokenSource, createUndo, errorMessage, KIND, SPECIES } from '../admin/logic.js';
-import { mockQueue, mockDecide } from '../admin/mock.js';
+import { adminRequest, createTokenSource, createUndo, errorMessage, KIND, SPECIES, extractPostId, stateLine, whyNotVisible, cardTitle, actionsFor } from '../admin/logic.js';
+import { mockQueue, mockDecide, mockPost, mockPostDecide, mockPostDelete } from '../admin/mock.js';
 
 function fakeTimers() {
   const t = new Map(); let n = 0;
@@ -83,4 +83,83 @@ test('counts follow visible cards, including undo', () => {
 test('mock decision returns the new state', async () => {
   assert.deepEqual(await mockDecide('post', 'p1', 'approve'), { id: 'p1', moderation: 'approved' });
   await assert.rejects(mockDecide('post', 'p1', 'x'));
+});
+
+// ---- Story 105: find, hide, restore, delete ----
+const ID = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b';
+
+test('105: the id is taken out of every kind of pasted text', () => {
+  for (const t of [
+    ID, ID.toUpperCase(), `https://gdejemacker.rs/p/${ID}`, `https://gdejemacker.rs/#/p/${ID}`, `https://gdejemacker.rs/#/p/${ID}/plakat`,
+    `  vidi ovaj oglas ${ID}, hvala!  `,
+  ]) assert.equal(extractPostId(t), ID);
+});
+
+test('105: a pasted private link gives only the id, never the token', () => {
+  const token = 'Zk3Xq9-secretTOKENvalue_123';
+  const out = extractPostId(`Moj privatni link: https://gdejemacker.rs/#manage=${ID}.${token}`);
+  assert.equal(out, ID);
+  assert.ok(!out.includes(token));
+  assert.equal(extractPostId('nema ničega'), null);
+  assert.equal(extractPostId(''), null);
+  assert.equal(extractPostId(null), null);
+});
+
+test('105: the find code sends only the id and empties the field', () => {
+  const src = readFileSync(new URL('../admin/admin.js', import.meta.url), 'utf8');
+  const find = src.slice(src.indexOf('async function find()'), src.indexOf("$('find-btn')"));
+  assert.match(find, /extractPostId\(input\.value\)/);
+  assert.match(find, /input\.value = ''/);
+  assert.ok(find.indexOf("input.value = ''") < find.indexOf('fetchPost'));
+  assert.ok(!/localStorage|sessionStorage|history\.|location\./.test(find));
+});
+
+test('105: the card says status and moderation in words, and why a restored post is not visible', () => {
+  const base = { status: 'active', kept: false, moderation: 'approved', visible: true, report_count: 0 };
+  assert.equal(stateLine(base), 'Status: aktivan · Provera: odobren');
+  assert.match(stateLine({ ...base, status: 'expired', moderation: 'rejected' }), /istekao.*odbijen/);
+  assert.equal(whyNotVisible(base), null);
+  assert.match(whyNotVisible({ ...base, visible: false, status: 'expired' }), /istekao/);
+  assert.match(whyNotVisible({ ...base, visible: false, status: 'reunited' }), /pronađen/);
+  assert.equal(whyNotVisible({ ...base, visible: false, moderation: 'held' }), null);
+});
+
+test('105: a kept post is titled "Pomogli smo da se pronađu"', () => {
+  assert.equal(cardTitle({ kept: true, name: 'Maza', kind: '', species: '' }), 'Pomogli smo da se pronađu: Maza');
+  assert.equal(cardTitle({ kept: false, kind: 'lost', species: 'cat', name: 'Mica' }), 'Izgubljen: Mačka Mica');
+});
+
+test('105: buttons per list', () => {
+  const p = { moderation: 'approved', report_count: 1 };
+  assert.deepEqual(actionsFor(p, 'reported'), ['hide', 'ok']);
+  assert.deepEqual(actionsFor(p, 'rejected'), ['restore', 'delete']);
+  assert.deepEqual(actionsFor(p, 'held'), ['restore', 'hide']);
+  assert.deepEqual(actionsFor({ moderation: 'rejected' }, 'find'), ['restore', 'delete']);
+  assert.deepEqual(actionsFor({ moderation: 'approved', report_count: 0 }, 'find'), ['hide', 'delete']);
+});
+
+test('105: a version is needed, and an old one is refused (mock)', async () => {
+  const id = '00000000-0000-4000-8000-000000000004';
+  const p = await mockPost(id);
+  await assert.rejects(mockPostDecide(id, 'reject', ''), (e) => e.status === 422);
+  await assert.rejects(mockPostDecide(id, 'reject', 'old'), (e) => e.status === 409 && e.code === 'version_changed');
+  const done = await mockPostDecide(id, 'reject', p.version);
+  assert.equal(done.moderation, 'rejected');
+  await assert.rejects(mockPostDelete(id, p.version), (e) => e.status === 409);
+  await mockPostDelete(id, done.version);
+  await assert.rejects(mockPost(id), (e) => e.status === 404);
+});
+
+test('105: user text is only set with textContent', () => {
+  const src = readFileSync(new URL('../admin/admin.js', import.meta.url), 'utf8');
+  assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(src));
+});
+
+import { deleteQuestion, cardErrorText, NOT_FOUND_TEXT } from '../admin/logic.js';
+
+test('story 105 fix 1: delete question names the post; only 404 says the post is gone', () => {
+  assert.equal(deleteQuestion('Pas Reks'), 'Obrisati zauvek: Pas Reks? Oglas, slike, poruke i prijave nestaju i ne mogu se vratiti.');
+  assert.equal(cardErrorText(404), NOT_FOUND_TEXT);
+  assert.notEqual(cardErrorText(429), NOT_FOUND_TEXT);
+  assert.equal(cardErrorText(429), 'Previše zahteva, sačekaj malo.');
 });

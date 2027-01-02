@@ -537,10 +537,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, outcomeInsert(closedOutcome, closedEnd, `posts p`, `p.id = $1 AND p.status <> 'reunited'`), id); err != nil {
-		return err
-	}
-	ids, err := deletePost(ctx, tx, id)
+	ids, err := DeleteWithOutcome(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -549,6 +546,17 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	}
 	s.removePhotoFiles(ids)
 	return nil
+}
+
+// DeleteWithOutcome is the delete shared by the owner and the admin: inside the
+// caller's transaction it writes the anonymous outcome row (not for a reunited
+// post, which wrote it already) and removes the post. It returns the photo ids
+// whose files the caller removes after the commit.
+func DeleteWithOutcome(ctx context.Context, tx pgx.Tx, id string) ([]string, error) {
+	if _, err := tx.Exec(ctx, outcomeInsert(closedOutcome, closedEnd, `posts p`, `p.id = $1 AND p.status <> 'reunited'`), id); err != nil {
+		return nil, err
+	}
+	return deletePost(ctx, tx, id)
 }
 
 // Renew restarts the default lifetime. An expired post becomes active again.
@@ -594,7 +602,8 @@ func (s *Store) SweepRetention(ctx context.Context) (int64, error) {
 	var ids []string
 	var n int64
 	err := s.pool.QueryRow(ctx, `
-		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND `+SweepableOrModeratable("")+` AND expires_at < now() - $1::interval),
+		WITH old AS (SELECT id FROM posts WHERE status <> 'active' AND `+SweepableOrModeratable("")+`
+				AND (expires_at < now() - $1::interval OR (status = 'reunited' AND keep_after_reunion))),
 			outc AS (`+outcomeInsert(closedOutcome, closedEnd, `posts p JOIN old ON old.id = p.id`, `p.status IN ('expired', 'removed')`)+` RETURNING 1),
 		photos AS (SELECT pp.id::text AS id FROM post_photos pp JOIN old ON old.id = pp.post_id),
 		gone AS (DELETE FROM posts WHERE id IN (SELECT id FROM old) RETURNING id)

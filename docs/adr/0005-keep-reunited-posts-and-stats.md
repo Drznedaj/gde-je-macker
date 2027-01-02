@@ -24,3 +24,7 @@ Success stories build trust and show the map works; stats help tune radius and a
 
 ## Clarification (story 034)
 - Open abuse reports are not deleted at reunite (they hold only post id, reason, times); the gallery lists only approved kept posts without an open report, and `posts.SweepableOrModeratable` is the shared guard that keeps kept posts with moderation pending or approved out of retention deletion and any future moderation worker's deletes; held, rejected or removed kept posts stay sweepable.
+
+## Amendment (story 105)
+- The guard `posts.SweepableOrModeratable` changes: a kept post is never deleted while it is held or has an open abuse report, because a person has to look first. Kept posts that are pending or approved without an open report stay as before. A rejected kept post with no open report is deleted 14 days after the decision (the newest `rejected` moderation row), no longer at the next run. Keeping a post removes its moderation rows; without a `rejected` row the 14 days count from the post's `expires_at` (for a kept post, the first day of the month after the reunion).
+- The admin can hide, restore and delete any post, kept ones included. The delete is the same as the owner's (same anonymous outcome row, none for a kept post, which wrote it at reunion).
