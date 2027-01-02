@@ -66,8 +66,10 @@ func (w *Worker) needsAttention(ctx context.Context) bool {
 			AND ($4::text[] IS NULL OR id::text = ANY($4))))
 		OR EXISTS (SELECT 1 FROM posts WHERE moderation = 'pending' AND status = 'active' AND updated_at < now() - $1::interval)
 		OR EXISTS (SELECT 1 FROM posts p WHERE p.moderation = 'held' AND (p.status = 'active' OR (p.status = 'reunited' AND p.keep_after_reunion))
+			AND ($4::text[] IS NULL OR p.id::text = ANY($4))
 			AND COALESCE((SELECT max(l.created_at) FROM moderation_log l WHERE l.post_id = p.id AND l.verdict = 'held'), p.updated_at) < now() - $2::interval)
 		OR EXISTS (SELECT 1 FROM posts p WHERE p.status = 'reunited' AND p.keep_after_reunion AND p.moderation IN ('pending', 'approved')
+			AND ($4::text[] IS NULL OR p.id::text = ANY($4))
 			AND (SELECT min(r.created_at) FROM reports r WHERE r.post_id = p.id AND r.handled_at IS NULL) < now() - $2::interval)
 		OR EXISTS (SELECT 1 FROM post_messages m JOIN posts p ON p.id = m.post_id
 			WHERE m.moderation = 'held' AND p.status = 'active' AND m.created_at < now() - $2::interval)`,
