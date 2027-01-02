@@ -257,20 +257,24 @@ type env struct {
 	ids   []string
 }
 
-func dbURL() string {
-	for _, k := range []string{"TEST_DATABASE_URL", "DATABASE_URL"} {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
+// dbURL returns TEST_DATABASE_URL only; there is no default address. Unset: skip, or fail when CI is set.
+func dbURL(t *testing.T) string {
+	t.Helper()
+	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
+		return v
 	}
-	return "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
+	if os.Getenv("CI") != "" {
+		t.Fatal("TEST_DATABASE_URL not set in CI")
+	}
+	t.Skip("TEST_DATABASE_URL not set (use make test)")
+	return ""
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dbURL())
+	pool, err := pgxpool.New(ctx, dbURL(t))
 	if err == nil {
 		err = pool.Ping(ctx)
 	}

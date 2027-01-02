@@ -14,12 +14,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Integration test for the SQL; needs the dev Postgres, skipped when unreachable.
-func TestPGSubStoreCellCap(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
+// testDSN returns TEST_DATABASE_URL only; there is no default address. Unset: skip, or fail when CI is set.
+func testDSN(t *testing.T) string {
+	t.Helper()
+	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
+		return v
 	}
+	if os.Getenv("CI") != "" {
+		t.Fatal("TEST_DATABASE_URL not set in CI")
+	}
+	t.Skip("TEST_DATABASE_URL not set (use make test)")
+	return ""
+}
+
+// Integration test for the SQL; needs TEST_DATABASE_URL (make test), skipped when unset.
+func TestPGSubStoreCellCap(t *testing.T) {
+	dsn := testDSN(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -117,10 +127,7 @@ func TestSweepDisallowedSubscriptions(t *testing.T) {
 
 func testPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
-	}
+	dsn := testDSN(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -134,10 +141,7 @@ func testPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 }
 
 func TestPGSubStore(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://macker:macker@127.0.0.1:5432/macker?sslmode=disable"
-	}
+	dsn := testDSN(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
