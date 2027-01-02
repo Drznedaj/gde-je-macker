@@ -259,8 +259,16 @@ test('105: a card answers where it is: result in view, no scroll, no other butto
   expect(scrollBefore, 'the pressed card is far down the page').toBeGreaterThan(0);
 
   const note = card.locator('p.note[role="status"]');
+  // A later tap on an empty spot of the new card may take the focus away again, so the test records that the
+  // result text of the pressed card received it.
+  await page.evaluate((id) => {
+    window.__noteFocused = false;
+    document.addEventListener('focusin', (e) => {
+      if (e.target.matches?.('p.note[role="status"]') && e.target.closest('.card')?.dataset.id === id) window.__noteFocused = true;
+    });
+  }, target);
   let answered = false;
-  for (let i = 0; i < 8 && !answered; i++) { // the admin API is rate limited and shared by all tests: after a refusal, press again
+  for (let i = 0; i < 12 && !answered; i++) { // the admin API is rate limited and shared by all tests: after a refusal, press again
     decisions.length = 0;
     await page.mouse.click(at.x, at.y);
     await page.mouse.click(at.x, at.y); // the second tap at once
@@ -279,7 +287,7 @@ test('105: a card answers where it is: result in view, no scroll, no other butto
   expect(nb.y, 'result text is inside the screen').toBeGreaterThanOrEqual(0);
   expect(nb.y + nb.height).toBeLessThanOrEqual(vh);
   expect(await page.evaluate(() => scrollY), 'the page did not scroll').toBe(scrollBefore);
-  await expect(note).toBeFocused();
+  expect(await page.evaluate(() => window.__noteFocused), 'the result text got the focus').toBe(true);
   const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.closest('.card')?.dataset.id ?? null, at);
   expect(under === null || under === target, 'no button of another post under the pressed point').toBe(true);
   expect((await publicPost(request, target))).toBeNull();
