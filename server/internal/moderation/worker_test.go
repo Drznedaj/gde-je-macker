@@ -455,8 +455,70 @@ func TestHealthAttentionForOldPendingAndHeldPosts(t *testing.T) {
 	}
 }
 
+// Story 104 fix round 2: the owner must always be able to clear attention.
+func TestHealthOutageCountsOnlyWhileAPostWaits(t *testing.T) {
+	e := newWEnv(t, 402, "")
+	id := e.post("Siva macka", 0)
+	now := time.Now()
+	e.w.now = func() time.Time { return now }
+	e.tick()
+	now = now.Add(16 * time.Minute)
+	e.w.healthAt = time.Time{}
+	if code, _ := healthBody(t, e.w); code != 503 {
+		t.Fatalf("outage with a pending post: got %d, want 503", code)
+	}
+	e.pool.Exec(context.Background(), `UPDATE posts SET status = 'expired' WHERE id = $1`, id)
+	e.w.healthAt = time.Time{}
+	if code, body := healthBody(t, e.w); code != 200 || body != "ok\n" {
+		t.Errorf("outage after the post expired: got %d %q, want 200 ok", code, body)
+	}
+}
+
+func TestHealthHeldMessageNeedsAnActivePost(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		want         int
+	}{{"active post", "active", 503}, {"expired post", "expired", 200}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newWEnv(t, 200, "approve.json")
+			id := e.post("Siva macka", 0)
+			e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'approved', status = $2::post_status WHERE id = $1`, id, tc.status)
+			if _, err := e.pool.Exec(context.Background(), `INSERT INTO post_messages (post_id, body, moderation, created_at)
+				VALUES ($1, 'Vidjen je kod parka', 'held', now() - interval '45 minutes')`, id); err != nil {
+				t.Fatal(err)
+			}
+			if code, _ := healthBody(t, e.w); code != tc.want {
+				t.Errorf("got %d, want %d", code, tc.want)
+			}
+		})
+	}
+}
+
+func TestHealthHeldPostWaitsFromTheHeldLogRow(t *testing.T) {
+	for _, tc := range []struct {
+		name, logAge string
+		want         int
+	}{{"fresh held row", "5 minutes", 200}, {"old held row", "45 minutes", 503}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newWEnv(t, 200, "approve.json")
+			id := e.post("Siva macka", 0)
+			e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'held', updated_at = now() - interval '3 days' WHERE id = $1`, id)
+			if _, err := e.pool.Exec(context.Background(), `INSERT INTO moderation_log (post_id, stage, verdict, created_at)
+				VALUES ($1, 'human', 'held', now() - $2::interval)`, id, tc.logAge); err != nil {
+				t.Fatal(err)
+			}
+			if code, _ := healthBody(t, e.w); code != tc.want {
+				t.Errorf("got %d, want %d", code, tc.want)
+			}
+		})
+	}
+}
+
 func TestHealthAnswerIsKept(t *testing.T) {
-	w := &Worker{now: time.Now, failingFor: time.Minute, cacheFor: time.Hour, aiFailSince: time.Now().Add(-time.Hour), cfg: Config{}}
+	e := newWEnv(t, 200, "approve.json")
+	e.post("Siva macka", 0)
+	w := e.w
+	w.failingFor, w.cacheFor, w.aiFailSince = time.Minute, time.Hour, time.Now().Add(-time.Hour)
 	if !w.Attention(context.Background()) {
 		t.Fatal("want attention while the AI fails")
 	}

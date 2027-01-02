@@ -21,8 +21,9 @@ paths:
       summary: Moderation health for an uptime monitor
       description: |
         Read-only. The body is one word and nothing else (no numbers, ids or reasons): `ok`, or `attention` when AI checks
-        have been failing for 15 minutes, the daily AI cap is reached, a visible post has waited over 2 hours for its check,
-        or a held post or message has waited over 30 minutes for a decision. The answer is kept in memory for 30 seconds.
+        have been failing for 15 minutes while a visible post still waits for its check, the daily AI cap is reached, a visible
+        post has waited over 2 hours for its check, or a held post (counted from when it was held) or a held message on a
+        visible post has waited over 30 minutes for a decision. The answer is kept in memory for 30 seconds.
         Unlike /healthz it says nothing about the server or database being up.
       responses:
         "200":

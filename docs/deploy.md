@@ -255,7 +255,7 @@ Point an uptime monitor (any service that alerts on a non-200 answer or on a mis
 - `https://<domain>/healthz` says whether the server and the database are up. It never reacts to the AI: an AI outage must not fail or roll back a release.
 - `https://<domain>/api/v1/health/moderation` answers `200 ok` or `503 attention`, one word and nothing else (no numbers, ids or reasons). The answer is kept in memory for 30 seconds, so the monitor cannot load the database; check it every 5 minutes.
 
-`attention` means at least one of: AI checks have been failing for 15 minutes; the daily AI cap is reached; a visible post has waited over 2 hours for its check; a held post or message has waited over 30 minutes for a decision.
+`attention` means at least one of: AI checks have been failing for 15 minutes while a visible post still waits for its check; the daily AI cap is reached; a visible post has waited over 2 hours for its check; a held post (counted from when it was held) or a held message on a visible post has waited over 30 minutes for a decision.
 
 What to do when it says `attention`:
 
