@@ -51,6 +51,9 @@ jobs:
       - name: Web unit tests
         # Node is preinstalled on ubuntu-latest; the tests use only node:test.
         run: node web/tools/run-tests.mjs
+      - name: Visitors keep their own IPv4 and IPv6 address behind caddy (story 103)
+        # Real deploy/compose.yml and Caddyfile in a throwaway docker:29-dind container; removes everything it made.
+        run: make deploy-ipv6-check
 
   # Story 092, ADR 0012, docs/testing.md. Same workflow, so a red result also stops the release.
   # Story 101: one job per browser project, in parallel, each with its own throwaway stack (own database, fake AI and push

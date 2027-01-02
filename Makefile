@@ -33,7 +33,7 @@ override GUARD_ENV_FILE := deploy/.env
 
 # The guard must finish before a destructive recipe starts, also under make -j.
 .NOTPARALLEL:
-.PHONY: run build test e2e smoke-live e2e-cleanup-test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
+.PHONY: run build test e2e smoke-live e2e-cleanup-test db-up db-down db-create db-migrate db-reset db-psql db-list db-drop-stale db-nuke db-rebuild db-seed db-guard db-guard-selftest tiles kosovo-data vendor test-web deploy-config deploy-volumes deploy-migrate deploy-verify deploy-plan deploy-release deploy-forced-selftest deploy-ipv6-check deploy-backup deploy-restore-test deploy-selftest deploy-build-arch
 
 # Project rule (allow-list, case-insensitive; compose lower-cases names too): only "gde-je-macker" or a throwaway
 # project matching gdm-t* / gdm-qa*. Everything else is refused, so "gdm" (production), "gdm-dry" and any other
@@ -300,6 +300,10 @@ deploy-release: ## on the VM: manual deploy or rollback: make deploy-release SHA
 
 deploy-forced-selftest: ## injection tests for the forced deploy command and the commit checks (bash + git only)
 	bash deploy/deploy-selftest.sh
+
+IPV6_COMPOSE_FILE ?= deploy/compose.yml
+deploy-ipv6-check: ## story 103: visitors keep their own IPv4/IPv6 address behind caddy (throwaway docker:29-dind stand-in; needs Docker)
+	IPV6_COMPOSE_FILE="$(IPV6_COMPOSE_FILE)" IPV6_SWITCH_FROM="$(IPV6_SWITCH_FROM)" bash deploy/ipv6-check.sh $(IPV6_CHECK_ARGS)
 
 deploy-backup: ## encrypted pg_dump to the backup bucket (needs deploy/.env, age, aws)
 	bash deploy/backup.sh
