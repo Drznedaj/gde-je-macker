@@ -38,6 +38,16 @@ export function t(key, vars = {}) {
   return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 }
 
+/** Story 113: text with the right number form. Picks `<key>.one/.few/.other` by the language's plural rules;
+ *  without Intl.PluralRules (or a missing form) it shows the base key text, as before. */
+export function tn(key, n, vars = {}) {
+  let form = null;
+  try { form = new Intl.PluralRules(lang === 'en' ? 'en' : lang).select(n); } catch { /* no plural rules: base text */ }
+  const all = [dicts[lang], dicts.en];
+  const full = form && all.some((d) => d?.[`${key}.${form}`] != null) ? `${key}.${form}` : key;
+  return t(full, { n, ...vars });
+}
+
 export function apply(root = document) {
   document.documentElement.lang = lang === 'en' ? 'en' : lang === 'sr-Cyrl' ? 'sr-Cyrl' : 'sr-Latn';
   root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });

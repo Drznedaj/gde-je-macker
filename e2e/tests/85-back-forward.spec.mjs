@@ -4,7 +4,7 @@
 import { test, expect, env, unique, freshPage, allow } from '../lib/test.mjs';
 import { createPost, waitPublic, catJpeg } from '../lib/api.mjs';
 import { newSubscription, installFakePush } from '../lib/push.mjs';
-import { openHome, publishViaWizard, markSpot, alertsState, openManageLink } from '../lib/ui.mjs';
+import { openHome, publishViaWizard, markSpot, alertsState, openManageLink, watchRequests } from '../lib/ui.mjs';
 
 const HOME = `${env.base}/`;
 const depth = (page) => page.evaluate(() => history.state?.d ?? 0); // the history owner's own counter
@@ -291,10 +291,16 @@ test('098 pulled-up list on a phone: Back collapses it, Forward pulls it up; a p
 
 // ---------------------------------------------------------------- reload and direct links
 test('098 reload with the form open on step 2: the page opens in a sane state and one Back leaves', async ({ page }) => {
+  const net = watchRequests(page); // before the page opens
   await openHome(page);
+  net.mark();
   await page.locator('#act-lost').click();
   await page.locator('#wz-next').click();
   await expect(page.locator('#wz-2')).toBeVisible();
+  // Story 113: let the small map finish loading so the reload does not cut off its requests
+  // (the map library logs an empty "Error" for a cut-off request).
+  await expect(page.locator('#wz-map .maplibregl-canvas')).toBeVisible();
+  await net.idle();
   await page.reload();
   await expect(page.locator('#map .maplibregl-canvas')).toBeVisible();
   await expect.poll(() => page.evaluate(() => history.state)).toBeNull(); // stepped below the window entries

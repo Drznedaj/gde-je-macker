@@ -12,7 +12,7 @@ import { ownerInbox } from './messages.js';
 import { inAppBrowser } from './alerts.js';
 import { shareBlock } from './sharepost.js';
 import { isForeignManageLink, manageFailKey, rejectedLinkKey } from './sharelink.js';
-import { t, formatDate, getLang } from './i18n.js';
+import { t, tn, formatDate, getLang } from './i18n.js';
 import { appHistory, trackDialog, closeDialog } from './history.js';
 
 const $ = (id) => document.getElementById(id);
@@ -446,7 +446,7 @@ function renderReview() {
   const when = v.lastSeen && !Number.isNaN(Date.parse(v.lastSeen)) ? new Date(v.lastSeen).toLocaleString(getLang() === 'en' ? 'en-GB' : getLang() === 'sr-Cyrl' ? 'sr-Cyrl-RS' : 'sr-Latn-RS', { dateStyle: 'medium', timeStyle: 'short' }) : dash;
   const rows = [
     ['kind', `${t('kind.' + v.kind)}, ${t('species.' + v.species)}`],
-    ['post.photos', photos.length ? t('wiz.photos_count', { n: photos.length }) : dash],
+    ['post.photos', photos.length ? tn('wiz.photos_count', photos.length) : dash],
     [v.kind === 'found' ? 'found_where' : 'post.where', point ? t('pick.set', { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) }) : dash],
     [v.kind === 'found' ? 'found_when' : 'last_seen', when],
     ['name', v.name || dash],

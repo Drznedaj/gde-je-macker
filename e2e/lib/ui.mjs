@@ -9,7 +9,41 @@ export async function openHome(page, search = '') {
   await expect(page.locator('#status')).not.toHaveText(/^$|Loading/, { timeout: 20_000 });
 }
 
-const idFromLink = (s) => {
+/**
+ * Counts the page's own requests. Call it BEFORE the page opens. `networkidle` is not enough: it returns at once when the
+ * page was already quiet for half a second, and a map that opens later has not asked for its data yet.
+ * `mark()` starts "since now" (call it when the form opens); `idle()` waits until the map asked for data since then
+ * (or 3 s passed without one: it may come from the cache) and nothing runs or starts for 500 ms. Fails after 20 s.
+ */
+export function watchRequests(page) {
+  const running = new Set();
+  let last = Date.now();
+  let tilesSince = null;
+  const touch = () => { last = Date.now(); };
+  page.on('request', (r) => {
+    running.add(r);
+    touch();
+    if (tilesSince !== null && /\.pmtiles(\?|$)/.test(r.url())) tilesSince = 'seen';
+  });
+  const done = (r) => { running.delete(r); touch(); };
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
+  let markedAt = 0;
+  return {
+    mark() { markedAt = Date.now(); tilesSince = markedAt; },
+    async idle() {
+      const start = Date.now();
+      while (Date.now() - start < 20_000) {
+        const tilesOk = tilesSince === 'seen' || Date.now() - markedAt >= 3000;
+        if (tilesOk && running.size === 0 && Date.now() - last >= 500) return;
+        await page.waitForTimeout(50);
+      }
+      throw new Error(`the page was not quiet after 20 s (${running.size} requests still running)`);
+    },
+  };
+}
+
+const idFromLink =(s) => {
   const m = /#manage=([^.]+)\.(.+)$/.exec(s);
   if (!m) throw new Error(`not a manage link: ${s}`);
   return { id: decodeURIComponent(m[1]), token: decodeURIComponent(m[2]) };
