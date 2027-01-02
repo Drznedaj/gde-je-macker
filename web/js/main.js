@@ -7,7 +7,7 @@ import { initRouter, openPostRoute, closeRoute, closePosterRoute, parseRoute } f
 import { initPoster } from './poster.js';
 import { initSheet } from './sheet.js';
 import { initMarkers, photoNode, relTime, distanceKm, fmtDistance } from './markers.js';
-import { initI18n, setLang, getLang, t, apply, formatDate } from './i18n.js';
+import { initI18n, setLang, getLang, t, tn, apply, formatDate } from './i18n.js';
 import { initAlerts, inAppBrowser } from './alerts.js';
 import { chipsFromParams, toggleChip, apiKind as apiKindOf, chipSpecies as chipSpeciesOf, listKinds as listKindsOf } from './chips.js';
 import { initStats, track } from './stats.js';
@@ -186,7 +186,7 @@ function render() {
   // "No posts" only once the server has answered with an empty list (story 109).
   if (listState === 'error') $('status').textContent = t('error');
   else if (listState === 'loading') $('status').textContent = t('loading');
-  else $('status').textContent = shown.length ? t('count', { n: shown.length }) : t('empty');
+  else $('status').textContent = shown.length ? tn('count', shown.length) : t('empty');
   for (const p of shown) {
     const photo = p.photos?.[0];
     const thumb = photoNode(p, 'thumb');

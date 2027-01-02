@@ -1,6 +1,6 @@
 // Home location (story 036). The device point lives in memory only: never stored, logged or sent.
 // Only a picked city id goes to localStorage. No external geocoding: the city comes from data/cities.json.
-import { t, getLang } from './i18n.js';
+import { t, tn, getLang } from './i18n.js';
 import { track } from './stats.js';
 import { trackDialog } from './history.js';
 import { distanceKm } from './markers.js';
@@ -235,7 +235,7 @@ function paintList() {
     li.append(b);
     return li;
   }));
-  statusEl.textContent = rows.length ? t('city.count', { n: rows.length }) : t('city.none');
+  statusEl.textContent = rows.length ? tn('city.count', rows.length) : t('city.none');
 }
 
 function buildDialog() {
