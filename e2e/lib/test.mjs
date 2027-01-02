@@ -102,6 +102,7 @@ const INIT = ({ city, lang }) => {
   } catch { /* storage blocked */ }
   window.__csp = [];
   addEventListener('securitypolicyviolation', (e) => {
+    if (String(e.blockedURI).startsWith('web-inspector://')) return; // WebKit's own inspector script, not the site (story 110)
     window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
     console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`);
   });

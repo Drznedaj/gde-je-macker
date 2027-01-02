@@ -4,7 +4,7 @@
 // localStorage keeps the places {id, cell, radius_m, lat, lon, label} on this device only (the circle is drawn around the
 // pin); only {cell, radius_m} is sent and mirrored for the service worker, never the pin or the label.
 // The VAPID key comes from GET /push/vapid-key.
-import { ALERTS } from './config.js';
+import { ALERTS, MAP } from './config.js';
 import { attachSmallLabels } from './basemap.js';
 import { track } from './stats.js';
 import { MOCK, ApiError, getPushConfig, putAlertSub, deleteAlertSub } from './api.js';
@@ -197,7 +197,7 @@ function makeMap(container, { center, zoom, interactive }) {
   let style;
   try { style = getMainMap()?.getStyle(); } catch { style = null; }
   style ??= { version: 8, sources: {}, layers: [] };
-  amap = new maplibregl.Map({ container, style, center, zoom, interactive, attributionControl: interactive ? undefined : false });
+  amap = new maplibregl.Map({ container, style, center, zoom, interactive, attributionControl: { compact: false, customAttribution: MAP.attribution } }); // story 110: the credit is on both maps
   attachSmallLabels(amap, getLang);
   if (interactive) amap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   if (areaData) drawArea(areaData);
@@ -347,6 +347,7 @@ function placePin() {
     });
   }
   amarker.setLngLat([spotPt.lon, spotPt.lat]).addTo(amap);
+  amarker.getElement().setAttribute('aria-label', t('alerts.pin_label')); // MapLibre writes "Map marker" when the marker is added
 }
 
 function setSpot(p) {
