@@ -1,4 +1,7 @@
-import { adminRequest, createTokenSource, createUndo, errorMessage, KIND, SPECIES, STAGE, VERDICT } from './logic.js';
+import {
+  adminRequest, createTokenSource, createUndo, errorMessage, STAGE, VERDICT,
+  extractPostId, stateLine, whyNotVisible, cardTitle, actionsFor, NOT_FOUND_TEXT, CHANGED_TEXT,
+} from './logic.js';
 
 import { mockEnabled, adminPhotoPath } from '../js/safe.js';
 import { mountStats } from './stats.js';
@@ -105,20 +108,110 @@ function buttons(kind, item, card) {
   return row;
 }
 
-function postCard(p) {
+// Story 105: post cards. `section` is held, waiting, reported, rejected or find; it decides the buttons.
+const ACTIONS = {
+  hide: ['Sakrij', 'reject'], restore: ['Vrati', 'approve'], ok: ['U redu', 'approve'], delete: ['Obriši zauvek', 'reject'],
+};
+
+function postCard(p, section = 'held', note = '') {
   const c = el('article', 'card');
-  c.append(el('h3', null, `${KIND[p.kind] ?? p.kind}: ${SPECIES[p.species] ?? p.species}${p.name ? ' ' + p.name : ''}`));
+  c.dataset.id = p.id;
+  c.append(el('h3', null, cardTitle(p)));
   c.append(el('p', 'meta', fmt(p.created_at)));
-  c.append(el('p', null, p.description));
+  c.append(el('p', 'state', stateLine(p)));
+  if (note) c.append(el('p', 'note', note));
+  if (p.description) c.append(el('p', null, p.description));
   c.append(photos(p.photos));
   const r = list('reasons', p.reasons, (x) => `${STAGE[x.stage] ?? x.stage} (${VERDICT[x.verdict] ?? x.verdict}): ${x.reason}`);
   if (r) c.append(r);
   if (p.report_count) {
     c.append(el('span', 'badge', `Prijave: ${p.report_count}`));
-    c.append(list('reports', p.reports, (x) => x.reason));
+    const rep = list('reports', p.reports, (x) => x.reason);
+    if (rep) c.append(rep);
   }
-  c.append(buttons('posts', p, c));
+  const row = el('div', 'actions');
+  for (const a of actionsFor(p, section)) {
+    const [label, cls] = ACTIONS[a];
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.addEventListener('click', () => postAction(a, p, section));
+    row.append(b);
+  }
+  c.append(row);
   return c;
+}
+
+const postCardFor = (section) => (p) => postCard(p, section);
+
+function showFound(p, note) {
+  const box = $('found');
+  for (const c of box.querySelectorAll('.card')) release(c);
+  box.replaceChildren(postCard(p, 'find', note));
+}
+
+function clearFound(msg) {
+  const box = $('found');
+  for (const c of box.querySelectorAll('.card')) release(c);
+  box.replaceChildren();
+  if (msg) box.append(el('p', 'empty', msg));
+}
+
+async function fetchPost(id) {
+  if (MOCK) return mock.mockPost(id);
+  return (await api('GET', `/posts/${encodeURIComponent(id)}`)).json();
+}
+
+// After an answer that says the post changed or is gone: show what is there now.
+async function reloadAfterConflict(id) {
+  try {
+    showFound(await fetchPost(id), CHANGED_TEXT);
+    setStatus(CHANGED_TEXT);
+  } catch (e) {
+    clearFound(NOT_FOUND_TEXT);
+    setStatus(e.status === 404 ? NOT_FOUND_TEXT : errorMessage(e.status, e.code));
+  }
+}
+
+async function postAction(action, p) {
+  setStatus('');
+  try {
+    if (action === 'delete') {
+      if (!confirm('Obrisati zauvek? Oglas, slike, poruke i prijave nestaju i ne mogu se vratiti.')) return;
+      if (MOCK) await mock.mockPostDelete(p.id, p.version);
+      else await api('DELETE', `/posts/${encodeURIComponent(p.id)}?version=${encodeURIComponent(p.version)}`);
+      clearFound('Oglas je obrisan.');
+      setStatus('Oglas je obrisan.');
+    } else {
+      const verdict = action === 'hide' ? 'reject' : 'approve';
+      const updated = MOCK
+        ? await mock.mockPostDecide(p.id, verdict, p.version)
+        : await (await api('POST', `/posts/${encodeURIComponent(p.id)}/decision`, { verdict, version: p.version })).json();
+      const said = action === 'hide' ? 'Oglas je sakriven.' : action === 'ok' ? 'Prijave su obrađene, oglas ostaje.' : 'Oglas je vraćen.';
+      showFound(updated, [said, whyNotVisible(updated)].filter(Boolean).join(' '));
+    }
+    await load(true);
+  } catch (e) {
+    if (e.status === 409) { await reloadAfterConflict(p.id); await load(true); return; }
+    if (e.status === 404) { clearFound(NOT_FOUND_TEXT); setStatus(NOT_FOUND_TEXT); await load(true); return; }
+    setStatus(errorMessage(e.status, e.code));
+    if (e.status === 401 && !e.noToken) load();
+  }
+}
+
+// Find: only the id leaves the browser. The pasted text (it may hold a private link) is cleared at once and kept nowhere.
+async function find() {
+  const input = $('find-input');
+  const id = extractPostId(input.value);
+  input.value = '';
+  setStatus('');
+  if (!id) { clearFound(); setStatus('U tekstu nema oznake oglasa.'); return; }
+  try {
+    showFound(await fetchPost(id));
+  } catch (e) {
+    if (e.noToken) { setStatus('Unesi token (dugme Osveži).'); return; }
+    clearFound(e.status === 404 ? NOT_FOUND_TEXT : '');
+    if (e.status !== 404) setStatus(errorMessage(e.status, e.code));
+  }
 }
 
 function messageCard(m) {
@@ -140,7 +233,7 @@ function fill(id, items, make, countId) {
 // Section counts follow what is visible: a card hidden while its undo toast is open
 // does not count, and it counts again if the decision is undone.
 function recount() {
-  for (const [id, countId] of [['posts', 'n-posts'], ['messages', 'n-messages'], ['waiting', 'n-waiting']]) {
+  for (const [id, countId] of [['posts', 'n-posts'], ['reported', 'n-reported'], ['rejected', 'n-rejected'], ['messages', 'n-messages'], ['waiting', 'n-waiting']]) {
     $(countId).textContent = `(${$(id).querySelectorAll('.card:not([hidden])').length})`;
   }
 }
@@ -182,8 +275,8 @@ function decide(kind, id, verdict, card) {
   }, () => { card.hidden = false; $('toast').hidden = true; recount(); });
 }
 
-async function load() {
-  setStatus('');
+async function load(keepStatus = false) {
+  if (!keepStatus) setStatus('');
   try {
     let q;
     if (MOCK) {
@@ -192,9 +285,11 @@ async function load() {
     } else {
       q = await (await api('GET', '/queue')).json();
     }
-    fill('posts', q.posts ?? [], postCard, 'n-posts');
+    fill('posts', q.posts ?? [], postCardFor('held'), 'n-posts');
+    fill('reported', q.reported ?? [], postCardFor('reported'), 'n-reported');
+    fill('rejected', q.rejected ?? [], postCardFor('rejected'), 'n-rejected');
     fill('messages', q.messages ?? [], messageCard, 'n-messages');
-    fill('waiting', q.waiting_for_ai ?? [], postCard, 'n-waiting');
+    fill('waiting', q.waiting_for_ai ?? [], postCardFor('waiting'), 'n-waiting');
   } catch (e) {
     if (e.noToken) { setStatus('Unesi token (dugme Osveži).'); return; }
     setStatus(errorMessage(e.status, e.code));
@@ -232,6 +327,8 @@ $('tab-stats').addEventListener('click', () => {
   }
   showTab('stats');
 });
+$('find-btn').addEventListener('click', find);
+$('find-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
 $('refresh').addEventListener('click', () => (tab === 'stats' ? stats.load() : load()));
 if (MOCK) mock = await import('./mock.js');
 load();

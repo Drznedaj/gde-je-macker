@@ -29,6 +29,7 @@ export function createUndo({ delay = UNDO_MS, setTimer = setTimeout, clearTimer 
 
 // Short Serbian Latin message for an API error status/code.
 export function errorMessage(status, code) {
+  if (code === 'version_changed') return 'Oglas je u međuvremenu izmenjen.';
   if (status === 409 || code === 'already_decided') return 'Već je odlučeno.';
   if (status === 404) return 'Nije pronađeno.';
   if (status === 422) return 'Neispravan zahtev.';
@@ -68,4 +69,51 @@ export async function adminRequest(tokens, doFetch, ...args) {
 }
 
 export const STAGE = { deterministic: 'Pravila', llm: 'AI', report: 'Prijava', human: 'Ručno' };
-export const VERDICT = { held: 'zadržano', approved: 'odobreno', rejected: 'odbijeno' };
+export const VERDICT = { pending: 'čeka', held: 'zadržano', approved: 'odobreno', rejected: 'odbijeno' };
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+// Story 105: takes the post id out of any pasted text (public, private or poster link, a bare id, a sentence).
+// Only the id leaves this function; the rest of the text, which may hold a manage token, is dropped.
+export function extractPostId(text) {
+  const m = UUID.exec(String(text ?? ''));
+  return m ? m[0].toLowerCase() : null;
+}
+
+export const STATUS_WORDS = { active: 'aktivan', expired: 'istekao', reunited: 'pronađen' };
+export const MODERATION_WORDS = { pending: 'čeka proveru', approved: 'odobren', held: 'zadržan', rejected: 'odbijen' };
+
+// "Status: aktivan · Provera: odobren" for the card.
+export function stateLine(p) {
+  const s = p.kept ? 'pronađen, u galeriji' : (STATUS_WORDS[p.status] ?? p.status);
+  return `Status: ${s} · Provera: ${MODERATION_WORDS[p.moderation] ?? p.moderation}`;
+}
+
+// Why an approved post is still not on its public page (null when it is visible, or when moderation is the reason).
+export function whyNotVisible(p) {
+  if (p.visible || p.moderation !== 'approved') return null;
+  if (p.status === 'expired') return 'Oglas nije vidljiv jer je istekao.';
+  if (p.status === 'reunited') return 'Oglas nije vidljiv na javnoj stranici jer je ljubimac pronađen.';
+  if (p.report_count > 0) return 'Oglas nije vidljiv dok postoje otvorene prijave.';
+  return null;
+}
+
+export function cardTitle(p) {
+  if (p.kept) return `Pomogli smo da se pronađu: ${p.name || ''}`.trim();
+  return `${KIND[p.kind] ?? p.kind}: ${SPECIES[p.species] ?? p.species}${p.name ? ' ' + p.name : ''}`;
+}
+
+export const NOT_FOUND_TEXT = 'Oglas ne postoji ili je obrisan.';
+export const CHANGED_TEXT = 'Oglas je u međuvremenu izmenjen. Učitan je ponovo, proveri pa odluči.';
+
+// Buttons of a post card, by where it is shown. Actions: hide (reject), restore (approve), ok (approve, stays), delete.
+export function actionsFor(p, section) {
+  if (section === 'reported') return ['hide', 'ok'];
+  if (section === 'rejected') return ['restore', 'delete'];
+  if (section === 'find') {
+    if (p.moderation === 'rejected') return ['restore', 'delete'];
+    if (p.moderation !== 'approved') return ['restore', 'hide', 'delete'];
+    return p.report_count > 0 ? ['hide', 'ok', 'delete'] : ['hide', 'delete'];
+  }
+  return ['restore', 'hide']; // held and waiting lists
+}

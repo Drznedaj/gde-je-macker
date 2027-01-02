@@ -6,23 +6,73 @@ const svg = (bg, label) => 'data:image/svg+xml;utf8,' + encodeURIComponent(
 const now = Date.now();
 const ago = (min) => new Date(now - min * 60000).toISOString();
 
+// Story 105: posts are kept in a small store so find, hide, restore and delete work in ?mock=1.
+const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const store = new Map();
+const base = { status: 'active', kept: false, visible: false, version: 'v1', photos: [], reasons: [], report_count: 0, reports: [] };
+const remember = (p) => { const full = { ...base, ...p }; full.visible = full.moderation === 'approved' && full.status === 'active' && !full.report_count; store.set(full.id, full); return full; };
+const copy = (p) => JSON.parse(JSON.stringify(p));
+
 export function mockQueue() {
+  if (!store.size) seed();
+  const all = [...store.values()].map(copy);
+  const byAge = (a, b) => a.created_at < b.created_at ? 1 : -1;
   return {
-    posts: [
-      { id: 'p1', moderation: 'held', kind: 'lost', species: 'cat', name: 'Mica', description: 'Siva mačka, nestala kod pijace.',
+    posts: all.filter((p) => p.moderation === 'held'),
+    reported: all.filter((p) => p.moderation === 'approved' && p.status === 'active' && p.report_count > 0),
+    rejected: all.filter((p) => p.moderation === 'rejected').sort(byAge),
+    messages: [{ id: 'msg1', post_id: uid(1), body: 'Videla sam vašu mačku kod škole.', created_at: ago(20) }],
+    waiting_for_ai: all.filter((p) => p.moderation === 'pending'),
+  };
+}
+
+export async function mockPost(id) {
+  if (!store.size) seed();
+  const p = store.get(id);
+  if (!p) throw { status: 404 };
+  return copy(p);
+}
+
+export async function mockPostDecide(id, verdict, version) {
+  if (!['approve', 'reject'].includes(verdict)) throw { status: 422 };
+  const p = store.get(id);
+  if (!p) throw { status: 404 };
+  if (!version) throw { status: 422 };
+  if (version !== p.version) throw { status: 409, code: 'version_changed' };
+  p.moderation = verdict === 'approve' ? 'approved' : 'rejected';
+  p.report_count = 0; p.reports = [];
+  p.visible = p.moderation === 'approved' && p.status === 'active';
+  p.version = `v${Number(p.version.slice(1)) + 1}`;
+  return copy(p);
+}
+
+export async function mockPostDelete(id, version) {
+  const p = store.get(id);
+  if (!p) throw { status: 404 };
+  if (version !== p.version) throw { status: 409, code: 'version_changed' };
+  store.delete(id);
+}
+
+function seed() {
+  const list = [
+      { id: uid(1), moderation: 'held', kind: 'lost', species: 'cat', name: 'Mica', description: 'Siva mačka, nestala kod pijace.',
         created_at: ago(90), photos: [{ id: 'm1', url: svg('#6b7280', 'Mačka 1') }, { id: 'm2', url: svg('#4b5563', 'Mačka 2') }],
         reasons: [{ stage: 'llm', verdict: 'held', reason: 'Slika nije jasna.', created_at: ago(89) }],
         report_count: 2, reports: [{ reason: 'Lažan oglas', created_at: ago(30) }, { reason: 'Spam', created_at: ago(10) }] },
-      { id: 'p2', moderation: 'held', kind: 'found', species: 'dog', name: '', description: 'Pronađen pas sa crvenom ogrlicom.',
+      { id: uid(2), moderation: 'held', kind: 'found', species: 'dog', name: '', description: 'Pronađen pas sa crvenom ogrlicom.',
         created_at: ago(40), photos: [{ id: 'm3', url: svg('#b45309', 'Pas') }],
-        reasons: [{ stage: 'deterministic', verdict: 'held', reason: 'Sadrži link.', created_at: ago(39) }], report_count: 0, reports: [] },
-    ],
-    messages: [{ id: 'msg1', post_id: 'p1', body: 'Videla sam vašu mačku kod škole.', created_at: ago(20) }],
-    waiting_for_ai: [
-      { id: 'p3', moderation: 'pending', kind: 'lost', species: 'dog', name: 'Reks', description: 'Beli pas, nestao juče.',
-        created_at: ago(200), photos: [{ id: 'm4', url: svg('#0f766e', 'Reks') }], reasons: [], report_count: 0, reports: [] },
-    ],
-  };
+        reasons: [{ stage: 'deterministic', verdict: 'held', reason: 'Sadrži link.', created_at: ago(39) }] },
+      { id: uid(3), moderation: 'pending', kind: 'lost', species: 'dog', name: 'Reks', description: 'Beli pas, nestao juče.',
+        created_at: ago(200), photos: [{ id: 'm4', url: svg('#0f766e', 'Reks') }] },
+      { id: uid(4), moderation: 'approved', kind: 'lost', species: 'cat', name: 'Cira', description: 'Crna mačka.',
+        created_at: ago(500), photos: [{ id: 'm5', url: svg('#1f2937', 'Cira') }],
+        report_count: 1, reports: [{ reason: 'Ovo je <b>lažno</b>', created_at: ago(15) }] },
+      { id: uid(5), moderation: 'rejected', kind: 'found', species: 'cat', name: '', description: 'Odbijen oglas.',
+        created_at: ago(900), photos: [], reasons: [{ stage: 'human', verdict: 'rejected', reason: '', created_at: ago(800) }] },
+      { id: uid(6), moderation: 'approved', status: 'reunited', kept: true, kind: '', species: '', name: 'Maza', description: '',
+        created_at: ago(5000), photos: [{ id: 'm6', url: svg('#7c3aed', 'Maza') }] },
+  ];
+  for (const p of list) remember(p);
 }
 
 // Mimics the decision endpoints. Rejects with {status, code} like the real client does.
