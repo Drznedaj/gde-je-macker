@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -110,14 +112,23 @@ type Anthropic struct {
 	key, model, baseURL string
 	maxTokens           int
 	hc                  *http.Client
+	now                 func() time.Time
+
+	// The 400 probe (see accountProblem): at most one extra request per minute.
+	probeMu  sync.Mutex
+	probeAt  time.Time
+	probeBad bool
 }
+
+// probeEvery is the shortest time between two probe requests.
+const probeEvery = time.Minute
 
 // NewAnthropic builds the client. The model id and limits come from the config.
 func NewAnthropic(key string, cfg Config, baseURL string) *Anthropic {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
-	return &Anthropic{key: key, model: cfg.Model, baseURL: strings.TrimRight(baseURL, "/"), maxTokens: cfg.LLM.MaxTokens,
+	return &Anthropic{key: key, model: cfg.Model, baseURL: strings.TrimRight(baseURL, "/"), maxTokens: cfg.LLM.MaxTokens, now: time.Now,
 		// Never follow redirects: the request carries the API key.
 		hc: &http.Client{Timeout: cfg.LLM.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
@@ -207,11 +218,58 @@ func (a *Anthropic) Check(ctx context.Context, c Content) (Verdict, error) {
 	switch s := resp.StatusCode; {
 	case s >= 500, s == http.StatusTooManyRequests, s == http.StatusRequestTimeout, s == http.StatusUnauthorized, s == http.StatusForbidden:
 		return Verdict{}, fmt.Errorf("%w: status %d", ErrTransient, s)
+	case s == http.StatusPaymentRequired:
+		return Verdict{}, fmt.Errorf("%w: billing problem (status %d)", ErrTransient, s)
+	case s == http.StatusNotFound:
+		return Verdict{}, fmt.Errorf("%w: model not found (status %d)", ErrTransient, s)
+	case s == http.StatusBadRequest:
+		// A 400 is either the account (for example a spend limit) or this post. A tiny
+		// fixed request without post data tells which; the answer text is never read.
+		if a.accountProblem(ctx) {
+			return Verdict{}, fmt.Errorf("%w: account problem (status %d)", ErrTransient, s)
+		}
+		return hold(a.model, fmt.Sprintf("model API rejected the request (status %d)", s)), nil
 	case s != http.StatusOK:
-		// The API refused this request (for example a photo it cannot read): a human decides.
+		// The API refused this request (for example a photo that is too large): a human decides.
 		return hold(a.model, fmt.Sprintf("model API rejected the request (status %d)", s)), nil
 	}
 	return parseAnswer(raw, a.model)
+}
+
+// accountProblem sends one tiny fixed request with no post data. If it fails
+// in any way the AI cannot work for any post. At most one probe per minute;
+// in between, the last result is reused.
+func (a *Anthropic) accountProblem(ctx context.Context) bool {
+	a.probeMu.Lock()
+	defer a.probeMu.Unlock()
+	if !a.probeAt.IsZero() && a.now().Sub(a.probeAt) < probeEvery {
+		return a.probeBad
+	}
+	a.probeAt, a.probeBad = a.now(), !a.probe(ctx)
+	return a.probeBad
+}
+
+// probe reports whether the fixed request got a 200 answer.
+func (a *Anthropic) probe(ctx context.Context) bool {
+	body, err := json.Marshal(map[string]any{"model": a.model, "max_tokens": 1,
+		"messages": []apiMessage{{Role: "user", Content: []apiBlock{{Type: "text", Text: "ping"}}}}})
+	if err != nil {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/v1/messages", bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("x-api-key", a.key)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	resp, err := a.hc.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	return resp.StatusCode == http.StatusOK
 }
 
 func isTimeout(err error) bool {

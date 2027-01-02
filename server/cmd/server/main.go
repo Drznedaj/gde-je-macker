@@ -88,6 +88,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	e2eFastHealth(worker) // no-op in the normal build (story 092)
 	go worker.Run(ctx, workerTick())
 	alerts := setupAlerts(ctx, cfg, push.NewSubStore(pool), log)
 	e2eRelaxAlerts(alerts) // no-op in the normal build (story 092)
@@ -107,7 +108,10 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewRouterWithRoot(pool, log, mountV1(cfg, api, alerts, adm, collector), api.MountRoot),
+		Handler: httpapi.NewRouterWithRoot(pool, log, func(v1 *http.ServeMux) {
+			mountV1(cfg, api, alerts, adm, collector)(v1)
+			worker.MountHealth(v1)
+		}, api.MountRoot),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
