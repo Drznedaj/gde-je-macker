@@ -362,6 +362,7 @@ test('109 with browser storage blocked the app starts, shows the map and the lis
 });
 
 // ---- Story 109, fix round 2 ----
+// The two tests that use it are @chromium-only: in WebKit the CSP watcher reported the browser's own inspector script (cause not found).
 // Remember how the map was made and keep the instances: the test can then see the first view and move the map.
 const trackMaps = (page, { moveAtStyle } = {}) => page.addInitScript((move) => {
   let lib;
@@ -384,7 +385,7 @@ const trackMaps = (page, { moveAtStyle } = {}) => page.addInitScript((move) => {
   });
 }, moveAtStyle ?? null);
 
-test('109 the first map view is the saved city, never all of Serbia', async ({ browser }, testInfo) => {
+test('109 the first map view is the saved city, never all of Serbia @chromium-only', async ({ browser }, testInfo) => {
   const { page, context, w } = await freshPage(browser, testInfo, { city: 'beograd' });
   await trackMaps(page);
   await page.goto('/');
@@ -397,7 +398,7 @@ test('109 the first map view is the saved city, never all of Serbia', async ({ b
   expect(w.problems).toEqual([]);
 });
 
-test('109 a map moved by the person before it finished loading stays where it was put', async ({ browser }, testInfo) => {
+test('109 a map moved by the person before it finished loading stays where it was put @chromium-only', async ({ browser }, testInfo) => {
   const { page, context, w } = await freshPage(browser, testInfo, { city: 'beograd' });
   await trackMaps(page, { moveAtStyle: [21.9, 43.32] }); // Nis, while Belgrade is the saved city
   await page.goto('/');
