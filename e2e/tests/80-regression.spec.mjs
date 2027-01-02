@@ -257,7 +257,7 @@ test('091 the location question comes only once the visitor goes to the map', as
 });
 
 // ---- Story 109: the app stays honest when the map or the network is late ----
-const LISTED = /^(\d+ posts in view|No posts in this area\.)$/;
+const LISTED = /^(\d+ posts? in view|No posts in this area\.)$/;
 const isPostsList = (r) => /\/api\/v1\/posts\?/.test(r.url());
 const localStamp = () => {
   const d = new Date(Date.now() - 3600_000);
