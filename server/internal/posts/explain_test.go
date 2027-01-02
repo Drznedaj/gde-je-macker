@@ -21,7 +21,7 @@ func TestBBoxQueryUsesPartialSpatialIndex(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	admin, err := pgx.Connect(ctx, testDSN())
+	admin, err := pgx.Connect(ctx, testDSN(t))
 	if err != nil {
 		t.Skip("database not available")
 	}
@@ -33,7 +33,7 @@ func TestBBoxQueryUsesPartialSpatialIndex(t *testing.T) {
 	}
 	defer admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+scratch)
 
-	u, _ := url.Parse(testDSN())
+	u, _ := url.Parse(testDSN(t))
 	u.Path = "/" + scratch
 	conn, err := pgx.Connect(ctx, u.String())
 	if err != nil {
