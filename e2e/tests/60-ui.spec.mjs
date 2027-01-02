@@ -399,6 +399,27 @@ test.describe('114 empty list example', () => {
     }).toBe(true);
   });
 
+  test('114 fix 2: the closed panel leaves the location button free at 375x553 and shows the whole card at 390x664', async ({ page }) => {
+    await answerPosts(page);
+    await page.setViewportSize({ width: 375, height: 553 });
+    await openHome(page);
+    await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
+    await expect(page.locator('#sheet')).toHaveAttribute('data-state', 'peek');
+    await expect(page.locator('.maplibregl-ctrl-geolocate')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const b = document.querySelector('.maplibregl-ctrl-geolocate').getBoundingClientRect();
+      const s = document.querySelector('#sheet').getBoundingClientRect();
+      const free = window.innerHeight - document.querySelector('.actions').offsetHeight;
+      return s.top >= b.bottom + 7.5 && s.height / free > 0.31;
+    })).toBe(true);
+    await page.setViewportSize({ width: 390, height: 664 });
+    await expect.poll(() => page.evaluate(() => {
+      const c = document.querySelector('#empty-extra .ex-card').getBoundingClientRect();
+      const s = document.querySelector('#sheet').getBoundingClientRect();
+      return c.top >= s.top && c.bottom <= s.bottom;
+    })).toBe(true);
+  });
+
   test('114 fix 1: with the line about found pets the card is still whole; after "Show" the closed panel is 30% again', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 664 });
     await answerPosts(page, { found: many(2, 'found') });

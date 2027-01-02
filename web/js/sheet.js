@@ -17,7 +17,15 @@ export function initSheet({ sheet, grab, closeBtn, actions, chrome, wide, onChan
     if (s === 'full') return avail() - chrome.offsetHeight - 8;
     const base = avail() * FRACTION[s];
     const need = s === 'peek' && peekNeed ? peekNeed() : 0;
-    return need > 0 ? Math.min(avail() * 0.5, Math.max(base, need)) : base;
+    if (!(need > 0)) return base;
+    let h = Math.min(avail() * 0.5, Math.max(base, need));
+    // The panel's top edge stays at least 8px below the map's location button (never less than the normal 30%).
+    const btn = document.querySelector('.maplibregl-ctrl-geolocate');
+    if (btn) {
+      const r = btn.getBoundingClientRect();
+      if (r.height > 0) h = Math.min(h, avail() - r.bottom - 8);
+    }
+    return Math.max(base, h);
   };
 
   function paint(animate = true) {
