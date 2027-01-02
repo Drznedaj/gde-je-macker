@@ -83,7 +83,11 @@ func repeatRun(s string) int {
 	best, run := 0, 0
 	var prev rune
 	for _, r := range strings.ToLower(s) {
-		if r == prev && !unicode.IsSpace(r) {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) { // only letters and digits count
+			prev, run = 0, 0
+			continue
+		}
+		if r == prev {
 			run++
 		} else {
 			run = 1

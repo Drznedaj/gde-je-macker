@@ -32,10 +32,17 @@ export function verdictFor(text) {
 
 export async function startFakeAI() {
   const requests = [];
+  let failStatus = 0;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (req.method === 'GET' && url.pathname === '/__requests') return json(res, 200, requests);
+    // Story 104: POST /__fail?status=402 makes every check answer that status (an account problem); POST /__fail (no status) ends it.
+    if (req.method === 'POST' && url.pathname === '/__fail') {
+      failStatus = Number(url.searchParams.get('status')) || 0;
+      return json(res, 200, { failStatus });
+    }
     if (req.method === 'POST' && url.pathname === '/v1/messages') {
+      if (failStatus) return json(res, failStatus, { type: 'error', error: { type: 'billing_error', message: 'fake AI: account problem' } });
       let body;
       try { body = JSON.parse((await readBody(req)).toString('utf8')); } catch { return json(res, 400, { error: 'bad json' }); }
       const blocks = body.messages?.[0]?.content ?? [];

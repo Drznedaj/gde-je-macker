@@ -16,6 +16,26 @@ paths:
       description: Served at the root (/healthz), not under /api/v1, for load balancers and uptime checks.
       responses:
         "200": { description: OK }
+  /health/moderation:
+    get:
+      summary: Moderation health for an uptime monitor
+      description: |
+        Read-only. The body is one word and nothing else (no numbers, ids or reasons): `ok`, or `attention` when AI checks
+        have been failing for 15 minutes while a visible post still waits for its check, the daily AI cap is reached, a visible
+        post has waited over 2 hours for its check, or a held post (counted from when it was held) or a held message on a
+        visible post has waited over 30 minutes for a decision. The answer is kept in memory for 30 seconds.
+        Unlike /healthz it says nothing about the server or database being up.
+      responses:
+        "200":
+          description: Moderation works
+          content:
+            text/plain:
+              schema: { type: string, enum: ["ok\n"] }
+        "503":
+          description: Someone should look at moderation
+          content:
+            text/plain:
+              schema: { type: string, enum: ["attention\n"] }
   /photos:
     post:
       summary: Upload one photo (re-encoded to WebP, EXIF stripped). Returns a photo id to attach to a post.
