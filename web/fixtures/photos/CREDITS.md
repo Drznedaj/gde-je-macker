@@ -19,3 +19,9 @@ Photos for the `?mock=1` demo posts. All files come from Wikimedia Commons and a
 | dog-13.jpg | <https://commons.wikimedia.org/wiki/File:Dog_on_dirt_road.jpg> | Arlo Barnes | CC0 1.0 | 2026-11-30 |
 | dog-14.jpg | <https://commons.wikimedia.org/wiki/File:Golden_Retriever_puppy_(3813393).jpg> | https://pixabay.com/users/jaclou-dl-5602247/ | CC0 1.0 | 2026-11-30 |
 | dog-15.jpg | <https://commons.wikimedia.org/wiki/File:Boxer_dog_posing_on_the_grass.jpg> | Joselodos | CC0 1.0 | 2026-11-30 |
+
+## Picture in the app (not a demo post)
+
+| File | Source page | Author | Licence | Note |
+|---|---|---|---|---|
+| `web/img/example-cat.jpg` | <https://commons.wikimedia.org/wiki/File:Young_tabby_cat_keeping_watch.jpg> | W.carter | CC0 1.0 | Story 114: square crop of cat-06.jpg (228 px, 3x of the 76 px card picture) for the example card in the empty list |
