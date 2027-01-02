@@ -189,7 +189,8 @@ for (const [label, size] of SIZES) {
     await creditIsOnTop(page.locator('#wz-map .maplibregl-ctrl-attrib'));
   });
 
-  test(`110 the map credit is on the map of the alerts window (${label})`, async ({ page }) => {
+  test(`110 the map credit is on the map of the alerts window (${label})`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === 'iphone-webkit', 'on an iPhone the bell asks to add the site to the Home Screen first (covered by 077)');
     await page.setViewportSize(size);
     await openHome(page);
     await page.locator('#alerts-btn').click();

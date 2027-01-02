@@ -38,14 +38,22 @@ export function allow(page, re) { watchers.get(page)?.allowed.push(re); }
 export const problems = (page) => [...(watchers.get(page)?.problems ?? [])];
 
 function watch(page, label = 'page') {
-  const w = { problems: [], tokens: new Set(), allowed: [], pending: [] };
+  const w = {
+    raw: [], refusals: [], inspector: 0, tokens: new Set(), allowed: [], pending: [],
+    // WebKit's inspector injects a stylesheet into the page; the browser then logs a "Refused to apply a stylesheet"
+    // console error without a source, next to a CSP report from web-inspector://. One such refusal is dropped per
+    // inspector report; a refusal without a report (a real one from the site) still counts.
+    get problems() { return [...this.raw, ...this.refusals.slice(Math.max(0, this.inspector))]; },
+  };
   watchers.set(page, w);
-  const bad = (what) => { w.problems.push(`${label}: ${what}`); };
+  const bad = (what) => { w.raw.push(`${label}: ${what}`); };
   const okText = (s) => w.allowed.some((re) => re.test(s));
   page.on('console', (m) => {
+    if (m.type() === 'log' && /^gjm-inspector-csp /.test(m.text())) { w.inspector++; return; }
     if (m.type() !== 'error') return;
     const text = m.text();
     const url = m.location()?.url ?? '';
+    if (/^Refused to apply a stylesheet because/.test(text)) { w.refusals.push(`${label}: console error: ${text} (${url})`); return; }
     // The map checks for the tiles file with a HEAD request; a stack without tiles answers 404, which the browser logs.
     if (/Failed to load resource/.test(text) && /\/tiles\//.test(url)) return;
     // Known behaviour, listed in the report of story 092: a new post is on the list at once, but its picture is served
@@ -102,7 +110,7 @@ const INIT = ({ city, lang }) => {
   } catch { /* storage blocked */ }
   window.__csp = [];
   addEventListener('securitypolicyviolation', (e) => {
-    if (String(e.blockedURI).startsWith('web-inspector://')) return; // WebKit's own inspector script, not the site (story 110)
+    if (String(e.blockedURI).startsWith('web-inspector://')) { console.log('gjm-inspector-csp ' + e.violatedDirective); return; } // WebKit's own inspector script, not the site (story 110)
     window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
     console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`);
   });
