@@ -57,14 +57,18 @@ func (w *Worker) needsAttention(ctx context.Context) bool {
 	}
 	// An outage counts only while an active post is still waiting for a check; a held
 	// post waits from the newest "held" log row (updated_at only when there is none);
-	// a held message counts only on an active post, like the admin list.
+	// a held message counts only on an active post, like the admin list. A kept post counts
+	// the same way while held, and while an open report hides it (from the oldest open report).
+	// A reported post that is still visible raises no alarm.
 	var waiting bool
 	err := w.pool.QueryRow(ctx, `SELECT
 		($3::boolean AND EXISTS (SELECT 1 FROM posts WHERE moderation = 'pending' AND status = 'active'
 			AND ($4::text[] IS NULL OR id::text = ANY($4))))
 		OR EXISTS (SELECT 1 FROM posts WHERE moderation = 'pending' AND status = 'active' AND updated_at < now() - $1::interval)
-		OR EXISTS (SELECT 1 FROM posts p WHERE p.moderation = 'held' AND p.status = 'active'
+		OR EXISTS (SELECT 1 FROM posts p WHERE p.moderation = 'held' AND (p.status = 'active' OR (p.status = 'reunited' AND p.keep_after_reunion))
 			AND COALESCE((SELECT max(l.created_at) FROM moderation_log l WHERE l.post_id = p.id AND l.verdict = 'held'), p.updated_at) < now() - $2::interval)
+		OR EXISTS (SELECT 1 FROM posts p WHERE p.status = 'reunited' AND p.keep_after_reunion AND p.moderation IN ('pending', 'approved')
+			AND (SELECT min(r.created_at) FROM reports r WHERE r.post_id = p.id AND r.handled_at IS NULL) < now() - $2::interval)
 		OR EXISTS (SELECT 1 FROM post_messages m JOIN posts p ON p.id = m.post_id
 			WHERE m.moderation = 'held' AND p.status = 'active' AND m.created_at < now() - $2::interval)`,
 		fmt.Sprintf("%d seconds", int(w.cfg.Retry.StaleAfter.Seconds())),

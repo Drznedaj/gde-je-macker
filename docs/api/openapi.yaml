@@ -473,8 +473,10 @@ paths:
       tags: [admin]
       summary: Review queue (owner only)
       description: >
-        Held posts (oldest first), held private messages (oldest first) and posts still pending after 2 hours
-        (`waiting_for_ai`, an AI outage). At most 100 of each. Contact, chip, token, location and sender data are
+        Held posts (oldest first; also kept found-pet posts that are held, hidden by an open report or still pending),
+        held private messages (oldest first), posts still pending after 2 hours (`waiting_for_ai`, an AI outage),
+        visible active posts with an open report (`reported`) and every rejected post, newest decision first
+        (`rejected`). At most 100 of each. Contact, chip, token, location and sender data are
         never included. Behind Caddy basic auth plus `X-Admin-Token`; 30 requests per minute per client, and 5 wrong
         tokens in 15 minutes block the client for 15 minutes (429). `Cache-Control: no-store`, `X-Robots-Tag: noindex`.
       security: [ { adminToken: [] } ]
@@ -558,14 +560,54 @@ paths:
         "401": { description: Missing or wrong admin token }
         "404": { description: Unknown photo }
         "429": { description: Rate limited or blocked }
+  /admin/posts/{id}:
+    get:
+      tags: [admin]
+      summary: Look up any post by id (owner only)
+      description: >
+        Any status (active, expired, found, kept) and any moderation state. Same fields as a queue entry, including
+        `version`. Same login, token and rate limits as the queue.
+      security: [ { adminToken: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminPost" }
+        "401": { description: Missing or wrong admin token }
+        "404": { description: Unknown post or not an id }
+        "429": { description: Rate limited or blocked }
+    delete:
+      tags: [admin]
+      summary: Delete a post for good (owner only)
+      description: >
+        Removes the post with its photos, messages and reports exactly like the owner's own delete (same anonymous
+        outcome row). The version check and the delete are one transaction. One log line, without ids.
+      security: [ { adminToken: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: version, in: query, required: true, schema: { type: string }, description: "AdminPost.version as last seen" }
+      responses:
+        "204": { description: Deleted }
+        "401": { description: Missing or wrong admin token }
+        "404": { description: Unknown post }
+        "409": { description: "The post changed since that version (error version_changed); nothing was deleted" }
+        "422": { description: "version missing" }
+        "429": { description: Rate limited or blocked }
   /admin/posts/{id}/decision:
     post:
       tags: [admin]
-      summary: Approve or reject a held (or waiting) post (owner only)
+      summary: Hide or restore a post, or mark its reports as fine (owner only)
       description: >
-        Sets the post to `approved` or `rejected`, writes a `moderation_log` row with stage `human` (the note is its
-        reason), and marks the post's open reports handled, in one transaction. An approved post is visible and
-        counts as approved for alerts. Only a `held` or `pending` post can be decided; a decided one answers 409.
+        `reject` hides (pending, approved or held -> rejected; also clears an alert that has not gone out yet);
+        `approve` restores (pending, held or rejected -> approved, with today's approve hook: a post that already had
+        its alert gets no second one) and, on an approved post with an open report, marks it fine ("U redu", stays
+        approved). Works on every post whatever its status (active, expired, found, kept). Writes one `moderation_log`
+        row with stage `human` (the note is its reason) and marks the open reports handled, in one transaction.
+        The `version` must be the one last seen: if text, photos, status, moderation or reports changed since, the answer
+        is 409 `version_changed` and nothing changes. Any other combination answers 409 `already_decided`.
       security: [ { adminToken: [] } ]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -573,18 +615,18 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/AdminDecision" }
+            schema: { $ref: "#/components/schemas/AdminPostDecision" }
       responses:
         "200":
-          description: Decided
+          description: Decided; the post as it is now (new `version`)
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AdminDecided" }
+              schema: { $ref: "#/components/schemas/AdminPost" }
         "400": { description: Body is not valid JSON }
         "401": { description: Missing or wrong admin token }
         "404": { description: Unknown post }
-        "409": { description: "Already decided (error already_decided)" }
-        "422": { description: "Verdict missing or not approve/reject, or note longer than 500 characters" }
+        "409": { description: "version_changed (the post changed since that version) or already_decided (that verdict does not apply to the current state)" }
+        "422": { description: "Verdict missing or not approve/reject, version missing, or note longer than 500 characters" }
         "429": { description: Rate limited or blocked }
   /admin/messages/{id}/decision:
     post:
@@ -761,6 +803,14 @@ components:
       properties:
         verdict: { type: string, enum: [approve, reject] }
         note: { type: string, maxLength: 500, description: "Optional; stored as the reason of the human moderation_log row (posts only)." }
+    AdminPostDecision:
+      type: object
+      required: [verdict, version]
+      additionalProperties: false
+      properties:
+        verdict: { type: string, enum: [approve, reject] }
+        note: { type: string, maxLength: 500, description: "Optional; stored as the reason of the human moderation_log row." }
+        version: { type: string, description: "AdminPost.version as last seen." }
     AdminDecided:
       type: object
       required: [id, moderation]
@@ -791,12 +841,16 @@ components:
     AdminPost:
       type: object
       description: A post to judge. No contact, chip, token or location.
-      required: [id, moderation, kind, species, name, description, created_at, photos, reasons, report_count, reports]
+      required: [id, version, status, kept, visible, moderation, kind, species, name, description, created_at, photos, reasons, report_count, reports]
       properties:
         id: { type: string, format: uuid }
-        moderation: { type: string, enum: [held, pending] }
-        kind: { $ref: "#/components/schemas/Kind" }
-        species: { $ref: "#/components/schemas/Species" }
+        version: { type: string, description: "Changes when text, photos, status, moderation or open reports change. Send it back with a decision or delete." }
+        status: { type: string, enum: [active, expired, reunited] }
+        kept: { type: boolean, description: "A found pet in the gallery (status reunited and kept): no kind, species or description." }
+        visible: { type: boolean, description: "Shown on its public page right now (false: hidden, held, expired, found or hidden by an open report)." }
+        moderation: { type: string, enum: [pending, approved, held, rejected] }
+        kind: { type: string, description: "lost or found; empty for a kept post." }
+        species: { type: string, description: "Empty for a kept post." }
         name: { type: string, description: "Empty when the post has no name." }
         description: { type: string }
         created_at: { type: string, format: date-time }
@@ -886,8 +940,10 @@ components:
           items: { type: string, format: date }
     AdminQueue:
       type: object
-      required: [posts, messages, waiting_for_ai]
+      required: [posts, messages, waiting_for_ai, reported, rejected]
       properties:
+        reported: { type: array, description: "Visible active posts with at least one open report.", items: { $ref: "#/components/schemas/AdminPost" } }
+        rejected: { type: array, description: "Every rejected post until it is deleted, newest decision first.", items: { $ref: "#/components/schemas/AdminPost" } }
         posts: { type: array, items: { $ref: "#/components/schemas/AdminPost" } }
         messages: { type: array, items: { $ref: "#/components/schemas/AdminMessage" } }
         waiting_for_ai: { type: array, description: "Pending posts older than 2 hours.", items: { $ref: "#/components/schemas/AdminPost" } }

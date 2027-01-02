@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -255,13 +256,21 @@ func galleryPredicate(alias string) string {
 
 // SweepableOrModeratable is the SQL condition (on the posts table, optionally
 // with an alias prefix such as "p.") that a retention sweep or any future
-// moderation worker must AND into its delete selection. It exempts only kept
-// reunited posts whose moderation is pending or approved: they stay until
-// their owner deletes them (ADR 0005). Held, rejected or removed kept posts
-// remain sweepable, so moderation can still get rid of them.
+// moderation worker must AND into its delete selection. A kept reunited post
+// stays until its owner or the admin deletes it (ADR 0005), and is never
+// deleted while it is held or has an open abuse report: a person has to look
+// first. The one exception is a rejected kept post with no open report, which
+// goes 14 days after the decision (the newest "rejected" log row); without a
+// decision time it stays.
 func SweepableOrModeratable(alias string) string {
-	return `NOT (` + alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND ` +
-		alias + `moderation IN ('pending', 'approved'))`
+	pid := alias + "id"
+	if alias == "" {
+		pid = "posts.id" // inside a subquery a bare id would mean the subquery's own id
+	}
+	return `NOT (` + alias + `status = 'reunited' AND ` + alias + `keep_after_reunion AND NOT (` +
+		alias + `moderation = 'rejected' AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.post_id = ` + pid + ` AND r.handled_at IS NULL) AND ` +
+		`(SELECT max(l.created_at) FROM moderation_log l WHERE l.post_id = ` + pid + ` AND l.verdict = 'rejected') < now() - ` +
+		fmt.Sprintf("interval '%d seconds'", int(RetentionPeriod.Seconds())) + `))`
 }
 
 func (h *Handler) reunite(w http.ResponseWriter, r *http.Request) {

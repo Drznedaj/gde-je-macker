@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Drznedaj/gde-je-macker/server/internal/posts"
 	"github.com/Drznedaj/gde-je-macker/server/internal/storage"
 )
 
@@ -42,6 +44,10 @@ type Report struct {
 // Post is a post to judge. It has no contact, chip, token or location fields on purpose.
 type Post struct {
 	ID          string    `json:"id"`
+	Version     string    `json:"version"` // send back with a decision or delete (409 when the post changed)
+	Status      string    `json:"status"`  // active, expired, reunited
+	Kept        bool      `json:"kept"`    // a found pet in the public gallery: no kind or species
+	Visible     bool      `json:"visible"` // shown on the public page right now
 	Moderation  string    `json:"moderation"`
 	Kind        string    `json:"kind"`
 	Species     string    `json:"species"`
@@ -64,21 +70,43 @@ type Message struct {
 
 // Queue is the response of GET /admin/queue.
 type Queue struct {
-	Posts        []Post    `json:"posts"`
+	Posts        []Post    `json:"posts"` // held active posts, and kept posts that need a person
 	Messages     []Message `json:"messages"`
 	WaitingForAI []Post    `json:"waiting_for_ai"`
+	Reported     []Post    `json:"reported"` // visible active posts with an open report
+	Rejected     []Post    `json:"rejected"` // hidden posts, newest decision first
 }
 
-func (h *Handler) loadPosts(ctx context.Context, where string, args ...any) ([]Post, error) {
-	rows, err := h.pool.Query(ctx, `SELECT id::text, moderation::text, coalesce(kind::text, ''), coalesce(species::text, ''),
-			coalesce(name, ''), description, created_at
-		FROM posts WHERE status = 'active' AND `+where+` ORDER BY created_at, id LIMIT 100`, args...)
+const openReport = `EXISTS (SELECT 1 FROM reports r WHERE r.post_id = p.id AND r.handled_at IS NULL)`
+
+// versionExpr changes whenever the text, photos, status or moderation of a post
+// changes, or a report arrives or is handled. updated_at alone is not enough:
+// moderation changes do not touch it.
+const versionExpr = `md5(concat_ws('|', p.updated_at::text, p.status::text, p.moderation::text, p.keep_after_reunion::text,
+	p.name, p.description,
+	(SELECT coalesce(string_agg(pp.id::text, ',' ORDER BY pp.position), '') FROM post_photos pp WHERE pp.post_id = p.id),
+	(SELECT coalesce(max(l.id), 0)::text FROM moderation_log l WHERE l.post_id = p.id),
+	(SELECT count(*)::text || ':' || coalesce(max(r.created_at)::text, '') FROM reports r WHERE r.post_id = p.id AND r.handled_at IS NULL)))`
+
+// keptNow selects kept posts (a found pet in the gallery).
+const keptNow = `(p.status = 'reunited' AND p.keep_after_reunion)`
+
+// visibleExpr is true while the post shows on its public page.
+const visibleExpr = `((p.status = 'active' AND p.moderation IN ('pending', 'approved') AND p.expires_at > now())
+	OR (` + keptNow + ` AND p.name IS NOT NULL AND p.moderation IN ('pending', 'approved') AND NOT ` + openReport + `))`
+
+// loadPosts loads at most 100 posts of any status. where and order use the alias p.
+func (h *Handler) loadPosts(ctx context.Context, where, order string, args ...any) ([]Post, error) {
+	rows, err := h.pool.Query(ctx, `SELECT p.id::text, `+versionExpr+`, p.status::text, `+keptNow+`, `+visibleExpr+`,
+			p.moderation::text, coalesce(p.kind::text, ''), coalesce(p.species::text, ''),
+			coalesce(p.name, ''), p.description, p.created_at
+		FROM posts p WHERE (`+where+`) ORDER BY `+order+` LIMIT 100`, args...)
 	if err != nil {
 		return nil, err
 	}
 	ps, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Post, error) {
 		p := Post{Photos: []Photo{}, Reasons: []Reason{}, Reports: []Report{}}
-		return p, r.Scan(&p.ID, &p.Moderation, &p.Kind, &p.Species, &p.Name, &p.Description, &p.CreatedAt)
+		return p, r.Scan(&p.ID, &p.Version, &p.Status, &p.Kept, &p.Visible, &p.Moderation, &p.Kind, &p.Species, &p.Name, &p.Description, &p.CreatedAt)
 	})
 	if err != nil || len(ps) == 0 {
 		return []Post{}, err
@@ -166,7 +194,8 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := Queue{}
 	var err error
-	if q.Posts, err = h.loadPosts(ctx, `moderation = 'held'`); err != nil {
+	if q.Posts, err = h.loadPosts(ctx, `(p.status = 'active' AND p.moderation = 'held')
+		OR (`+keptNow+` AND p.moderation <> 'rejected' AND (p.moderation IN ('held', 'pending') OR `+openReport+`))`, `p.created_at, p.id`); err != nil {
 		h.internal(w, "queue", err)
 		return
 	}
@@ -174,7 +203,17 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, "queue", err)
 		return
 	}
-	if q.WaitingForAI, err = h.loadPosts(ctx, `moderation = 'pending' AND updated_at < now() - interval '2 hours'`); err != nil {
+	if q.WaitingForAI, err = h.loadPosts(ctx, `p.status = 'active' AND p.moderation = 'pending' AND p.updated_at < now() - interval '2 hours'`, `p.created_at, p.id`); err != nil {
+		h.internal(w, "queue", err)
+		return
+	}
+	if q.Reported, err = h.loadPosts(ctx, `p.status = 'active' AND p.moderation IN ('pending', 'approved') AND p.expires_at > now() AND `+openReport,
+		`(SELECT min(r.created_at) FROM reports r WHERE r.post_id = p.id AND r.handled_at IS NULL), p.id`); err != nil {
+		h.internal(w, "queue", err)
+		return
+	}
+	if q.Rejected, err = h.loadPosts(ctx, `p.moderation = 'rejected'`,
+		`coalesce((SELECT max(l.created_at) FROM moderation_log l WHERE l.post_id = p.id AND l.verdict = 'rejected'), p.updated_at) DESC, p.id`); err != nil {
 		h.internal(w, "queue", err)
 		return
 	}
@@ -186,11 +225,13 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 type decisionInput struct {
 	Verdict string  `json:"verdict"`
 	Note    *string `json:"note"`
+	Version *string `json:"version"`
 }
 
 // readDecision parses and validates the body; it writes the error response itself.
-// state is the moderation state the verdict leads to.
-func readDecision(w http.ResponseWriter, r *http.Request) (state, note string, ok bool) {
+// state is the moderation state the verdict leads to. A post decision must carry
+// the version it was made on (needVersion).
+func readDecision(w http.ResponseWriter, r *http.Request, needVersion bool) (state, note, version string, ok bool) {
 	var in decisionInput
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize))
 	dec.DisallowUnknownFields()
@@ -201,7 +242,7 @@ func readDecision(w http.ResponseWriter, r *http.Request) (state, note string, o
 		} else {
 			writeErr(w, http.StatusBadRequest, "invalid_json")
 		}
-		return "", "", false
+		return "", "", "", false
 	}
 	fields := map[string]string{}
 	switch in.Verdict {
@@ -218,40 +259,76 @@ func readDecision(w http.ResponseWriter, r *http.Request) (state, note string, o
 			fields["note"] = "must be at most 500 characters"
 		}
 	}
+	if needVersion {
+		if in.Version == nil || *in.Version == "" || len(*in.Version) > 64 {
+			fields["version"] = "required"
+		} else {
+			version = *in.Version
+		}
+	}
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "validation_failed", "fields": fields})
-		return "", "", false
+		return "", "", "", false
 	}
-	return state, note, true
+	return state, note, version, true
 }
 
 var (
 	errNotFound = errors.New("not found")
 	errDecided  = errors.New("already decided")
+	errStale    = errors.New("post changed")
 )
 
+// lockPost locks the post row and checks the version the admin saw. It returns
+// the current moderation state, with "+reported" appended when a report is open.
+func lockPost(ctx context.Context, tx pgx.Tx, id, version string) (string, error) {
+	var cur, ver string
+	var reported bool
+	err := tx.QueryRow(ctx, `SELECT p.moderation::text, `+versionExpr+`, `+openReport+` FROM posts p WHERE p.id = $1 FOR UPDATE OF p`, id).Scan(&cur, &ver, &reported)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if subtle.ConstantTimeCompare([]byte(ver), []byte(version)) != 1 {
+		return "", errStale
+	}
+	if reported {
+		return cur + "+reported", nil
+	}
+	return cur, nil
+}
+
 // decidePostTx sets the post state, writes the human log row and marks its
-// reports handled, in one transaction. Only a held or pending post can be decided.
-func (h *Handler) decidePostTx(ctx context.Context, id, state, note string) error {
+// reports handled, in one transaction. Hide (reject) works on pending, approved
+// and held posts; restore (approve) on pending, held and rejected ones, and on an
+// approved post with an open report ("U redu"). The status of the post (active,
+// expired, found, kept) does not matter.
+func (h *Handler) decidePostTx(ctx context.Context, id, state, note, version string) error {
 	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var cur string
-	err = tx.QueryRow(ctx, `SELECT moderation::text FROM posts WHERE id = $1 AND status = 'active' FOR UPDATE`, id).Scan(&cur)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound
-	}
+	cur, err := lockPost(ctx, tx, id, version)
 	if err != nil {
 		return err
 	}
-	if cur != "held" && cur != "pending" {
+	base, _, _ := strings.Cut(cur, "+")
+	reported := cur != base
+	switch {
+	case state == "rejected" && (base == "pending" || base == "approved" || base == "held"):
+	case state == "approved" && (base == "pending" || base == "held" || base == "rejected"):
+	case state == "approved" && base == "approved" && reported:
+	default:
 		return errDecided
 	}
 	// Approve hook (ADR 0009): the first approval queues the alert job; the alerts worker picks it up.
+	// Hiding clears an alert that has not gone out yet.
 	if _, err := tx.Exec(ctx, `UPDATE posts SET moderation = $2::moderation_state, moderation_attempts = 0, moderation_next_at = NULL,
-			alert_due_at = CASE WHEN $2::moderation_state = 'approved' AND alert_stage = 'none' AND status = 'active' THEN now() ELSE alert_due_at END
+			alert_due_at = CASE WHEN $2::moderation_state = 'approved' AND alert_stage = 'none' AND status = 'active' THEN now()
+				WHEN $2::moderation_state = 'rejected' THEN NULL ELSE alert_due_at END
 		WHERE id = $1`, id, state); err != nil {
 		return err
 	}
@@ -262,6 +339,32 @@ func (h *Handler) decidePostTx(ctx context.Context, id, state, note string) erro
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// deletePostTx removes the post for good, exactly like the owner's delete (same
+// anonymous outcome row). The version check and the delete are one transaction.
+func (h *Handler) deletePostTx(ctx context.Context, id, version string) error {
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := lockPost(ctx, tx, id, version); err != nil {
+		return err
+	}
+	photos, err := posts.DeleteWithOutcome(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	fctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, p := range photos {
+		_ = h.files.Delete(fctx, p+".webp")
+	}
+	return nil
 }
 
 // decideMessageTx approves (shown in the owner's box) or rejects a held message.
@@ -286,43 +389,105 @@ func (h *Handler) decideMessageTx(ctx context.Context, id, state string) (string
 	return "", errDecided
 }
 
-func (h *Handler) decide(w http.ResponseWriter, r *http.Request, action string, do func(ctx context.Context, id, state, note string) error) {
+func (h *Handler) decideMessage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !uuidRe.MatchString(id) {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	state, note, ok := readDecision(w, r)
+	state, _, _, ok := readDecision(w, r, false)
 	if !ok {
 		return
 	}
-	switch err := do(r.Context(), id, state, note); {
+	postID, err := h.decideMessageTx(r.Context(), id, state)
+	if err == nil && state == "approved" && postID != "" && h.notify != nil {
+		h.notify(postID) // same push an unheld message would have sent
+	}
+	if h.writeFailure(w, "message_decision", err) {
+		return
+	}
+	h.log.Info("admin decision", "action", "message_decision", "verdict", state)
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "moderation": state})
+}
+
+// writeFailure answers for a non-nil error and reports whether it did.
+func (h *Handler) writeFailure(w http.ResponseWriter, action string, err error) bool {
+	switch {
+	case err == nil:
+		return false
 	case errors.Is(err, errNotFound):
-		h.log.Warn("admin decision refused", "action", action, "reason", "not_found")
+		h.log.Warn("admin action refused", "action", action, "reason", "not_found")
 		writeErr(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, errDecided):
-		h.log.Warn("admin decision refused", "action", action, "reason", "already_decided")
+		h.log.Warn("admin action refused", "action", action, "reason", "already_decided")
 		writeErr(w, http.StatusConflict, "already_decided")
-	case err != nil:
-		h.internal(w, action, err)
+	case errors.Is(err, errStale):
+		h.log.Warn("admin action refused", "action", action, "reason", "version_changed")
+		writeErr(w, http.StatusConflict, "version_changed")
 	default:
-		h.log.Info("admin decision", "action", action, "verdict", state)
-		writeJSON(w, http.StatusOK, map[string]string{"id": id, "moderation": state})
+		h.internal(w, action, err)
 	}
+	return true
 }
 
 func (h *Handler) decidePost(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, "post_decision", h.decidePostTx)
+	id := r.PathValue("id")
+	if !uuidRe.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	state, note, version, ok := readDecision(w, r, true)
+	if !ok {
+		return
+	}
+	if h.writeFailure(w, "post_decision", h.decidePostTx(r.Context(), id, state, note, version)) {
+		return
+	}
+	h.log.Info("admin decision", "action", "post_decision", "verdict", state)
+	h.writePost(w, r, id)
 }
 
-func (h *Handler) decideMessage(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, "message_decision", func(ctx context.Context, id, state, _ string) error {
-		postID, err := h.decideMessageTx(ctx, id, state)
-		if err == nil && state == "approved" && postID != "" && h.notify != nil {
-			h.notify(postID) // same push an unheld message would have sent
-		}
-		return err
-	})
+// writePost answers with the post as it is now.
+func (h *Handler) writePost(w http.ResponseWriter, r *http.Request, id string) {
+	ps, err := h.loadPosts(r.Context(), `p.id = $1`, `p.id`, id)
+	if err != nil {
+		h.internal(w, "post_load", err)
+		return
+	}
+	if len(ps) == 0 {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	writeJSON(w, http.StatusOK, ps[0])
+}
+
+// getPost is the lookup by id (any status, any moderation state).
+func (h *Handler) getPost(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !uuidRe.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	h.writePost(w, r, id)
+}
+
+// deletePost removes a post for good. The version comes as the query value "version".
+func (h *Handler) deletePost(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !uuidRe.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	version := r.URL.Query().Get("version")
+	if version == "" || len(version) > 64 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "validation_failed", "fields": map[string]string{"version": "required"}})
+		return
+	}
+	if h.writeFailure(w, "post_delete", h.deletePostTx(r.Context(), id, version)) {
+		return
+	}
+	h.log.Info("admin post deleted", "action", "post_delete")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ---- photos ----

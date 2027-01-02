@@ -17,6 +17,8 @@ Every new or edited post must be checked before its alert may go out (CLAUDE.md:
 ## What is logged, and for how long
 `moderation_log` and `reports` rows (reason text, verdict, model, reporter hash) live and die with the post: they cascade on delete, so the 14-day retention sweep (ADR 0002) removes them. Application logs carry only counts and error categories, never post text, ids, contact or addresses.
 
+8. **Hide and restore (story 105).** The admin can hide (`rejected`) a pending, approved or held post and restore (`approved`) a pending, held or rejected one, whatever its status (active, expired, found, kept); "U redu" on an approved post with an open report leaves it approved. Each decision writes one `human` log row and marks the open reports handled. Hiding clears an alert that has not gone out; restoring uses the approve hook, so a post that already had its alert gets no second one. A late AI answer only applies to a post that is still `pending`, so it changes nothing after a hide. Every admin post carries a `version` (a hash of text, photos, status, moderation log and open reports); decisions and delete must send it back, a changed post answers 409 `version_changed`. The health address also counts a kept post that is held (30 minutes from the newest `held` row) or hidden by an open report (30 minutes from the oldest open report); a reported post that is still visible raises no alarm. Every alarm is cleared by a decision in the admin page.
+
 ## Consequences
 - A posting wave during an Anthropic outage delays alerts, not listings.
 - Reporter hashes cannot catch one person across midnight; three days of one troll need a human, which story 050 provides.

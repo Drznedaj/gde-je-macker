@@ -88,7 +88,7 @@ What the server enforces when `ENV=production` (read from `server/internal/confi
 
 ## Admin review page
 
-The owner approves or rejects held posts and held private messages at `https://<domain>/admin/`, from a phone. The page is not linked from the app, never indexed (`X-Robots-Tag: noindex`), never cached (`Cache-Control: no-store`) and cannot be framed. Two locks, both needed:
+The owner approves or rejects held posts and held private messages, and can find any post by its id to hide, restore or delete it, at `https://<domain>/admin/`, from a phone. The page is not linked from the app, never indexed (`X-Robots-Tag: noindex`), never cached (`Cache-Control: no-store`) and cannot be framed. Two locks, both needed:
 
 1. **Caddy password** (`basic_auth` on `/admin*` and `/api/v1/admin/*`). Make a bcrypt hash (the password never goes in a file):
    ```

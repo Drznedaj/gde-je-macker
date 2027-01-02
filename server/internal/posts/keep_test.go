@@ -483,21 +483,69 @@ func TestSweepableOrModeratableGuard(t *testing.T) {
 	e.reunite(k, map[string]any{"keep": true})
 	u, _ := e.fullPost(1, "U")
 	e.reunite(u, map[string]any{})
+	// Changed on purpose in story 105 (see TestSweepableGuardKeptPosts): the guard still keeps an approved kept post.
 	if n := e.count(`SELECT count(*) FROM posts WHERE id IN ($1, $2) AND `+SweepableOrModeratable(""), k.ID, u.ID); n != 1 {
 		t.Errorf("guard matched %d of 2 posts, want only the unkept one", n)
 	}
 }
 
-func TestSweepableGuardOnlyExemptsPendingOrApprovedKept(t *testing.T) {
+// Story 105 changes the guard on purpose: a kept post is now also exempt while it is
+// held or has an open report (a person has to look first), and a rejected kept post
+// is sweepable only 14 days after the decision.
+func TestSweepableGuardKeptPosts(t *testing.T) {
 	e := newEnv(t)
-	for state, wantSweepable := range map[string]bool{"pending": false, "approved": false, "held": true, "rejected": true} {
+	type tc struct {
+		name           string
+		state          string
+		openReport     bool
+		decidedDaysAgo int // 0 = no "rejected" log row
+		want           bool
+	}
+	for _, c := range []tc{
+		{"pending", "pending", false, 0, false},
+		{"approved", "approved", false, 0, false},
+		{"held", "held", false, 0, false},
+		{"held months ago", "held", false, 0, false},
+		{"approved with open report", "approved", true, 0, false},
+		{"rejected 13 days ago", "rejected", false, 13, false},
+		{"rejected 15 days ago", "rejected", false, 15, true},
+		{"rejected 200 days ago with open report", "rejected", true, 200, false},
+		{"rejected without a decision time", "rejected", false, 0, false},
+	} {
 		k, _ := e.fullPost(1, "K")
 		e.reunite(k, map[string]any{"keep": true})
-		e.pool.Exec(context.Background(), `UPDATE posts SET moderation = $2 WHERE id = $1`, k.ID, state)
-		n := e.count(`SELECT count(*) FROM posts WHERE id = $1 AND `+SweepableOrModeratable(""), k.ID)
-		if (n == 1) != wantSweepable {
-			t.Errorf("kept post moderation=%s sweepable=%v, want %v", state, n == 1, wantSweepable)
+		e.pool.Exec(context.Background(), `UPDATE posts SET moderation = $2 WHERE id = $1`, k.ID, c.state)
+		if c.openReport {
+			e.pool.Exec(context.Background(), `INSERT INTO reports (post_id, reason, reporter_hash) VALUES ($1, 'x', decode(repeat('0b', 32), 'hex'))`, k.ID)
 		}
+		if c.decidedDaysAgo > 0 {
+			e.pool.Exec(context.Background(), `INSERT INTO moderation_log (post_id, stage, verdict, created_at) VALUES ($1, 'human', 'rejected', now() - make_interval(days => $2))`, k.ID, c.decidedDaysAgo)
+		}
+		n := e.count(`SELECT count(*) FROM posts WHERE id = $1 AND `+SweepableOrModeratable(""), k.ID)
+		if (n == 1) != c.want {
+			t.Errorf("kept post %s: sweepable=%v, want %v", c.name, n == 1, c.want)
+		}
+	}
+}
+
+func TestSweepRetentionKeptRejectedAfter14Days(t *testing.T) {
+	e := newEnv(t)
+	mk := func(daysAgo int) string {
+		k, _ := e.fullPost(1, "K")
+		e.reunite(k, map[string]any{"keep": true})
+		e.pool.Exec(context.Background(), `UPDATE posts SET moderation = 'rejected' WHERE id = $1`, k.ID)
+		e.pool.Exec(context.Background(), `INSERT INTO moderation_log (post_id, stage, verdict, created_at) VALUES ($1, 'human', 'rejected', now() - make_interval(days => $2))`, k.ID, daysAgo)
+		return k.ID
+	}
+	young, old := mk(13), mk(15)
+	if _, err := e.h.store.SweepRetention(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT count(*) FROM posts WHERE id = $1`, young) != 1 {
+		t.Error("rejected kept post 13 days after the decision was deleted")
+	}
+	if e.count(`SELECT count(*) FROM posts WHERE id = $1`, old) != 0 {
+		t.Error("rejected kept post 15 days after the decision was not deleted")
 	}
 }
 

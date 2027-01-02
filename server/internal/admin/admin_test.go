@@ -355,6 +355,29 @@ func (q Queue) hasPost(id string) *Post {
 	return nil
 }
 
+// ver returns the version of the post as the lookup shows it ("x" when it is not found).
+func (e *env) ver(id string) string {
+	e.t.Helper()
+	w := do(e.rt, "GET", "/admin/posts/"+id, token, "")
+	var p Post
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &p) != nil {
+		return "x"
+	}
+	return p.Version
+}
+
+// decide posts a decision with the current version added to the JSON body.
+func (e *env) decide(id, body string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	var m map[string]any
+	if json.Unmarshal([]byte(body), &m) != nil {
+		m = map[string]any{}
+	}
+	m["version"] = e.ver(id)
+	b, _ := json.Marshal(m)
+	return do(e.rt, "POST", "/admin/posts/"+id+"/decision", token, string(b))
+}
+
 func (e *env) state(id string) string {
 	e.t.Helper()
 	var s string
@@ -448,7 +471,7 @@ func TestApproveAndRejectPost(t *testing.T) {
 		e.exec(`INSERT INTO reports (post_id, reason, reporter_hash) VALUES ($1, 'x', decode(repeat('0a', 32), 'hex'))`, id)
 	}
 
-	w := do(e.rt, "POST", "/admin/posts/"+a+"/decision", token, `{"verdict":"approve","note":"izgleda u redu"}`)
+	w := e.decide(a, `{"verdict":"approve","note":"izgleda u redu"}`)
 	if w.Code != 200 {
 		t.Fatalf("approve: %d %s", w.Code, w.Body)
 	}
@@ -476,7 +499,7 @@ func TestApproveAndRejectPost(t *testing.T) {
 		t.Error("approval did not queue the alert job")
 	}
 
-	if w := do(e.rt, "POST", "/admin/posts/"+r+"/decision", token, `{"verdict":"reject"}`); w.Code != 200 {
+	if w := e.decide(r, `{"verdict":"reject"}`); w.Code != 200 {
 		t.Fatalf("reject: %d %s", w.Code, w.Body)
 	}
 	var rejectedQueued bool
@@ -495,8 +518,8 @@ func TestApproveAndRejectPost(t *testing.T) {
 		t.Errorf("log row: %s/%s/%v", stage, verdict, reasonPtr)
 	}
 
-	// A second decision on the same post conflicts and changes nothing.
-	if w := do(e.rt, "POST", "/admin/posts/"+a+"/decision", token, `{"verdict":"reject"}`); w.Code != http.StatusConflict {
+	// A second decision on the same post conflicts and changes nothing (approved without an open report).
+	if w := e.decide(a, `{"verdict":"approve"}`); w.Code != http.StatusConflict {
 		t.Errorf("second decision: %d, want 409", w.Code)
 	}
 	if s := e.state(a); s != "approved" {
@@ -508,23 +531,23 @@ func TestDecideWaitingPostAndBadInput(t *testing.T) {
 	e := newEnv(t)
 	p := e.post("pending", "ceka AI", 3*time.Hour)
 	for _, body := range []string{`{}`, `{"verdict":"maybe"}`, `{"verdict":"approve","note":"` + strings.Repeat("x", 501) + `"}`} {
-		if w := do(e.rt, "POST", "/admin/posts/"+p+"/decision", token, body); w.Code != 422 {
+		if w := e.decide(p, body); w.Code != 422 {
 			t.Errorf("%.40s: %d, want 422", body, w.Code)
 		}
 	}
 	if w := do(e.rt, "POST", "/admin/posts/"+p+"/decision", token, `not json`); w.Code != 400 {
 		t.Errorf("bad json: %d", w.Code)
 	}
-	if w := do(e.rt, "POST", "/admin/posts/not-a-uuid/decision", token, `{"verdict":"approve"}`); w.Code != 404 {
+	if w := e.decide("not-a-uuid", `{"verdict":"approve"}`); w.Code != 404 {
 		t.Errorf("bad id: %d", w.Code)
 	}
-	if w := do(e.rt, "POST", "/admin/posts/11111111-1111-4111-8111-111111111111/decision", token, `{"verdict":"approve"}`); w.Code != 404 {
+	if w := e.decide("11111111-1111-4111-8111-111111111111", `{"verdict":"approve"}`); w.Code != 404 {
 		t.Errorf("unknown post: %d", w.Code)
 	}
 	if s := e.state(p); s != "pending" {
 		t.Fatalf("state = %s after bad input", s)
 	}
-	if w := do(e.rt, "POST", "/admin/posts/"+p+"/decision", token, `{"verdict":"approve"}`); w.Code != 200 {
+	if w := e.decide(p, `{"verdict":"approve"}`); w.Code != 200 {
 		t.Fatalf("approve waiting post: %d", w.Code)
 	}
 	if s := e.state(p); s != "approved" {
@@ -630,8 +653,8 @@ func TestLogsHaveNoContentOrAddresses(t *testing.T) {
 	e := newEnv(t)
 	p := e.post("held", "tajni opis objave", time.Hour)
 	do(e.rt, "GET", "/admin/queue", "wrong", "")
-	do(e.rt, "POST", "/admin/posts/"+p+"/decision", token, `{"verdict":"approve","note":"tajna beleska"}`)
-	do(e.rt, "POST", "/admin/posts/"+p+"/decision", token, `{"verdict":"approve"}`)
+	e.decide(p, `{"verdict":"approve","note":"tajna beleska"}`)
+	e.decide(p, `{"verdict":"approve"}`)
 	out := e.logs.String()
 	for _, leak := range []string{"tajni opis", "tajna beleska", secretContact, "203.0.113.7", token} {
 		if strings.Contains(out, leak) {
