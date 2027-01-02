@@ -226,7 +226,76 @@ test('110 with the map running, the map line does not lie over the zoom and loca
   }
 });
 
-test('110 a whole post is published with the keyboard only', async ({ page }) => {
+// Fix round 1 (PM check of PR 112): the credit covers no map button, its links open in a new tab, and the pin stays on the map.
+const SIZES3 = [['320x568', { width: 320, height: 568 }], ['375x812', { width: 375, height: 812 }], ['desktop', { width: 1280, height: 800 }]];
+
+const openMain = async (page) => { await openHome(page); return page.locator('#map'); };
+const openForm = async (page) => {
+  await openHome(page);
+  await page.locator('#act-lost').click();
+  await page.locator('#post-dlg input[name=species][value=cat]').check({ force: true });
+  await page.locator('#wz-next').click();
+  await expect(page.locator('#wz-map canvas')).toBeVisible({ timeout: 15_000 });
+  return page.locator('#wz-map');
+};
+const openAlerts = async (page) => {
+  await openHome(page);
+  await page.locator('#alerts-btn').click();
+  const dlg = page.locator('#alerts-dlg');
+  await dlg.getByRole('button', { name: 'Tell me about lost pets nearby' }).click();
+  await expect(dlg.locator('.alerts-map canvas')).toBeVisible();
+  return dlg.locator('.alerts-map');
+};
+const MAPS = [['main map', openMain], ['form map', openForm], ['alerts map', openAlerts]];
+
+for (const [label, size] of SIZES3) {
+  for (const [name, open] of MAPS) {
+    test(`110 fix 1: the credit covers no button and opens in a new tab, ${name} (${label})`, async ({ page }, testInfo) => {
+      test.skip(name === 'alerts map' && testInfo.project.name === 'iphone-webkit', 'on an iPhone the bell asks to add the site to the Home Screen first (covered by 077)');
+      await page.setViewportSize(size);
+      const map = await open(page);
+      const credit = map.locator('.maplibregl-ctrl-attrib');
+      await expect(credit).toContainText('OpenStreetMap');
+      const links = credit.locator('a');
+      expect(await links.count()).toBeGreaterThan(0);
+      for (const a of await links.all()) {
+        await expect(a).toHaveAttribute('target', '_blank');
+        await expect(a).toHaveAttribute('rel', /noopener/);
+      }
+      if (name !== 'main map') await expect(links).toHaveCount(1); // the small maps show only "© OpenStreetMap"
+      const c = await credit.boundingBox();
+      for (const b of await map.locator('.maplibregl-ctrl button').all()) {
+        if (!(await b.isVisible())) continue;
+        const r = await b.boundingBox();
+        const apart = c.x + c.width <= r.x || r.x + r.width <= c.x || c.y + c.height <= r.y || r.y + r.height <= c.y;
+        expect(apart, `the credit overlaps a map button (${await b.getAttribute('aria-label')})`).toBe(true);
+      }
+    });
+  }
+
+  for (const [name, open] of MAPS.slice(1)) {
+    test(`110 fix 1: a pin moved 25 times by arrow key is still inside the map, ${name} (${label})`, async ({ page }, testInfo) => {
+      test.skip(name === 'alerts map' && testInfo.project.name === 'iphone-webkit', 'on an iPhone the bell asks to add the site to the Home Screen first (covered by 077)');
+      await page.setViewportSize(size);
+      const map = await open(page);
+      await map.locator('canvas').focus();
+      await page.keyboard.press('Enter'); // the pin goes to the middle
+      const pin = map.locator('.maplibregl-marker');
+      await expect(pin).toBeVisible();
+      await pin.focus();
+      for (let i = 0; i < 25; i++) await page.keyboard.press(i % 2 ? 'ArrowRight' : 'ArrowUp');
+      await expect(pin).toBeFocused();
+      const m = await map.boundingBox();
+      const p = await pin.boundingBox();
+      expect(p.x).toBeGreaterThanOrEqual(m.x);
+      expect(p.y).toBeGreaterThanOrEqual(m.y);
+      expect(p.x + p.width).toBeLessThanOrEqual(m.x + m.width);
+      expect(p.y + p.height).toBeLessThanOrEqual(m.y + m.height);
+    });
+  }
+}
+
+test('110 a whole post is published with the keyboard only',async ({ page }) => {
   await openHome(page);
   const press = async (sel, key = 'Enter') => { await page.locator(sel).focus(); await page.keyboard.press(key); };
   await press('#act-lost');

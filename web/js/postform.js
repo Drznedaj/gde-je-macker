@@ -332,7 +332,7 @@ function ensureMap() {
       container: 'wz-map', style,
       center: point ? [point.lon, point.lat] : main.getCenter().toArray(),
       zoom: point ? 15 : main.getZoom(),
-      attributionControl: { compact: false, customAttribution: MAP.attribution }, // story 110: the credit is seen without touching the map
+      attributionControl: { compact: false, customAttribution: MAP.attributionShort }, // story 110: the credit is seen without touching the map
     });
   } catch { // e.g. no WebGL for a second map
     mapNote('wiz.map_none');
@@ -358,6 +358,14 @@ function ensureMap() {
   if (point) placeMarker(point);
 }
 
+/** Story 110: when the pin is (nearly) out of the visible map, the map follows it. */
+function keepInView(map, p) {
+  if (!map || !p) return;
+  const c = map.getCanvas();
+  const s = map.project([p.lon, p.lat]);
+  if (s.x < 30 || s.y < 60 || s.x > c.clientWidth - 30 || s.y > c.clientHeight - 30) map.jumpTo({ center: [p.lon, p.lat] });
+}
+
 function placeMarker(p) {
   if (!wmap) return;
   if (!wmarker) {
@@ -374,6 +382,7 @@ function placeMarker(p) {
       e.preventDefault();
       e.stopPropagation();
       setPoint({ lat: +(point.lat + d[0] * PIN_STEP.lat).toFixed(5), lon: +(point.lon + d[1] * PIN_STEP.lon).toFixed(5) });
+      keepInView(wmap, point);
       wmarker.getElement().focus();
     });
   }

@@ -197,7 +197,7 @@ function makeMap(container, { center, zoom, interactive }) {
   let style;
   try { style = getMainMap()?.getStyle(); } catch { style = null; }
   style ??= { version: 8, sources: {}, layers: [] };
-  amap = new maplibregl.Map({ container, style, center, zoom, interactive, attributionControl: { compact: false, customAttribution: MAP.attribution } }); // story 110: the credit is on both maps
+  amap = new maplibregl.Map({ container, style, center, zoom, interactive, attributionControl: { compact: false, customAttribution: MAP.attributionShort } }); // story 110: the credit is on both maps
   attachSmallLabels(amap, getLang);
   if (interactive) amap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   if (areaData) drawArea(areaData);
@@ -328,6 +328,14 @@ function paintSpotUi() {
   spotUi.confirm.disabled = busy || !spotPt;
 }
 
+/** Story 110: when the pin is (nearly) out of the visible map, the map follows it. */
+function keepInView(map, p) {
+  if (!map || !p) return;
+  const c = map.getCanvas();
+  const s = map.project([p.lon, p.lat]);
+  if (s.x < 30 || s.y < 60 || s.x > c.clientWidth - 30 || s.y > c.clientHeight - 30) map.jumpTo({ center: [p.lon, p.lat] });
+}
+
 function placePin() {
   if (!amap || !spotPt || typeof maplibregl === 'undefined') return;
   if (!amarker) {
@@ -343,6 +351,7 @@ function placePin() {
       e.preventDefault();
       e.stopPropagation();
       setSpot({ lat: +(spotPt.lat + d[0] * PIN_STEP.lat).toFixed(5), lon: +(spotPt.lon + d[1] * PIN_STEP.lon).toFixed(5) });
+      keepInView(amap, spotPt);
       amarker.getElement().focus();
     });
   }
