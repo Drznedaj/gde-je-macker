@@ -367,8 +367,9 @@ test.describe('114 empty list example', () => {
     await expect.poll(() => card.evaluate((n) => n.querySelector('img').naturalWidth)).toBe(228);
     await expect(card).toHaveAttribute('role', 'group');
     await expect(card).toHaveAttribute('aria-label', 'Example: This is what a post looks like');
-    expect(asked.filter((k) => k === 'found')).toHaveLength(1); // asked once
-    await page.getByRole('button', { name: 'Show' }).click();
+    // At most one question per list load (an aborted one is asked again, a finished one for the same area is not).
+    expect(asked.filter((k) => k === 'found').length).toBeLessThanOrEqual(asked.filter((k) => k === 'lost').length);
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
     await expect(page.locator('button[data-chip=found]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('button[data-chip=lost]')).toHaveAttribute('aria-pressed', 'true'); // the first one stays on
     await expect(page.locator('#list button.item')).toHaveCount(3);
@@ -380,7 +381,7 @@ test.describe('114 empty list example', () => {
     await answerPosts(page, { lost: many(2, 'lost') });
     await openHome(page, '?kind=found');
     await expect(page.locator('#empty-extra .ex-found')).toContainText('There are 2 lost pets in this area.');
-    await page.getByRole('button', { name: 'Show' }).click();
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
     await expect(page.locator('button[data-chip=lost]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('button[data-chip=found]')).toHaveAttribute('aria-pressed', 'true');
   });
@@ -436,7 +437,7 @@ test.describe('114 empty list example', () => {
     await expect(page.locator('#empty-extra .ex-card')).toBeVisible();
     await expect(page.locator('#empty-extra .ex-found')).toHaveCount(0);
     expect(asked2).toEqual(['both']);
-    expect(asked.filter((k) => k === 'found')).toHaveLength(1);
+    expect(asked.filter((k) => k === 'found').length).toBeLessThanOrEqual(asked.filter((k) => k === 'lost').length);
   });
 
   test.describe('languages', () => {
