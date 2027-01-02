@@ -16,7 +16,7 @@ const pushOn = () => { try { return JSON.parse(localStorage.getItem(PUSH_KEY)) ?
 const setPushOn = (id, on) => {
   const s = new Set(pushOn());
   if (on) s.add(id); else s.delete(id);
-  localStorage.setItem(PUSH_KEY, JSON.stringify([...s]));
+  try { localStorage.setItem(PUSH_KEY, JSON.stringify([...s])); } catch { /* storage blocked: the switch is not remembered */ }
 };
 const locale = () => (getLang() === 'en' ? 'en-GB' : getLang() === 'sr-Cyrl' ? 'sr-Cyrl-RS' : 'sr-Latn-RS');
 const fmtTime = (iso) => new Date(iso).toLocaleString(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

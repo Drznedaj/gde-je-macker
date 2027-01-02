@@ -42,6 +42,9 @@ test('072 the own alert spot is kept when the city or the location changes @chro
   await page.locator('#city-q').fill('Subotica');
   await page.locator('#city-dlg').getByRole('button', { name: 'Subotica' }).click();
   await expect(page.locator('#area-btn')).toContainText('Subotica');
+  // Story 109: closing a window takes its history entry with history.back(), which finishes a moment later. A reload started
+  // before that is cancelled by the browser (net::ERR_ABORTED), so wait until the app's own history is back at its start.
+  await page.waitForFunction(() => (history.state?.d ?? 0) === 0);
   await page.reload();
   expect((await alertsState(page)).places.map((p) => p.cell)).toEqual([cell]);
   await page.locator('#alerts-btn').click();
@@ -249,6 +252,107 @@ test('091 the location question comes only once the visitor goes to the map', as
   await expect(page.locator('#city-dlg')).toHaveCount(0);
   await page.locator('.pp-back').click();
   await expect(page.locator('#city-dlg')).toBeVisible({ timeout: 20_000 }); // now it asks (location is denied here, so the picker)
+  expect(w.problems).toEqual([]);
+  await context.close();
+});
+
+// ---- Story 109: the app stays honest when the map or the network is late ----
+const LISTED = /^(\d+ posts in view|No posts in this area\.)$/;
+const isPostsList = (r) => /\/api\/v1\/posts\?/.test(r.url());
+const localStamp = () => {
+  const d = new Date(Date.now() - 3600_000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const toStep2 = async (page) => {
+  await page.locator('#act-lost').click();
+  await expect(page.locator('#post-dlg')).toBeVisible();
+  await page.locator('#post-dlg input[name=species][value=cat]').check({ force: true });
+  await page.locator('#wz-next').click();
+  await expect(page.locator('#wz-2')).toBeVisible();
+};
+
+test('109 the map library is 6 seconds late while the form is open: the list comes first, the map by itself', async ({ page }) => {
+  await page.route(/\/vendor\/maplibre-gl\.js/, async (r) => { await new Promise((ok) => setTimeout(ok, 6000)); await r.continue(); });
+  const listed = page.waitForResponse(isPostsList, { timeout: 5000 }); // before the library is there
+  await page.goto('/', { waitUntil: 'commit' });
+  await listed;
+  await expect(page.locator('#status')).toHaveText(LISTED);
+  await toStep2(page);
+  await expect(page.locator('#wz-map')).toContainText('The map is loading');
+  const when = localStamp();
+  await page.locator('#post-form input[name=last_seen_at]').fill(when);
+  await expect(page.locator('#wz-map canvas')).toBeVisible({ timeout: 25_000 }); // appears by itself
+  await expect(page.locator('#wz-map .wz-map-msg')).toHaveCount(0);
+  await expect(page.locator('#post-form input[name=last_seen_at]')).toHaveValue(when); // what was entered stays
+  await page.locator('#wz-map').click();
+  await expect(page.locator('#pin-text')).toContainText(/\d/);
+});
+
+const noMapCase = (title, setup) => test(title, async ({ page, context }) => {
+  allow(page, /maplibre-gl|ERR_FAILED/);
+  await setup(page);
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 44.81, longitude: 20.46 });
+  const listed = page.waitForResponse(isPostsList, { timeout: 15_000 });
+  await page.goto('/');
+  await listed; // the list asks the server without a map
+  await expect(page.locator('#status')).toHaveText(LISTED);
+  await expect(page.locator('#map .map-msg')).toContainText('The map cannot be shown');
+  await toStep2(page);
+  await expect(page.locator('#wz-map')).toContainText('My location');
+  await page.locator('#wz-locate').click();
+  await expect(page.locator('#pin-text')).toContainText(/\d/); // the place is set without a map
+});
+
+noMapCase('109 the map library is blocked: one line says so, the list works, "My location" sets the place', async (page) => {
+  await page.route(/\/vendor\/maplibre-gl\.js/, (r) => r.abort());
+});
+noMapCase('109 no WebGL: one line says so, the list works, "My location" sets the place', async (page) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...a) { return /webgl/i.test(type) ? null : get.call(this, type, ...a); };
+  });
+});
+
+test('109 a post page with no connection or a server error says so and has "Try again"; only a 404 says "not available"', async ({ request, page }) => {
+  const post = await visible(request, undefined);
+  allow(page, new RegExp(`/api/v1/posts/${post.id}`)); // the browser logs the failed requests
+  let calls = 0;
+  await page.route(new RegExp(`/api/v1/posts/${post.id}$`), async (r) => {
+    calls++;
+    if (calls === 1) await r.abort('internetdisconnected');
+    else if (calls === 2) await r.fulfill({ status: 500, body: 'oops' });
+    else await r.continue();
+  });
+  await page.goto(`/#/p/${post.id}`);
+  await expect(page.getByRole('heading', { name: 'No connection' })).toBeVisible();
+  await expect(page.getByText('This post is not available right now')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('heading', { name: 'The server had a problem' })).toBeVisible();
+  await expect(page.getByText('This post is not available right now')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('.pp-name')).toHaveText(post.name);
+  // A post the server does not know: that is the "not available" text, without a retry button.
+  const missing = crypto.randomUUID();
+  allow(page, new RegExp(`/api/v1/posts/${missing}`));
+  await page.goto(`/#/p/${missing}`);
+  await expect(page.getByRole('heading', { name: 'This post is not available right now' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+});
+
+test('109 with browser storage blocked the app starts, shows the map and the list, and switches language', async ({ browser }, testInfo) => {
+  const { page, context, w } = await freshPage(browser, testInfo, { city: null, lang: null });
+  await page.addInitScript(() => {
+    for (const k of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(window, k, { configurable: true, get() { throw new DOMException('blocked', 'SecurityError'); } });
+    }
+  });
+  await page.goto('/?lang=en&city=beograd');
+  await expect(page.locator('#map .maplibregl-canvas')).toBeVisible();
+  await expect(page.locator('#status')).toHaveText(LISTED, { timeout: 20_000 });
+  await page.locator('#lang-btn').click(); // the language choice is not saved, and does not throw
+  await expect(page.locator('#lang-btn')).not.toHaveText('EN');
   expect(w.problems).toEqual([]);
   await context.close();
 });

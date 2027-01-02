@@ -283,6 +283,7 @@ html.boot-post #sheet,html.boot-post .actions,html.boot-post .chips{visibility:h
 .thumbs li:first-child img{outline:2px solid var(--primary);outline-offset:-2px}
 .wz-lead{margin:8px 0 0;font-weight:600}
 .wz-map{height:min(300px,38dvh);min-height:200px;margin:8px 0;border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden;background:var(--surface-2)}
+.wz-map-msg{margin:0;padding:16px;text-align:center;color:var(--text);font-size:var(--fs-secondary)}
 .wz-maprow{align-items:center;margin:0 0 6px}
 #pin-text{font-size:var(--fs-secondary);color:var(--text-2)}
 .wz-review-h{margin:20px 0 6px;font-size:var(--fs-section)}

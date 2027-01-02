@@ -87,6 +87,9 @@ async function initMap() {
   map.addControl(geo, 'top-right');
   map.on('load', () => {
     mapLoadedOnce = true;
+    const o = origin();
+    if (o) map.jumpTo({ center: [o.lon, o.lat], zoom: 12 }); // the place was chosen while the map was still coming
+    setMapState('ready');
     flow.mapLoaded(); // a post opened before the map was ready: move the map to it (only if its page is still open)
     postPage?.mapReady(); // the small map on the post page fills in now, in the box it already has
     markers = initMarkers(map, { onOpen: (id, o) => select(id, o) });
@@ -94,6 +97,36 @@ async function initMap() {
     load();
   });
   map.on('moveend', scheduleLoad);
+}
+
+// What the list asks for: the map's view, or (no map yet) the chosen place with the default radius, or all of Serbia.
+function searchBox() {
+  if (map && mapLoadedOnce) {
+    const b = map.getBounds();
+    return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((n) => +n.toFixed(5));
+  }
+  const o = origin();
+  if (!o) return [SERBIA_BOX.west, SERBIA_BOX.south, SERBIA_BOX.east, SERBIA_BOX.north];
+  const dLat = DEFAULT_RADIUS_KM / 111;
+  const dLon = DEFAULT_RADIUS_KM / (111 * Math.cos((o.lat * Math.PI) / 180));
+  return [o.lon - dLon, o.lat - dLat, o.lon + dLon, o.lat + dLat].map((n) => +n.toFixed(5));
+}
+
+// Story 109: 'loading' until the library and the style are there, then 'ready', or 'failed' (blocked, no WebGL).
+let mapState = 'loading';
+let listState = 'loading'; // 'loading' | 'error' | 'answered'
+function setMapState(s) {
+  mapState = s;
+  document.dispatchEvent(new CustomEvent('mapstate'));
+}
+function mapFailed() {
+  if (mapState === 'ready') return;
+  setMapState('failed');
+  if ($('map').querySelector('.map-msg.map-off')) return;
+  const msg = el('p', { className: 'map-msg map-off', role: 'status' });
+  msg.dataset.i18n = 'map.unavailable';
+  msg.textContent = t('map.unavailable');
+  $('map').append(msg);
 }
 
 function scheduleLoad() {
@@ -105,24 +138,24 @@ async function load() {
   if (flow.isOpen()) return; // the list stays as it was while a post page is open (back restores it)
   controller?.abort();
   controller = new AbortController();
-  if (!map) return;
-  const b = map.getBounds();
   const q = {
-    bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((n) => +n.toFixed(5)),
+    bbox: searchBox(),
     kind: apiKind(),
     species: chipSpecies(),
     sinceDays: chips.days7 ? 7 : undefined,
   };
+  listState = 'loading';
   $('status').textContent = t('loading');
   try {
     posts = await listPosts(q, controller.signal);
   } catch (err) {
     if (err.name === 'AbortError') return;
     posts = [];
-    $('status').textContent = t('error');
+    listState = 'error';
     render();
     return;
   }
+  listState = 'answered';
   render();
   if (pendingScroll != null) { $('list-panel').scrollTop = pendingScroll; pendingScroll = null; }
 }
@@ -135,8 +168,10 @@ function render() {
   markers?.setPosts(shown);
   const list = $('list');
   list.replaceChildren();
-  if (shown.length) $('status').textContent = t('count', { n: shown.length });
-  else if ($('status').textContent !== t('error')) $('status').textContent = t('empty');
+  // "No posts" only once the server has answered with an empty list (story 109).
+  if (listState === 'error') $('status').textContent = t('error');
+  else if (listState === 'loading') $('status').textContent = t('loading');
+  else $('status').textContent = shown.length ? t('count', { n: shown.length }) : t('empty');
   for (const p of shown) {
     const photo = p.photos?.[0];
     const thumb = photoNode(p, 'thumb');
@@ -157,7 +192,7 @@ function render() {
     btn.addEventListener('click', () => {
       sheet?.set('peek');
       openPost(p.id); // saves list scroll and map view first
-      map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
+      if (mapLoadedOnce) map.easeTo({ center: [p.last_seen_point.lon, p.last_seen_point.lat], zoom: Math.max(map.getZoom(), 15) });
     });
     list.append(el('li', {}, btn));
   }
@@ -248,10 +283,8 @@ const flow = createRouteFlow({
     paintSelected();
     $('list-panel').scrollTop = listScroll;
     pendingScroll = listScroll;
-    if (map && mapLoadedOnce) {
-      if (prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
-      scheduleLoad(); // the posts were not loaded while the post page was open (also when the map never moved)
-    } // else the map's own 'load' loads them
+    if (map && mapLoadedOnce && prevView) map.jumpTo(prevView); // moveend reloads the same area, then the scroll is restored again
+    scheduleLoad(); // the posts were not loaded while the post page was open (also when the map never moved, or is not there)
     prevView = null;
     document.querySelector(`button.item[data-id="${CSS.escape(opener ?? '')}"]`)?.focus({ preventScroll: true });
   },
@@ -337,6 +370,7 @@ function onLocation({ quiet }) {
   if (o && !quiet && map) map.jumpTo({ center: [o.lon, o.lat], zoom: 12 });
   paintArea();
   render();
+  if (!mapLoadedOnce) load(); // no map yet (late, or none at all): the list follows the chosen place
 }
 
 function applyBrand() {
@@ -399,10 +433,12 @@ function init() {
     onClose: (id) => closePosterRoute(id),
   });
   initRouter(onRoute); // does not wait for the map (story 091)
-  initMap().catch(() => { /* no map: the post page and the list of the home still work without it */ }).then(() => initLocation(onLocation));
+  // Story 109: the map and the location start side by side; the list does not wait for a late map library.
+  initMap().catch(mapFailed);
+  initLocation(onLocation).then(() => { if (!mapLoadedOnce && !origin()) load(); });
   initReunited();
   initAlerts({ before: $('lang-btn'), getMap: () => map });
-  initPostForm({ getMap: () => map, onChanged: () => load() });
+  initPostForm({ getMap: () => (mapLoadedOnce ? map : undefined), mapState: () => mapState, onChanged: () => load() });
   openFromAddress();
 }
 

@@ -6,7 +6,8 @@ let lang = DEFAULT_LANG;
 const KEY = 'gjm.lang';
 
 export async function initI18n() {
-  const saved = localStorage.getItem(KEY);
+  let saved = null;
+  try { saved = localStorage.getItem(KEY); } catch { /* storage blocked: the language is not remembered */ }
   const fromUrl = langFromSearch(location.search, LANGS); // story 077: set by the "open in browser" links
   lang = fromUrl.lang ?? (LANGS.includes(saved) ? saved : DEFAULT_LANG);
   if (fromUrl.lang) { // the address wins once: save it, then drop it so a later language choice sticks
@@ -27,7 +28,7 @@ export const getLang = () => lang;
 export function setLang(l) {
   if (!LANGS.includes(l)) return;
   lang = l;
-  localStorage.setItem(KEY, l);
+  try { localStorage.setItem(KEY, l); } catch { /* storage blocked: the choice holds until the page is closed */ }
   apply();
   document.dispatchEvent(new CustomEvent('langchange'));
 }
