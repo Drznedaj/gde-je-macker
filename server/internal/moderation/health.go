@@ -60,7 +60,8 @@ func (w *Worker) needsAttention(ctx context.Context) bool {
 	// a held message counts only on an active post, like the admin list.
 	var waiting bool
 	err := w.pool.QueryRow(ctx, `SELECT
-		($3::boolean AND EXISTS (SELECT 1 FROM posts WHERE moderation = 'pending' AND status = 'active'))
+		($3::boolean AND EXISTS (SELECT 1 FROM posts WHERE moderation = 'pending' AND status = 'active'
+			AND ($4::text[] IS NULL OR id::text = ANY($4))))
 		OR EXISTS (SELECT 1 FROM posts WHERE moderation = 'pending' AND status = 'active' AND updated_at < now() - $1::interval)
 		OR EXISTS (SELECT 1 FROM posts p WHERE p.moderation = 'held' AND p.status = 'active'
 			AND COALESCE((SELECT max(l.created_at) FROM moderation_log l WHERE l.post_id = p.id AND l.verdict = 'held'), p.updated_at) < now() - $2::interval)
@@ -68,7 +69,7 @@ func (w *Worker) needsAttention(ctx context.Context) bool {
 			WHERE m.moderation = 'held' AND p.status = 'active' AND m.created_at < now() - $2::interval)`,
 		fmt.Sprintf("%d seconds", int(w.cfg.Retry.StaleAfter.Seconds())),
 		fmt.Sprintf("%d seconds", int(heldWaitingFor.Seconds())),
-		failing).Scan(&waiting)
+		failing, w.only).Scan(&waiting)
 	if err != nil {
 		if ctx.Err() == nil {
 			w.log.Warn("moderation health check failed", "reason", httpapi.SafeErr(err))
